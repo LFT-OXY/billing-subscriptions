@@ -18,3 +18,7 @@
 | 2026-12-06T03:09:16+08:00 | 04 实现 | 只改 platformTxExists 排除已撤销批次的草稿，不改 undoBatch；无批次的草稿照旧计入 | 已确认草稿保持原状态，确认记录不受影响 | 5d79fd8；server/services/ledger.ts:527-534 | 已实现 |
 | 2026-12-06T03:09:17+08:00 | 04 实现 | 「数量与第一次相同」按没改过的交易理解；用户手动删除的导入交易再导入仍算已导入过，未改 | 实现助手列为拿不准与未决问题，后者超出工单范围 | 5d79fd8；tests/scenarios.test.ts | 拿不准：留给整任务审查 |
 | 2026-12-06T03:09:18+08:00 | 04 关单 | 关闭工单 04 | typecheck 与全量 122 测试通过（来自报告）；端到端留到收尾 | 5d79fd8；/tmp/billing-04-test.log | 还没审 |
+| 2026-12-06T03:14:39+08:00 | 05 实现 | 顺带改 .atw/spec/backend/database-guidelines.md:34 的「靠数据库约束兜底」 | 派活单只点名 quality-guidelines.md:12，同一不实说法另有一处 | 44379d7；.atw/spec/backend/database-guidelines.md:34 | 已改，偏离派活单范围 |
+| 2026-12-06T03:14:40+08:00 | 05 实现 | 引用字段用显式白名单；可空列对不上的引用置空、必填列整份拒绝；出现未知列或 ledgerId 整份拒绝；草稿负载内值不校验；removeTx 不改，恢复时置空 resultId | refundOfPlatformTxId 不是引用；置空不会串账本 | 44379d7；server/services/ledger.ts:117；server/services/ledger.ts:1394 | 已实现 |
+| 2026-12-06T03:14:41+08:00 | 05 实现 | deleteCategory 不检查分类规则等是否仍引用，删后导出的文件会被整份拒绝；同 id 重复出现由数据库报错回滚 | 实现助手列为拿不准，另一个缺陷，未修 | 44379d7 | 拿不准：留给整任务审查 |
+| 2026-12-06T03:14:42+08:00 | 05 关单 | 关闭工单 05 | typecheck 与全量 128 测试通过（来自报告）；端到端留到收尾 | 44379d7；/tmp/bs-05-test.log | 还没审 |
