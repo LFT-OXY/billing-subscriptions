@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase, type DB } from '../server/db/index.ts';
 import { reminders } from '../server/db/schema.ts';
-import { runBackup } from '../server/services/backup.ts';
+import { listBackups, runBackup } from '../server/services/backup.ts';
 import { fetchRates } from '../server/services/fx-fetch.ts';
 import { createUserWithLedger } from '../server/services/users.ts';
 import { LedgerService } from '../server/services/ledger.ts';
@@ -56,6 +56,18 @@ describe('整库备份', () => {
     for (let i = 0; i < 4; i++) expect((await runBackup(db, dir, new Date(Date.UTC(2026, 11, 1 + i, 3)), 2)).ok).toBe(true);
     const files = readdirSync(path.join(dir, 'backups')).sort();
     expect(files).toEqual(['billing-20261203-030000.db', 'billing-20261204-030000.db']);
+  });
+  it('同一时刻连续备份两次、保留 1 份：只剩 1 个文件，且对应最新的那条记录', async () => {
+    const now = new Date('2026-12-05T03:00:00Z');
+    const first = await runBackup(db, dir, now, 1);
+    const second = await runBackup(db, dir, now, 1);
+    if (!first.ok || !second.ok) throw new Error('备份应成功');
+    const files = readdirSync(path.join(dir, 'backups'));
+    const records = listBackups(db);
+    expect(files).toHaveLength(1);
+    expect(records).toHaveLength(1);
+    expect(records[0].fileName).toBe(second.fileName);
+    expect(files[0]).toBe(records[0].fileName);
   });
   it('备份失败时管理员的提醒中心出现提示', async () => {
     const { user: admin } = createUserWithLedger(db, { username: 'admin', password: 'admin password 123', role: 'admin' });

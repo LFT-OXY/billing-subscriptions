@@ -1,9 +1,9 @@
 // 整库备份：用 SQLite 在线备份写到数据目录 backups/，保留最近 N 份；失败时提醒管理员
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, statSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, statSync } from 'node:fs';
 import { removeUnder } from './files.ts';
 import path from 'node:path';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import type { DB } from '../db/index.ts';
 import { backups, reminders, users } from '../db/schema.ts';
@@ -30,20 +30,39 @@ export function listBackups(db: DB) {
 }
 const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 
+/** 用独占创建占住文件名：同一秒已有同名文件时改用带随机后缀的名字，避免互相覆盖 */
+function reserveFileName(dir: string, now: Date) {
+  const base = `billing-${stamp(now)}`;
+  for (const name of [`${base}.db`, `${base}-${randomUUID().slice(0, 8)}.db`]) {
+    try {
+      closeSync(openSync(path.join(dir, name), 'wx'));
+      return name;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+  }
+  throw new Error('backup file name collision');
+}
+
 export async function runBackup(db: DB, dataDir: string, now: Date, keep = getBackupSettings(db).keep, backupImpl?: (dest: string) => Promise<unknown>) {
   const dir = path.join(dataDir, 'backups');
-  const fileName = `billing-${stamp(now)}.db`;
+  let fileName: string | null = null;
   try {
     mkdirSync(dir, { recursive: true });
+    fileName = reserveFileName(dir, now);
     await (backupImpl ?? ((dest: string) => db.$client.backup(dest)))(path.join(dir, fileName));
     db.insert(backups).values({ id: randomUUID(), fileName, size: statSync(path.join(dir, fileName)).size, status: 'ok', createdAt: now.toISOString() }).run();
-    const ok = db.select().from(backups).where(eq(backups.status, 'ok')).orderBy(desc(backups.createdAt)).all();
+    // 同一时刻的记录按插入顺序（rowid）区分新旧
+    const ok = db.select().from(backups).where(eq(backups.status, 'ok')).orderBy(desc(backups.createdAt), desc(sql`rowid`)).all();
+    const kept = new Set(ok.slice(0, keep).map((b) => b.fileName));
     for (const old of ok.slice(keep)) {
-      if (old.fileName) removeUnder(dataDir, path.join('backups', old.fileName));
+      // 旧版本可能让多条记录指向同一个文件；仍被保留记录引用的文件不删
+      if (old.fileName && !kept.has(old.fileName)) removeUnder(dataDir, path.join('backups', old.fileName));
       db.delete(backups).where(eq(backups.id, old.id)).run();
     }
     return { ok: true as const, fileName };
   } catch (e) {
+    if (fileName) removeUnder(dataDir, path.join('backups', fileName));
     const error = e instanceof Error ? e.message : String(e);
     const id = randomUUID();
     db.insert(backups).values({ id, fileName: null, status: 'failed', error, createdAt: now.toISOString() }).run();
