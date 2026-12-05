@@ -39,3 +39,6 @@
 | 2026-12-06T03:34:38+08:00 | 12 实现 | XLSX 上限按登记的原始大小判断，单条目 32 MiB、总量 64 MiB；readXlsxFirstSheet 加可选 limits 参数供测试；跳过行数不入库、重新解析提示不显示；尾部汇总只按分隔线识别 | fflate 按登记大小一次性分配；不改表结构以免超范围 | e29f651；server/parsers/xlsx.ts:23-36；server/parsers/index.ts:62；server/services/ledger.ts:602-620 | 已实现 |
 | 2026-12-06T03:34:39+08:00 | 12 实现 | 上限 32/64 MiB 为估值，没有真实账单大小作依据；内存测试依赖垃圾回收时机，可能偶发失败 | 实现助手列为拿不准 | e29f651；server/parsers/parsers.test.ts | 拿不准：留给整任务审查 |
 | 2026-12-06T03:34:40+08:00 | 12 关单 | 关闭工单 12 | typecheck 与全量 158 测试通过（来自报告）；导入页用 pnpm dev 看过；端到端留到收尾 | e29f651；/tmp/t12-test.log | 还没审 |
+| 2026-12-06T03:40:09+08:00 | 13 实现 | 删 13 个未用 shadcn 组件、src/lib/utils.ts、clsx 与 tailwind-merge、TooltipProvider 外层及若干未用符号；合并 assertVersion、unmatchPeriod、isTheme、CategoryOptions、dateTime 等重复；保留 CLI 生成文件里未用的子导出与前后端各自的类型和筛选列表 | knip 与 jscpd 清单；生成文件重生成会覆盖；前端引不到 server/ | 1a979fc；b955678；f0598dd；/tmp/t13/knip-after.txt | 已实现；没调用 atw-ui 也没打开页面看，TooltipProvider 去掉后靠端到端兜底 |
+| 2026-12-06T03:40:10+08:00 | 13 实现 | 前端规范 directory-structure.md 的 common.tsx 共用件清单需补 CategoryOptions、dateTime | 实现助手不能改 .atw/，交编排者 | .atw/spec/frontend/directory-structure.md；f0598dd | 收尾写回规范时处理 |
+| 2026-12-06T03:40:11+08:00 | 13 关单 | 关闭工单 13 | typecheck、全量 158 测试与 build 通过（来自报告）；端到端留到收尾 | 1a979fc；b955678；f0598dd；/tmp/t13/test-final.txt；/tmp/t13/build-final.txt | 还没审 |
