@@ -282,3 +282,45 @@ describe('撤销导入后重新导入同一份账单', () => {
     expect(L.listDrafts('all').map((d) => d.payload.platformTxId).sort()).toEqual(['U2', 'U3']);
   });
 });
+
+describe('备份恢复：自己导出的文件一定能恢复，恢复时逐行校验', () => {
+  const setup = () => {
+    const a = createTestEnv();
+    const acc = a.ledger.addAccount({ name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const target = createTestEnv('2026-12-05', { db: a.db, username: 'bob' });
+    return { L: a.ledger, acc, target: target.ledger };
+  };
+  it('确认草稿后删掉生成的交易，导出的文件仍能在空账号恢复', () => {
+    const { L, acc, target } = setup();
+    const d = L.submitTransactionDraft('ai', { kind: 'expense', date: '2026-12-05', amount: 3000, accountId: acc, merchantName: '星巴克' }).data!;
+    expect(L.confirmDraft(d.id, { categoryId: L.categoryIdByKey('food-dining') }).ok).toBe(true);
+    L.deleteTransaction(L.listTransactions({})[0].id);
+    expect(target.restoreAll(L.exportAll()).ok).toBe(true);
+    expect(target.listDrafts('all')).toEqual([]);
+    expect(target.draftCounts()).toEqual(L.draftCounts());
+    expect(target.listAccounts().map((x) => x.name)).toEqual(['现金']);
+  });
+  it('备注恰好是一个 UUID 的交易可以导出后恢复，备注原样保留', () => {
+    const { L, acc, target } = setup();
+    const note = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    L.addTransaction({ kind: 'expense', amount: 1200, accountId: acc, merchantName: '便利店', note });
+    expect(target.restoreAll(L.exportAll()).ok).toBe(true);
+    expect(target.listTransactions({}).map((x) => x.note)).toEqual([note]);
+  });
+  it.each([
+    ['金额为小数', { amount: 12.5 }],
+    ['币种不在取值里', { currency: 'EUR' }],
+    ['kind 不在取值里', { kind: 'gift' }],
+    ['日期不合法', { date: '2026-02-30' }],
+  ])('%s的恢复文件被整份拒绝，账号里什么也没写入', (_name, patch) => {
+    const { L, acc, target } = setup();
+    L.addTransaction({ kind: 'expense', amount: 1200, accountId: acc, merchantName: '便利店' });
+    const dump = L.exportAll();
+    const bad = { ...dump, data: { ...dump.data, transactions: dump.data.transactions.map((r) => ({ ...r, ...patch })) } };
+    const categoriesBefore = target.listCategories();
+    expect(() => target.restoreAll(bad)).toThrow(RuleError);
+    expect(target.isEmpty()).toBe(true);
+    expect(target.listTransactions({})).toEqual([]);
+    expect(target.listCategories()).toEqual(categoriesBefore);
+  });
+});

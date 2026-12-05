@@ -1,7 +1,8 @@
 // 账本服务：一个账本内的全部业务操作。领域规则来自 server/domain 的纯函数，这里负责持久化与编排。
 // 约定：每个修改操作都在一个 SQLite 事务里完成，并在结束前调用 settle()（生成扣费期、自动记账、自动匹配）。
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
+import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { addDays, diffDays, isIsoDate, isValidTimeZone, monthOf } from '../../shared/dates.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import { CURRENCIES, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
@@ -112,6 +113,32 @@ export type DraftFilter = 'all' | 'problems' | 'import' | 'ai';
 const PICK_KEYS = ['date', 'amount', 'merchantName', 'categoryId', 'accountId', 'note'] as const;
 const EDITABLE_TX = ['date', 'time', 'amount', 'merchantName', 'categoryId', 'note', 'accountId', 'toAccountId', 'toAmount', 'originalAmount', 'originalCurrency'] as const;
 const HORIZON_DAYS = 90;
+/** 恢复时视为引用、需要改写的字段（表列与草稿负载、标记里的同名字段）；平台单号等普通字符串不在其中 */
+const REF_KEYS = new Set([
+  'id', 'accountId', 'toAccountId', 'batchId', 'categoryId', 'parentId', 'merchantId', 'draftId', 'resultId', 'subscriptionId', 'periodId',
+  'matchedTxId', 'refundOf', 'targetId', 'refundCandidate', 'suspectedDuplicateOf',
+]);
+const isRefKey = (k: string) => REF_KEYS.has(k);
+/** 只存 'YYYY-MM-DD' 的列 */
+const DATE_COLUMNS = new Set(['date', 'openingDate', 'startDate', 'trackFrom', 'trialEnd', 'endsOn', 'due', 'onDate', 'learnedOn', 'lastCalibratedOn']);
+/** 恢复数据逐列校验：必填、类型、整数金额、枚举取值、日期与币种 */
+function restoreValueOk(key: string, col: SQLiteColumn, v: unknown) {
+  if (v === undefined) return !col.notNull || col.hasDefault;
+  if (v === null) return !col.notNull;
+  switch (col.columnType) {
+    case 'SQLiteInteger': return Number.isSafeInteger(v);
+    case 'SQLiteReal': return typeof v === 'number' && Number.isFinite(v);
+    case 'SQLiteBoolean': return typeof v === 'boolean';
+    case 'SQLiteTextJson': return typeof v === 'object';
+    case 'SQLiteText':
+      if (typeof v !== 'string') return false;
+      if (col.enumValues?.length && !col.enumValues.includes(v)) return false;
+      if (DATE_COLUMNS.has(key) && !isIsoDate(v)) return false;
+      if (key === 'currency' && !isCurrency(v)) return false;
+      return true;
+    default: return false;
+  }
+}
 const LINK_RANGE_DAYS = 20;
 const REPAYMENT_REMIND_DAYS = 3;
 const nowIso = () => new Date().toISOString();
@@ -1361,20 +1388,34 @@ export class LedgerService {
       if (count(accounts) + count(transactions) + count(subscriptions)) rule(t.rule.restoreNeedsEmpty);
       this.db.delete(categories).where(eq(categories.ledgerId, this.ledgerId)).run();
       const map = new Map<string, string>();
-      for (const rows of Object.values(d.data)) for (const r of rows) if (typeof r.id === 'string') map.set(r.id, randomUUID());
-      const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      const rewrite = (v: unknown): unknown => {
-        // 引用只能指向文件里自己的记录，指向别处的 ID 一律拒绝（防止和其他账本串联）
-        if (typeof v === 'string') return map.get(v) ?? (UUID.test(v) ? rule(t.rule.restoreInvalid) : v);
-        if (Array.isArray(v)) return v.map(rewrite);
-        if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, rewrite(x)]));
-        return v;
+      for (const rows of Object.values(d.data)) if (Array.isArray(rows)) for (const r of rows) if (r && typeof r.id === 'string') map.set(r.id, randomUUID());
+      // 引用只能指向文件里自己的记录（防止和其他账本串联）。必填的引用列对不上就整份拒绝；
+      // 可空列与草稿负载、标记里的引用可能指向已删除的记录（如已确认草稿的 resultId），对不上就恢复为空
+      const ref = (v: unknown, required: boolean): unknown => {
+        if (v == null) return v;
+        if (typeof v !== 'string') return rule(t.rule.restoreInvalid);
+        return map.get(v) ?? (required ? rule(t.rule.restoreInvalid) : null);
+      };
+      const rewriteJson = (v: unknown): unknown => {
+        if (Array.isArray(v)) return v.map(rewriteJson);
+        if (!v || typeof v !== 'object') return v;
+        // raw 是账单原始行，原样保留
+        return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'raw' ? x : isRefKey(k) ? ref(x, false) : rewriteJson(x)]));
       };
       for (const [name, table] of Object.entries(LedgerService.EXPORT_TABLES)) {
         if (d.data[name] !== undefined && !Array.isArray(d.data[name])) rule(t.rule.restoreInvalid);
+        const cols = getTableColumns(table) as Record<string, SQLiteColumn>;
         for (const r of d.data[name] ?? []) {
-          if (!r || typeof r !== 'object') rule(t.rule.restoreInvalid);
-          const row: Record<string, unknown> = { ...(rewrite(r) as Record<string, unknown>), ledgerId: this.ledgerId };
+          if (!r || typeof r !== 'object' || Array.isArray(r)) rule(t.rule.restoreInvalid);
+          for (const k of Object.keys(r)) if (!cols[k] || k === 'ledgerId') rule(t.rule.restoreInvalid);
+          const row: Record<string, unknown> = { ledgerId: this.ledgerId };
+          for (const [k, col] of Object.entries(cols)) {
+            if (k === 'ledgerId') continue;
+            const v = r[k];
+            if (!restoreValueOk(k, col, v)) rule(t.rule.restoreInvalid);
+            if (v === undefined) continue;
+            row[k] = col.dataType === 'json' && (k === 'flags' || k === 'payload') ? rewriteJson(v) : isRefKey(k) ? ref(v, col.notNull) : v;
+          }
           if (name === 'importBatches') row.filePath = null;
           this.db.insert(table).values(row as never).run();
         }

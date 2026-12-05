@@ -9,7 +9,7 @@
 | 修改接口必须带版本号，版本不符 409 | test | `tests/http.test.ts`「乐观并发」「修改接口必须带版本号」 | 评审发现（P1） | — |
 | 修改只接受白名单字段 | test | `tests/review-fixes.test.ts`「数据隔离」 | 评审发现（P1） | — |
 | 恢复数据拒绝指向文件外的 UUID 与不合法设置 | test | `tests/review-fixes.test.ts` | 评审发现（P1） | — |
-| 恢复数据逐行校验字段取值（金额整数、kind 取值） | Docs only | 本行（未实现，靠数据库约束兜底） | 评审复核遗留（P1） | — |
+| 恢复数据逐行校验字段取值（金额整数、币种与 kind/状态取值、日期合法），不合法整份拒绝不写入；只改写引用字段，指向已删除记录的可空引用恢复为空 | test | `tests/review-fixes.test.ts`「备份恢复：自己导出的文件一定能恢复，恢复时逐行校验」 | 评审复核遗留（P1） | — |
 | 删除数据目录文件前解析符号链接、限定 imports/ 与 backups/ | test | `tests/review-fixes.test.ts`「数据目录文件删除」 | 评审发现（P1） | — |
 | 删除数据目录文件前检查文件属主 | Docs only | 本行（未实现） | 评审复核遗留（P1） | — |
 | 登录限流按 IP 与用户名，代理后按 X-Forwarded-For；不读其他客户端可伪造的头 | test | `tests/http.test.ts`「连续登录失败」「同一 IP 换着用户名」 | 评审发现（P1） | — |
