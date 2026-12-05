@@ -6,7 +6,7 @@
 
 **Blocked by:** 01, 03
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 ## Acceptance
 

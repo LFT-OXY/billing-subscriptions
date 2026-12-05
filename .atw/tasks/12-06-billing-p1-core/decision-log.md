@@ -31,3 +31,6 @@
 | 2026-12-06T03:22:34+08:00 | 08 关单 | 关闭工单 08 | typecheck 与全量 141 测试通过（来自报告）；设置页用 pnpm dev 看过；端到端留到收尾 | 468e218；/tmp/bs-08-test.log | 还没审 |
 | 2026-12-06T03:27:33+08:00 | 09 实现 | 版本号只在接口层必填、服务层保持可选；改状态接口返回更新后的订阅；versioned() 改成泛型并返回其余字段 | 与 updateSubscription 一致；退订后提示条的恢复按钮需新版本号，否则必然 409 | 4b1821f；server/services/ledger.ts:1087；src/pages/SubscriptionDetail.tsx:102；server/http/app.ts:180 | 已实现；端到端没有覆盖这几个按钮，用 pnpm dev 手动走过 |
 | 2026-12-06T03:27:34+08:00 | 09 关单 | 关闭工单 09 | typecheck 与全量 143 测试通过（来自报告）；端到端留到收尾 | 4b1821f；/tmp/bs09-test.log | 还没审 |
+| 2026-12-06T03:29:11+08:00 | 10 实现 | confirmProposal 改调 editTransaction，不合法时抛 RuleError 回滚整个确认；嵌套事务靠 savepoint；顺带同步 merchantId | 复用同一校验与写入路径；抛错回滚使提议留在草稿箱 | e5b04df；server/services/ledger.ts confirmProposal | 已实现 |
+| 2026-12-06T03:29:12+08:00 | 10 实现 | 跨币种转账的提议只改金额时确认被拒，因可提议字段没有 toAmount；是否放行待你定 | 与直接修改规则一致；放行需把 toAmount 加进可提议字段，超出本工单 | e5b04df | 待你确认：暂不放行 |
+| 2026-12-06T03:29:13+08:00 | 10 关单 | 关闭工单 10 | typecheck 与全量 148 测试通过（来自报告）；端到端留到收尾 | e5b04df；/tmp/p1-10-full-test.log | 还没审 |
