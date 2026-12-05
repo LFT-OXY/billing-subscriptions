@@ -13,7 +13,7 @@ const safeExt = (name: string) => (/\.(csv|xlsx)$/i.exec(name)?.[1].toLowerCase(
 
 export function previewFile(ledger: LedgerService, bytes: Uint8Array) {
   const bill = parseBill(bytes);
-  return { platform: bill.platform, format: bill.format, platformLabel: t.platform[bill.platform], formatLabel: t.format[bill.format], ...ledger.previewRows(bill.platform, bill.rows) };
+  return { platform: bill.platform, format: bill.format, platformLabel: t.platform[bill.platform], formatLabel: t.format[bill.format], ...ledger.previewRows(bill.platform, bill.rows), skippedMalformed: bill.skippedMalformed };
 }
 export function importFile(ledger: LedgerService, dataDir: string, fileName: string, bytes: Uint8Array) {
   const bill = parseBill(bytes);
@@ -22,7 +22,7 @@ export function importFile(ledger: LedgerService, dataDir: string, fileName: str
   mkdirSync(path.dirname(abs), { recursive: true });
   writeFileSync(abs, bytes);
   try {
-    return ledger.importRows({ platform: bill.platform, format: bill.format, fileName: path.basename(fileName).slice(0, 200), rows: bill.rows, fileHash: sha256(bytes), filePath: rel });
+    return ledger.importRows({ platform: bill.platform, format: bill.format, fileName: path.basename(fileName).slice(0, 200), rows: bill.rows, skippedMalformed: bill.skippedMalformed, fileHash: sha256(bytes), filePath: rel });
   } catch (e) {
     removeUnder(dataDir, rel);
     throw e;

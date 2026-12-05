@@ -81,7 +81,7 @@ export const ui = {
   import: {
     title: '导入账单', lead: '支付宝、微信导出的账单先进草稿箱，确认后才入账', step1: '选择账单文件', step2: '检查预览', step3: '确认导入',
     drop: '把账单文件拖到这里，或点击选择', formats: '支持支付宝 App / 网页 CSV、微信 CSV / XLSX，最大 10 MB', choose: '选择文件', how: '怎么导出账单', howAlipay: '支付宝 App：我的 → 账单 → 右上角 … → 开具交易流水证明 → 用于个人对账', howWechat: '微信：我 → 服务 → 钱包 → 账单 → 常见问题 → 下载账单 → 用于个人对账',
-    detected: (p: string, f: string) => `识别为 ${p} · ${f}`, rows: '账单行数', toDrafts: '将进入草稿箱', closed: '交易关闭，跳过', dup: '之前导入过，跳过', manual: '需人工处理', unmapped: '付款方式待对应',
+    detected: (p: string, f: string) => `识别为 ${p} · ${f}`, rows: '账单行数', toDrafts: '将进入草稿箱', closed: '交易关闭，跳过', dup: '之前导入过，跳过', manual: '需人工处理', unmapped: '付款方式待对应', malformed: (n: number) => `格式不对被跳过 ${n} 行`,
     submit: (n: number) => `导入 ${n} 条到草稿箱`, again: '换一个文件', goDrafts: '去草稿箱确认', mapTitle: '对应付款方式', mapLead: '把账单里的付款方式对应到你的账户，以后导入同名的会自动对上。',
     batches: '导入记录', batchesEmpty: '还没有导入过账单', download: '下载原始文件', reparse: '重新解析', undo: '撤销', undoTitle: '撤销这次导入？', undoBody: '入账后没改过的交易会删除，改过的保留；还没处理的草稿会丢弃。原始文件一并删除。',
     active: '生效中', batchMeta: (confirmed: number, pending: number) => `已入账 ${confirmed} · 待确认 ${pending}`, undone: '已撤销', skippedMeta: (c: number, d: number) => `跳过：交易关闭 ${c}、已导入 ${d}`,

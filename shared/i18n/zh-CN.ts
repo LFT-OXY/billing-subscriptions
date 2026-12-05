@@ -120,6 +120,7 @@ export const zhCN = {
     imported: (file: string, n: number, skipped: string) => `已导入「${file}」：${n} 条进入草稿箱${skipped ? `，跳过 ${skipped}` : ''}`,
     skippedClosed: (n: number) => `${n} 笔交易关闭`,
     skippedDuplicate: (n: number) => `${n} 笔已导入过`,
+    skippedMalformed: (n: number) => `${n} 行格式不对`,
     mapped: (platform: string, raw: string, acc: string, n: number) => `已记住：${platform}「${raw}」→ ${acc}，${n} 条草稿已更新`,
     confirmed: (who: string, money: string) => `已入账：${who} ${money}`,
     refundLinked: (date: string) => `，已关联 ${date} 的原支出`,

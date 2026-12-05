@@ -12,7 +12,7 @@ import { useAccounts, useBatches, useDrafts, useLedgerAction } from '@/lib/queri
 import type { Batch } from '@/lib/types';
 
 const im = t.ui.import;
-interface Preview { platform: string; format: string; platformLabel: string; formatLabel: string; rowCount: number; toDrafts: number; skippedClosed: number; skippedDuplicate: number; needsManual: number; unmappedPayMethods: string[] }
+interface Preview { platform: string; format: string; platformLabel: string; formatLabel: string; rowCount: number; toDrafts: number; skippedClosed: number; skippedDuplicate: number; needsManual: number; skippedMalformed: number; unmappedPayMethods: string[] }
 
 export function Import() {
   const [file, setFile] = useState<File | null>(null);
@@ -99,6 +99,7 @@ export function Import() {
                   <div key={label as string} className="rounded-inner bg-inset px-4 py-3"><dt className="text-[13px] text-text-2">{label}</dt><dd className={cn('text-[26px] font-bold', cls as string)}>{n}</dd></div>
                 ))}
               </dl>
+              {preview.skippedMalformed > 0 && <p className="num rounded-inner bg-warn-soft px-3 py-2 text-[14px] font-medium text-warn-text">{im.malformed(preview.skippedMalformed)}</p>}
               <p className="num text-[13px] text-text-2">{im.rows} {preview.rowCount}{preview.unmappedPayMethods.length ? ` · ${im.unmapped}：${preview.unmappedPayMethods.join('、')}` : ''}</p>
               <div className="flex flex-wrap gap-2">
                 <Button variant="secondary" onClick={reset}>{im.again}</Button>

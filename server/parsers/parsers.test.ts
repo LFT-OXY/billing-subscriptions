@@ -4,6 +4,7 @@ import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { RuleError } from '../services/errors.ts';
 import { parseBill } from './index.ts';
+import { readXlsxFirstSheet } from './xlsx.ts';
 
 const ALIPAY_APP_HEADER = '交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,';
 const alipayApp = (preamble: string[], company = '支付宝（中国）网络技术有限公司') =>
@@ -42,7 +43,7 @@ const wechatPreamble = ['微信支付账单明细', '微信昵称：[测试]', '
 const csvCell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 const wechatCsv = '﻿' + [...wechatPreamble.map((l) => `${l},,,,,,,,,,`), WECHAT_HEADER.join(','), ...WECHAT_ROWS.map((r) => r.map(csvCell).join(','))].join('\n');
 
-function xlsx(rows: (string | number)[][]): Uint8Array {
+function xlsx(rows: (string | number)[][], extra: Record<string, Uint8Array> = {}, sheetPadding = 0): Uint8Array {
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const shared: string[] = [];
   const col = (i: number) => String.fromCharCode(65 + i);
@@ -57,7 +58,8 @@ function xlsx(rows: (string | number)[][]): Uint8Array {
     'xl/workbook.xml': strToU8('<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>'),
     'xl/_rels/workbook.xml.rels': strToU8('<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'),
     'xl/sharedStrings.xml': strToU8(`<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${shared.map((s) => `<si><t xml:space="preserve">${esc(s)}</t></si>`).join('')}</sst>`),
-    'xl/worksheets/sheet1.xml': strToU8(`<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>`),
+    'xl/worksheets/sheet1.xml': strToU8(`<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData>${' '.repeat(sheetPadding)}</worksheet>`),
+    ...extra,
   });
 }
 
@@ -111,6 +113,79 @@ describe('微信 XLSX', () => {
     expect([bill.platform, bill.format, bill.rows.length]).toEqual(['wechat', 'wechat-xlsx', 2]);
     expect(bill.rows[0]).toMatchObject({ counterparty: '爱奇艺', amount: 2500, platformTxId: '4200002026120500001' });
     expect(bill.rows[1]).toMatchObject({ time: '2026-12-05 18:00:00', amount: 3300 });
+  });
+});
+
+// 把中央目录里某个条目的压缩方式改成 fflate 不支持的值：一旦被解压就会抛错
+function corruptEntry(zip: Uint8Array, name: string) {
+  const out = zip.slice();
+  const dv = new DataView(out.buffer);
+  const target = new TextEncoder().encode(name);
+  for (let i = 0; i + 46 < out.length; i++) {
+    if (dv.getUint32(i, true) !== 0x02014b50) continue;
+    const len = dv.getUint16(i + 28, true);
+    if (len === target.length && out.subarray(i + 46, i + 46 + len).every((b, j) => b === target[j])) {
+      dv.setUint16(i + 10, 99, true);
+      return out;
+    }
+  }
+  throw new Error(`entry ${name} not found`);
+}
+
+describe('XLSX 解压上限', () => {
+  const MB = 1024 * 1024;
+  const valid: (string | number)[][] = [WECHAT_HEADER, WECHAT_ROWS[0]];
+  it('某个条目解压后超过上限：按无法识别拒绝，不把它解压进内存', () => {
+    // 压缩后很小（空格压缩率极高），解压后约 40 MB，超过单条目上限
+    const bomb = xlsx(valid, {}, 40 * MB);
+    expect(bomb.length).toBeLessThan(MB);
+    const before = process.memoryUsage().arrayBuffers;
+    expect(() => parseBill(bomb)).toThrow(new RuleError('无法识别的账单文件：请上传支付宝 App/网页 CSV 或微信 CSV/XLSX', 'file'));
+    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(16 * MB);
+  });
+  it('需要的条目解压后总量超过上限也拒绝', () => {
+    const bytes = xlsx(valid, {}, 3000);
+    expect(readXlsxFirstSheet(bytes).length).toBe(2);
+    expect(() => readXlsxFirstSheet(bytes, { entryBytes: 1024 * 1024, totalBytes: 2000 })).toThrow();
+    expect(() => readXlsxFirstSheet(bytes, { entryBytes: 2000, totalBytes: 1024 * 1024 })).toThrow();
+  });
+  it('只解压工作簿、关系、共享字符串和第一张表，其余条目不碰', () => {
+    const bytes = corruptEntry(xlsx(valid, { 'xl/styles.xml': strToU8('<styleSheet/>'), 'xl/worksheets/sheet2.xml': strToU8('<worksheet/>'), 'docProps/app.xml': strToU8('<Properties/>') }), 'xl/styles.xml');
+    const bill = parseBill(bytes);
+    expect([bill.format, bill.rows.length]).toEqual(['wechat-xlsx', 1]);
+  });
+});
+
+describe('格式不对被跳过的行', () => {
+  it('表头之后日期或金额解析不了的行计数，其余行照常解析', () => {
+    const lines = alipayApp(PREAMBLE).split('\r\n');
+    const h = lines.indexOf(ALIPAY_APP_HEADER);
+    lines.splice(h + 2, 0, '2026-12-04 12:00:00,餐饮美食,麦当劳,x,汉堡,支出,三十元,余额,交易成功,2026120422001400099\t,\t,,', '昨天,餐饮美食,麦当劳,x,薯条,支出,12.00,余额,交易成功,2026120422001400098\t,\t,,');
+    const bill = parseBill(iconv.encode(lines.join('\r\n'), 'gb18030'));
+    expect(bill.rows).toHaveLength(4);
+    expect(bill.skippedMalformed).toBe(2);
+  });
+  it('空行与分隔线之后的尾部汇总不计入', () => {
+    expect(parseBill(iconv.encode(alipayWeb, 'gb18030')).skippedMalformed).toBe(0);
+    expect(parseBill(new TextEncoder().encode(wechatCsv + '\n,,,,,,,,,,\n\n')).skippedMalformed).toBe(0);
+    expect(parseBill(iconv.encode(alipayApp(PREAMBLE), 'gb18030')).skippedMalformed).toBe(0);
+  });
+  it('XLSX 里金额写错的行同样计数', () => {
+    const bill = parseBill(xlsx([WECHAT_HEADER, WECHAT_ROWS[0], ['2026-12-05 09:00:00', '商户消费', '美团', '午饭', '支出', '¥abc', '零钱', '支付成功', '4200002026120500009', '/', '/']]));
+    expect([bill.rows.length, bill.skippedMalformed]).toEqual([1, 1]);
+  });
+});
+
+describe('缺金额列的表头', () => {
+  const unsupported = new RuleError('无法识别的账单文件：请上传支付宝 App/网页 CSV 或微信 CSV/XLSX', 'file');
+  it('不识别为支付宝 App 格式', () => {
+    const text = alipayApp(PREAMBLE).replace(ALIPAY_APP_HEADER, ALIPAY_APP_HEADER.replace(',金额,', ',款项,'));
+    expect(() => parseBill(iconv.encode(text, 'gb18030'))).toThrow(unsupported);
+  });
+  it('不识别为微信 CSV / XLSX 格式', () => {
+    const header = WECHAT_HEADER.map((h) => (h === '金额(元)' ? '款项' : h));
+    expect(() => parseBill(new TextEncoder().encode([header.join(','), WECHAT_ROWS[0].map(csvCell).join(',')].join('\n')))).toThrow(unsupported);
+    expect(() => parseBill(xlsx([header, WECHAT_ROWS[0]]))).toThrow(unsupported);
   });
 });
 

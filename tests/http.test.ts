@@ -290,6 +290,20 @@ describe('账单上传', () => {
     expect((await admin.post(`/api/imports/${batchId}/undo`)).data.message).toMatch(/^已撤销/);
     expect((await admin.get(`/api/imports/${batchId}/file`)).status).toBe(404);
   });
+  it('金额写错的行：预览与导入结果都报告格式不对被跳过的行数，其余行照常导入', async () => {
+    const admin = await setupAdmin();
+    const bad = iconv.encode([
+      '交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,',
+      '2026-12-04 19:42:10,餐饮美食,美团外卖,x,黄焖鸡米饭,支出,36.80,余额,交易成功,2026120422001400001\t,T1\t,,',
+      '2026-12-04 12:00:00,餐饮美食,麦当劳,x,汉堡,支出,三十元,余额,交易成功,2026120422001400002\t,\t,,',
+      '',
+    ].join('\r\n'), 'gb18030');
+    const preview = await admin.post('/api/imports/preview', form(bad));
+    expect(preview.data).toMatchObject({ rowCount: 1, toDrafts: 1, skippedMalformed: 1 });
+    const imp = await admin.post('/api/imports', form(bad));
+    expect(imp.data.data).toMatchObject({ draftCount: 1, skippedMalformed: 1 });
+    expect(imp.data.message).toBe('已导入「支付宝交易明细.csv」：1 条进入草稿箱，跳过 1 行格式不对');
+  });
   it('超过大小上限或无法识别的文件被拒绝', async () => {
     const admin = await setupAdmin();
     expect((await admin.post('/api/imports', form(new Uint8Array(2 * 1024 * 1024)))).status).toBe(413);

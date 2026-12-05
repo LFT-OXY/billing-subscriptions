@@ -599,12 +599,13 @@ export class LedgerService {
     out.unmappedPayMethods = [...unmapped];
     return out;
   }
-  importRows(input: { platform: Platform; format: string; fileName: string; rows: StandardRow[]; fileHash?: string | null; filePath?: string | null; batchId?: string }) {
+  importRows(input: { platform: Platform; format: string; fileName: string; rows: StandardRow[]; skippedMalformed?: number; fileHash?: string | null; filePath?: string | null; batchId?: string }) {
     return this.atomic(() => {
       const batchId = input.batchId ?? this.createBatch({ ...input, rowCount: input.rows.length });
       const map = this.payMap(input.platform);
       const ms = this.loadMerchants();
       const counts = { draftCount: 0, skippedClosed: 0, skippedDuplicate: 0, needsManual: 0 };
+      const skippedMalformed = input.skippedMalformed ?? 0;
       for (const row of input.rows) {
         const r = this.rowToPayload(input.platform, row, map);
         if ('skip' in r) { counts.skippedClosed++; continue; }
@@ -616,8 +617,8 @@ export class LedgerService {
       const b = this.db.select().from(importBatches).where(eq(importBatches.id, batchId)).get()!;
       const total = { draftCount: b.draftCount + counts.draftCount, skippedClosed: input.batchId ? b.skippedClosed : counts.skippedClosed, skippedDuplicate: input.batchId ? b.skippedDuplicate : counts.skippedDuplicate, needsManual: b.needsManual + counts.needsManual };
       this.db.update(importBatches).set(total).where(eq(importBatches.id, batchId)).run();
-      const sk = [counts.skippedClosed && t.result.skippedClosed(counts.skippedClosed), counts.skippedDuplicate && t.result.skippedDuplicate(counts.skippedDuplicate)].filter(Boolean).join('、');
-      return { ok: true, message: t.result.imported(input.fileName, counts.draftCount, sk), data: { batchId, ...counts } };
+      const sk = [counts.skippedClosed && t.result.skippedClosed(counts.skippedClosed), counts.skippedDuplicate && t.result.skippedDuplicate(counts.skippedDuplicate), skippedMalformed && t.result.skippedMalformed(skippedMalformed)].filter(Boolean).join('、');
+      return { ok: true, message: t.result.imported(input.fileName, counts.draftCount, sk), data: { batchId, ...counts, skippedMalformed } };
     });
   }
   listBatches() {
