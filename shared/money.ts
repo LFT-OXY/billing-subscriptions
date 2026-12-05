@@ -31,3 +31,6 @@ export function formatMoney(minor: number, cur: Currency = 'CNY', opts: { sign?:
 /** 按汇率（1 主单位外币 = rate 人民币）折合为人民币分 */
 export const convertToBase = (minor: number, cur: Currency, rate: number) =>
   cur === 'CNY' ? minor : Math.round(toMajor(minor, cur) * rate * 100);
+/** convertToBase 的反向：人民币分按汇率（1 主单位外币 = rate 人民币）折合为外币最小单位 */
+export const convertFromBase = (cnyMinor: number, cur: Currency, rate: number) =>
+  cur === 'CNY' ? cnyMinor : toMinor(toMajor(cnyMinor, 'CNY') / rate, cur);

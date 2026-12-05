@@ -125,6 +125,14 @@ test('订阅核对：过了扣费日没对上显示「可能漏扣」，手动�
   await page.getByRole('dialog').getByRole('button', { name: /苹果服务/ }).click();
   await expect(page.getByText(/已手动关联：iCloud\+ 200GB/)).toBeVisible();
   await expect(page.getByText('已手动关联', { exact: true })).toBeVisible();
+
+  // 退订后只弹一条提示，且带「恢复扣费」
+  await page.getByRole('button', { name: '退订' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '退订' }).click();
+  const toasts = page.getByRole('status').filter({ hasText: 'iCloud+ 200GB：已标记退订' });
+  await expect(toasts.getByRole('button', { name: '恢复扣费' })).toBeVisible();
+  // 不用会重试的 toHaveCount：普通提示 4 秒后自动消失，重试等下去也会变成 1 条
+  expect(await toasts.count()).toBe(1);
 });
 
 test('桌面顶部胶囊：向下滚动后收缩，页面名出现在品牌旁；向上滚回恢复', async ({ page }) => {

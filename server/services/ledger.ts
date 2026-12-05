@@ -5,7 +5,7 @@ import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, or,
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { addDays, dayOfMonth, diffDays, isIsoDate, isValidTimeZone, monthOf } from '../../shared/dates.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
-import { CURRENCIES, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
+import { CURRENCIES, convertFromBase, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
 import type { DB } from '../db/index.ts';
 import {
   accounts, categories, categoryRules, drafts, fxOverrides, importBatches, ledgers, merchantAliases, merchants, payMethodMaps,
@@ -271,7 +271,7 @@ export class LedgerService {
     if (to === 'CNY') return { value: cny };
     const r = rateFor(this.db, this.ledgerId, to, date);
     if (!r) return { missing: to };
-    return { value: Math.round((cny / 100 / r.rate) * 10 ** CURRENCIES[to].digits) };
+    return { value: convertFromBase(cny, to, r.rate) };
   }
   setManualRate(date: string, currency: Currency, rate: number): Result {
     if (!isIsoDate(date)) rule(t.rule.invalidDate, 'date');
@@ -865,20 +865,7 @@ export class LedgerService {
     const b = blockers({ kind: 'transaction', flags, categoryId: p.categoryId });
     if (b.length) return { ok: false, message: b[0].message };
     const acc = this.account(p.accountId) ?? rule(t.rule.selectAccount, 'accountId');
-    let suffix = '';
-    if (!p.merchantId && p.merchantName && p.kind !== 'transfer') {
-      const m = this.addMerchant({ name: p.merchantName, categoryId: p.categoryId });
-      p.merchantId = m.id;
-      suffix += t.result.merchantCreated(m.name);
-    } else if (edits.categoryId && p.merchantId && edits.categoryId !== (d.payload as { categoryId?: string | null }).categoryId) {
-      // 确认时改了分类：记住「商户 → 分类」
-      this.db.insert(categoryRules).values({ id: randomUUID(), ledgerId: this.ledgerId, merchantId: p.merchantId, categoryId: edits.categoryId, source: 'learned', learnedOn: this.today })
-        .onConflictDoUpdate({ target: [categoryRules.ledgerId, categoryRules.merchantId], set: { categoryId: edits.categoryId, source: 'learned', learnedOn: this.today } }).run();
-      const name = p.merchantName.replace(new RegExp(` ${t.refundSuffix}$`), '');
-      suffix += t.result.learned(name, this.categoryPath(edits.categoryId));
-    }
-    let refundOf: string | null = null;
-    if (p.kind === 'refund') refundOf = edits.refundOf !== undefined ? edits.refundOf : (flags.refundCandidate ?? this.findRefundOriginal(p)?.id ?? null);
+    // 先做会被拒绝的折算，再写商户和学习规则：拒绝时返回 ok:false 不回滚事务，之前的写入会留下
     let amount = p.amount;
     let original: { amount: number; currency: Currency } | null = p.original ?? null;
     if (acc.currency !== p.currency) {
@@ -900,6 +887,20 @@ export class LedgerService {
         toAmount = c.value;
       }
     }
+    let suffix = '';
+    if (!p.merchantId && p.merchantName && p.kind !== 'transfer') {
+      const m = this.addMerchant({ name: p.merchantName, categoryId: p.categoryId });
+      p.merchantId = m.id;
+      suffix += t.result.merchantCreated(m.name);
+    } else if (edits.categoryId && p.merchantId && edits.categoryId !== (d.payload as { categoryId?: string | null }).categoryId) {
+      // 确认时改了分类：记住「商户 → 分类」
+      this.db.insert(categoryRules).values({ id: randomUUID(), ledgerId: this.ledgerId, merchantId: p.merchantId, categoryId: edits.categoryId, source: 'learned', learnedOn: this.today })
+        .onConflictDoUpdate({ target: [categoryRules.ledgerId, categoryRules.merchantId], set: { categoryId: edits.categoryId, source: 'learned', learnedOn: this.today } }).run();
+      const name = p.merchantName.replace(new RegExp(` ${t.refundSuffix}$`), '');
+      suffix += t.result.learned(name, this.categoryPath(edits.categoryId));
+    }
+    let refundOf: string | null = null;
+    if (p.kind === 'refund') refundOf = edits.refundOf !== undefined ? edits.refundOf : (flags.refundCandidate ?? this.findRefundOriginal(p)?.id ?? null);
     const tx = this.db.insert(transactions).values({
       id: randomUUID(), ledgerId: this.ledgerId, kind: p.kind, date: p.date, time: p.time ?? null, amount, currency: acc.currency, accountId: acc.id,
       toAccountId, toAmount, toCurrency, originalAmount: original?.amount ?? null, originalCurrency: original?.currency ?? null,

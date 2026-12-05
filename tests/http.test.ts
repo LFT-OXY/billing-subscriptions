@@ -379,6 +379,14 @@ describe('关闭两步验证', () => {
     expect([wrong.status, wrong.data.error.field]).toEqual([422, 'password']);
     expect((await bob.get('/api/me')).data.user.totpEnabled).toBe(true);
   });
+  it('两步验证未开启时同样校验当前密码，密码错计入失败次数', async () => {
+    const admin = await setupAdmin();
+    const bob = await userVia(admin, 'bob');
+    const wrong = await bob.post('/api/me/totp/disable', { password: 'not my password', code: '000000' });
+    expect([wrong.status, wrong.data.error?.field]).toEqual([422, 'password']);
+    for (let i = 0; i < 4; i++) await bob.post('/api/me/totp/disable', { password: 'not my password', code: '000000' });
+    expect((await bob.post('/api/me/totp/disable', { password: PW, code: '000000' })).status).toBe(429);
+  });
   it('关闭成功后同账号的其他会话失效，当前会话仍有效', async () => {
     const { bob, secret } = await bobWithTotp();
     const other = new Client();

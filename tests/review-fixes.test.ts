@@ -175,6 +175,50 @@ describe('没有汇率时不记 0 元', () => {
     expect(L.listTransactions({})).toEqual([]);
     expect(L.listDrafts('all').map((x) => x.id)).toEqual([d.id]);
   });
+  it('缺汇率被拒绝的确认不留下任何写入：不新建商户、不记分类规则，草稿仍待确认', () => {
+    const L = createTestEnv().ledger;
+    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD', openingBalance: 0 }).data!.id;
+    const jd = L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') }).id;
+    L.mapPayMethod('alipay', '余额', usd);
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [
+      row({ line: 1, time: '2026-12-03 10:00', amount: 12900, counterparty: '没见过的小店', platformTxId: 'FX2' }),
+      row({ line: 2, time: '2026-12-03 11:00', amount: 5000, counterparty: '京东', platformTxId: 'FX3' }),
+    ] });
+    const drafts = L.listDrafts('all');
+    const unknown = drafts.find((x) => x.payload.merchantName === '没见过的小店')!;
+    const known = drafts.find((x) => x.payload.merchantName === '京东')!;
+    const merchantsBefore = L.listMerchants().length;
+    const other = L.categoryIdByKey('shopping-store')!;
+
+    const r1 = L.confirmDraft(unknown.id, { categoryId: other });
+    expect([r1.ok, r1.message]).toEqual([false, expect.stringContaining('美元汇率')]);
+    const r2 = L.confirmDraft(known.id, { categoryId: other });
+    expect([r2.ok, r2.message]).toEqual([false, expect.stringContaining('美元汇率')]);
+
+    expect(L.categoryForMerchant(jd)).toBe(L.categoryIdByKey('shopping-online'));
+    expect(L.listMerchants().length).toBe(merchantsBefore);
+    expect(L.listDrafts('all').map((x) => x.id).sort()).toEqual([unknown.id, known.id].sort());
+  });
+  it('批量确认里缺汇率的一条只留在草稿箱，不新建商户，其他照常入账', () => {
+    const L = createTestEnv().ledger;
+    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD', openingBalance: 0 }).data!.id;
+    const cny = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') });
+    L.mapPayMethod('alipay', '余额', usd);
+    L.mapPayMethod('alipay', '银行卡', cny);
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [
+      row({ line: 1, time: '2026-12-03 10:00', amount: 12900, counterparty: '没见过的小店', platformTxId: 'FX4' }),
+      { ...row({ line: 2, time: '2026-12-03 11:00', amount: 5000, counterparty: '京东', platformTxId: 'FX5' }), payMethod: '银行卡' },
+    ] });
+    const unknown = L.listDrafts('all').find((x) => x.payload.merchantName === '没见过的小店')!;
+    // 草稿上先选好分类，未知商户就不再阻止批量确认
+    expect(L.updateDraft(unknown.id, { categoryId: L.categoryIdByKey('shopping-store') }).ok).toBe(true);
+    const merchantsBefore = L.listMerchants().length;
+
+    expect(L.confirmAllClean().data).toEqual({ confirmed: 1, left: 1 });
+    expect(L.listMerchants().length).toBe(merchantsBefore);
+    expect(L.listDrafts('all').map((x) => x.id)).toEqual([unknown.id]);
+  });
   it('关联交易时其中一边没有汇率，不按 0 元记金额变化', () => {
     const env = createTestEnv('2026-12-05');
     const L = env.ledger;

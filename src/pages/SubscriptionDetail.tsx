@@ -20,8 +20,10 @@ export function SubscriptionDetail() {
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [linking, setLinking] = useState<PeriodView | null>(null);
   const act = useLedgerAction((x: { url: string; body?: unknown }) => api.post<Result<{ version: number }>>(x.url, x.body ?? {}));
+  // 退订自己弹带「恢复扣费」的提示，不再弹服务器返回的那条
+  const cancelAct = useLedgerAction((x: { url: string; body?: unknown }) => api.post<Result<{ version: number }>>(x.url, x.body ?? {}), { silent: true });
   const setStatus = (status: string, version: number, then?: (r: Result<{ version: number }>) => void) =>
-    act.mutate({ url: `/api/subscriptions/${id}/status`, body: { status, version } }, { onSuccess: (r) => then?.(r as Result<{ version: number }>) });
+    (status === 'cancelled' ? cancelAct : act).mutate({ url: `/api/subscriptions/${id}/status`, body: { status, version } }, { onSuccess: (r) => then?.(r as Result<{ version: number }>) });
 
   const back = <Link to="/subscriptions" className="mb-3 inline-flex items-center gap-1 text-[17px] text-accent-text"><ChevronLeft className="size-5" aria-hidden />{d.back}</Link>;
   if (q.isError) {
