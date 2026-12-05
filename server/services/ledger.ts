@@ -1015,7 +1015,8 @@ export class LedgerService {
       return { ok: true, message: t.result.proposalDeleted(tx.merchantName, t.date.md(tx.date)) };
     }
     const after = Object.fromEntries(Object.entries(p.after ?? {}).filter(([k]) => (PICK_KEYS as readonly string[]).includes(k)));
-    const row = this.db.update(transactions).set({ ...after, version: tx.version + 1, updatedAt: nowIso() }).where(eq(transactions.id, tx.id)).returning().get();
+    // 与直接修改同一套校验与写入（含重新核对）；不合法时抛错，整个确认回滚，提议留在草稿箱
+    const row = this.editTransaction(tx.id, after, tx.version).data!;
     return { ok: true, message: t.result.proposalModified(row.merchantName, t.date.md(row.date), row.version) };
   }
 

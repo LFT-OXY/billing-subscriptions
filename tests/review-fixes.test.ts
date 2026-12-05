@@ -364,3 +364,58 @@ describe('登录失败记录清理', () => {
     expect(lim.blocked(['ip:9'], 10_000)).toBe(true);
   });
 });
+
+describe('确认修改提议走与直接修改相同的校验', () => {
+  const setup = () => {
+    const env = createTestEnv('2026-12-05');
+    const L = env.ledger;
+    const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const tx = L.addTransaction({ kind: 'expense', amount: toMinor(30), accountId: card, merchantName: '超市', date: '2026-12-03' }).data!;
+    const propose = (changes: Parameters<typeof L.proposeModify>[2]) => L.proposeModify('ai', tx.id, changes, '').data!.id;
+    const pendingIds = () => L.listDrafts('all').map((d) => d.id);
+    return { env, L, card, tx, propose, pendingIds };
+  };
+  it('金额为负的提议确认被拒绝，说明原因，提议仍在草稿箱，交易不变', () => {
+    const { L, tx, propose, pendingIds } = setup();
+    const id = propose({ amount: -toMinor(5) });
+    expect(() => L.confirmDraft(id)).toThrow('金额要大于 0');
+    expect(pendingIds()).toEqual([id]);
+    expect(L.getTransaction(tx.id)).toMatchObject({ amount: toMinor(30), version: 1 });
+  });
+  it('日期不合法的提议确认被拒绝，提议仍在草稿箱', () => {
+    const { L, tx, propose, pendingIds } = setup();
+    const id = propose({ date: '2026-13-40' });
+    expect(() => L.confirmDraft(id)).toThrow('日期格式不对');
+    expect(pendingIds()).toEqual([id]);
+    expect(L.getTransaction(tx.id)).toMatchObject({ date: '2026-12-03', version: 1 });
+  });
+  it('改到别的账本的账户的提议确认被拒绝，提议仍在草稿箱', () => {
+    const { env, L, card, tx, propose, pendingIds } = setup();
+    const bob = createTestEnv('2026-12-05', { db: env.db, username: 'bob' }).ledger;
+    const foreign = bob.addAccount({ name: '别人的卡', type: 'debit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const id = propose({ accountId: foreign });
+    expect(() => L.confirmDraft(id)).toThrow('请选择账户');
+    expect(pendingIds()).toEqual([id]);
+    expect(L.getTransaction(tx.id)).toMatchObject({ accountId: card, version: 1 });
+  });
+  it('改账户的提议确认后，交易币种与新账户一致', () => {
+    const { L, tx, propose, pendingIds } = setup();
+    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD', openingBalance: 0 }).data!.id;
+    const id = propose({ accountId: usd });
+    expect(L.confirmDraft(id).ok).toBe(true);
+    expect(L.getTransaction(tx.id)).toMatchObject({ accountId: usd, currency: 'USD', version: 2 });
+    expect(pendingIds()).toEqual([]);
+  });
+  it('改了已对上交易金额的提议确认后，那期的核对结果按新金额重算', () => {
+    const env = createTestEnv('2026-12-05');
+    const L = env.ledger;
+    const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const sub = L.addSubscription({ name: 'B站大会员', amount: toMinor(15), currency: 'CNY', accountId: card, startDate: '2026-12-03', cycle: { unit: 'month', every: 1 } }).data!;
+    const view = () => L.subscriptionDetail(sub.id)!.periods.find((x) => x.due === '2026-12-03')!;
+    const tx = L.addTransaction({ kind: 'expense', amount: toMinor(15), accountId: card, merchantName: 'B站大会员', date: '2026-12-03' }).data!;
+    expect(view().label).toBe('已对上');
+    const id = L.proposeModify('ai', tx.id, { amount: toMinor(25) }, '').data!.id;
+    expect(L.confirmDraft(id).ok).toBe(true);
+    expect([view().matchedTxId, view().actual, view().label]).toEqual([tx.id, toMinor(25), '金额变化 ¥15.00 → ¥25.00']);
+  });
+});
