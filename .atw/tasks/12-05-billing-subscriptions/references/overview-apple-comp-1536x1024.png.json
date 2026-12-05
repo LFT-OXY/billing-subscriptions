@@ -1,0 +1,10 @@
+{
+  "prompt": "A desktop web app screen for 「账单订阅」, a self-hosted personal bookkeeping and subscription manager, rendered edge to edge with crisp, readable Simplified Chinese UI text. No browser window, device, desk or mockup frame.\n\nThe signed-in user opens 总览 to see which subscriptions charge next, whether recent charges were matched, and how many imported drafts await confirmation. Account balances are secondary.\n\nLeading the screen: a large title 总览 and, beneath it, 即将扣费 shown as a stack of subscription cards: the top card is iCloud+ 200GB · 明天 12月6日 · ¥21.00 · 招商银行信用卡, and behind it the next cards peek out with their names and dates — 腾讯视频 VIP 12月8日 ¥30.00, ChatGPT Plus 12月9日 $20.00, 阿里云 ECS 12月12日 ¥99.00, 房租 12月18日 ¥3,200.00. Beside the stack: 未来 30 天 ¥3,833.22 · 9 笔. To the right: a 草稿箱 card (23 条待确认 · 支付宝导入 18 · AI 助手 5 · 疑似重复 2) with a 去确认 button, and 本月支出 ¥1,284.60 · 其中订阅 ¥81.00. Below: 最近核对 — Apple Music 已对上; 哔哩哔哩大会员 金额变化 ¥15 → ¥25; 百度网盘 SVIP 宽限期中; 爱奇艺黄金 VIP 可能漏扣 (warning icon).\n\nFrame: a translucent left sidebar with mark and name 账单订阅 and 总览, 订阅, 草稿箱 23, 交易, 账户, 导入账单, 设置; toolbar with search, primary button 记一笔, secondary 导入账单, avatar at the far edge.\n\nThe look is a native macOS / iOS app: a frosted translucent sidebar over a soft light-grey window ground, large bold titles in a PingFang-style Chinese sans, white continuous-corner cards with gentle depth, system blue for actions and selection, and each subscription identified by its own small rounded app-style icon. Signature: upcoming subscriptions held as an Apple Wallet–style stack of cards with the next charge on top.",
+  "model": "chinhae-2/gpt-image-2.6",
+  "tool": "magpie-image generate_image",
+  "size": "1536x1024",
+  "quality": "high",
+  "references": [],
+  "round": "direction decision comp · reroll 1 safer",
+  "createdAt": "2026-12-05"
+}

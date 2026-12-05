@@ -55,6 +55,8 @@ max_journal_lines: 2000
 #   description: false  # true: add a short paragraph on WHY under the title lines
 #   one_line: false     # true: one single title line for all the changes
 #   omit_scope: false   # true: write `type: subject`, without a scope
+commit_message:
+  language: zh-CN
 
 #-------------------------------------------------------------------------------
 # Task Lifecycle Hooks

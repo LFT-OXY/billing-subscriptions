@@ -17,7 +17,10 @@ Questions to answer:
 - Which shared components must be used instead of building a new one?
 -->
 
-(To be filled by the team)
+- 视觉方向：**Apple 原生质感**（2026-12-05 经 impeccable 决策页选定）；数值来源：用户 2026-12-06 点头的完整原型（ATW 任务 `12-05-billing-subscriptions`，视觉基线见该任务 `ui-direction.md` 第 5 节，原型源码副本在 `references/prototype/src/index.html`）。
+- 组件底座：shadcn/ui（Base UI 底层）+ Tailwind v4；动效层 Animate UI（motion 锁 `^14`）；beUI 只挑展示型组件（数字滚动、迷你趋势线等），弹层类一律用 shadcn + Animate UI。
+- 令牌落地：下面的颜色、圆角、阴影、时长以 CSS 变量定义，作为 shadcn 主题变量的唯一来源；浅色写在 `:root`，深色写在 `[data-theme="dark"]`（或 `.dark`），「跟随系统」按 `prefers-color-scheme` 切换。正式代码中的变量与共用组件由切工单时排在最前的打地基工单（design-foundation）建立，本文件只记规则。
+- 主题三种都要：浅色、深色、跟随系统。
 
 ---
 
@@ -25,7 +28,26 @@ Questions to answer:
 
 <!-- Each color and what it is for: text, background, primary action, selection, status. Hex values or token names. -->
 
-(To be filled by the team)
+| 令牌 | 浅色 | 深色 | 用途 |
+|---|---|---|---|
+| `--bg` | #F2F2F7 | #000000 | 窗口底色 |
+| `--card` | #FFFFFF | #2C2C2E | 卡片、列表容器 |
+| `--inset` | #F2F2F7 | #1C1C1E | 卡片内凹区、分组底 |
+| `--wcard` | #FFFFFF | #3A3A3C | 钱包叠放卡片 |
+| `--text` | #1C1C1E | #F5F5F7 | 主文字 |
+| `--text-2` | #6E6E73 | #98989D | 次文字、说明、标签 |
+| `--sep` | rgba(60,60,67,.12) | rgba(84,84,88,.55) | 分隔线、发丝边框 |
+| `--fill` | rgba(118,118,128,.12) | rgba(118,118,128,.24) | 次级按钮底、分段控件底 |
+| `--glass` | rgba(244,244,249,.72) | rgba(28,28,30,.74) | 毛玻璃（顶部胶囊、底部标签栏、弹出层）；不支持 `backdrop-filter` 时用 `--glass-solid`（#F4F4F9 / #1C1C1E） |
+| `--accent` | #0A84FF | #0A84FF | 唯一操作色：主按钮、选中、链接、当前导航高亮、草稿箱角标 |
+| `--accent-text` | #0062CC | #4DA3FF | 蓝色用作正文文字时（保证对比度） |
+| `--warn` / `--warn-text` | #FF9F0A / #9A5600 | #FF9F0A / #FFB340 | 宽限期、金额变化、试用转正、疑似重复等「需要看一下」 |
+| `--danger` / `--danger-text` | #FF453A / #C4251A | #FF453A / #FF6961 | **只用于**可能漏扣与危险操作（删除、退订） |
+| `--ok` / `--ok-text` | #30D158 / #1B7A38 | #30D158 / #30D158 | **只用于**已对上、已入账等成功状态 |
+
+- 状态色各配一个 `*-soft` 底色（12–22% 透明度）做标签和横幅底。
+- 支出金额用 `--text`，不用红色；收入、退款可用 `+` 号区分，不靠红绿。不得出现炒股式满屏红绿。
+- 状态不能只靠颜色表达，必须同时有文字或图标。
 
 ---
 
@@ -33,7 +55,18 @@ Questions to answer:
 
 <!-- Font families, the size and weight for each text role (title, body, caption, label, data), line heights -->
 
-(To be filled by the team)
+- 字体：`-apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif`；不加载网络字体。
+- 所有金额、日期、数量一律 `font-variant-numeric: tabular-nums`。
+
+| 角色 | 字号 | 字重 |
+|---|---|---|
+| 页面大标题 | 34px | 700 |
+| 关键金额（如未来 30 天合计、本月支出） | clamp(28px, 2.6vw, 36px) | 700 |
+| 区块标题 | 19px | 600 |
+| 正文 | 16px | 400 |
+| 次要文字、表单标签 | 14px | 400–500 |
+| 辅助说明、标签 | 13px | 400–500 |
+| 顶部胶囊导航项 | 15px | 600 |
 
 ---
 
@@ -41,7 +74,13 @@ Questions to answer:
 
 <!-- The spacing scale, corner radii, shadow levels, and when each is used -->
 
-(To be filled by the team)
+- 圆角：卡片 `--r-card` 18px；卡片内元素 `--r-inner` 14px；控件 `--r-ctl` 10px；胶囊导航、标签、圆形按钮 999px。
+- 阴影：
+  - `--shadow-card`（浅色）`0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.05)`；深色只用 1px 内高光。
+  - `--shadow-wcard` 钱包卡片专用，比普通卡片略重。
+  - `--shadow-pop` 弹出层、对话框、收缩后的浮动胶囊。
+- 内容区：桌面居中，最大宽度约 1200px（顶部栏内框 1264px，左右内边距 32px）；不使用左侧侧栏。
+- 动效令牌：时长 `--dur-s` 160ms / `--dur-m` 240ms / `--dur-l` 320ms；曲线 `--ease-out` cubic-bezier(.2,.8,.2,1)，弹性 `--ease-spring` cubic-bezier(.34,1.4,.64,1)。动效只改 transform / opacity，不阻塞点击；系统「减少动态效果」或应用内开关打开时降为直接切换或淡入淡出。
 
 ---
 
@@ -49,7 +88,15 @@ Questions to answer:
 
 <!-- How buttons, inputs, tables, dialogs and other shared components look, with their variants and states -->
 
-(To be filled by the team)
+- **顶部悬浮胶囊导航（桌面）**：左侧小号品牌；居中毛玻璃胶囊，只放 4 项「总览 · 订阅 · 草稿箱（内嵌蓝色角标）· 交易」，当前项有滑动高亮胶囊，项高约 40px、左右内边距 22px；右侧搜索按钮（42px 圆形）、圆形主按钮「＋ 记一笔」、头像。账户、导入账单、设置收在头像菜单里。
+  - 页面在顶部时：顶部栏透明、胶囊底色很淡，大标题在内容区左上方。
+  - 向下滚动超过约 24px：顶部栏收紧，胶囊变为带 `--glass` 与 `--shadow-pop` 的浮动胶囊，大标题淡出上移，页面名以 15px 小字出现在品牌旁（左侧竖线分隔）；向上滚动或回到顶部平滑恢复。
+- **底部悬浮胶囊标签栏（手机）**：总览 · 订阅 · 中间蓝色圆形「＋」（记一笔）· 草稿箱（角标）· 交易；毛玻璃；顶部大标题滚动时折叠为居中小标题。
+- **钱包式叠放卡片**：总览「即将扣费」的标志组件。下一笔在最上面，后面的卡片错层露出名称、日期、金额和状态标签；悬停或横向滑动扇形展开；点击以共享元素方式展开为订阅详情。超过 6 笔只露出前 5 张并显示「还有 N 个」。
+- **按钮**：主按钮系统蓝实心白字；次按钮 `--fill` 底；危险操作红色文字，需二次确认。
+- **状态标签**：圆角胶囊 + 图标 + 文字，底色用对应 `*-soft`，文字用 `*-text`。
+- **弹出层**：记一笔、详情、对话框用毛玻璃面板，桌面居中或侧边、手机从底部滑出，弹性进入。
+- **订阅图标**：圆角方块 + 接近品牌的底色 + 名称首字或简化字形（如「iC」「腾」「G」「阿」）。
 
 ---
 
@@ -57,7 +104,9 @@ Questions to answer:
 
 <!-- Which icon set, stroke width and size; rules for illustrations and photos -->
 
-(To be filled by the team)
+- 图标：lucide 风格线性图标（正式实现用 lucide-react），常规 20px。
+- 不使用苹果商标、SF Symbols、任何品牌 logo；头像用首字圆形。
+- 不用插画和照片充当装饰；空状态用图标 + 一句话 + 一个主操作。
 
 ---
 
@@ -65,4 +114,7 @@ Questions to answer:
 
 <!-- Visual inconsistencies your team has shipped: off-scale colors, one-off buttons, cramped mobile layouts -->
 
-(To be filled by the team)
+- 用左侧侧栏做主导航：用户明确认为像后台管理系统（2026-12-05），已改为顶部悬浮胶囊。
+- 把红色用于支出或草稿角标：红色只留给可能漏扣和危险操作。
+- 到处使用毛玻璃：只用于顶部胶囊、底部标签栏和弹出层。
+- 动效阻塞操作或忽略「减少动态效果」。
