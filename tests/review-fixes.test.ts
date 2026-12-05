@@ -143,3 +143,53 @@ describe('修改转账后仍是合法转账', () => {
     expect(fromNew.field).toBe('toAmount');
   });
 });
+
+describe('没有汇率时不记 0 元', () => {
+  it('美元订阅扣在人民币无账单导入账户、没有美元汇率时不自动记账，有汇率后下一次每日核对补记', () => {
+    const env = createTestEnv('2026-12-05');
+    const L = env.ledger;
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0, noBillImport: true }).data!.id;
+    const sub = L.addSubscription({ name: 'ChatGPT Plus', amount: toMinor(20, 'USD'), currency: 'USD', accountId: acc, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } }).data!;
+    L.runDaily();
+    const autoTx = () => L.listTransactions({}).filter((x) => x.source === 'subscription-auto');
+    const period = () => L.periodsOf(sub.id).find((p) => p.due === '2026-12-05')!;
+    expect(autoTx()).toEqual([]);
+    expect([period().state, period().matchedTxId]).toEqual(['scheduled', null]);
+    env.setRate('USD', '2026-12-06', 7.1);
+    env.clock.set('2026-12-06');
+    L.runDaily();
+    expect(autoTx().map((x) => [x.date, x.amount, x.currency, x.originalAmount, x.originalCurrency])).toEqual([['2026-12-05', toMinor(142), 'CNY', toMinor(20, 'USD'), 'USD']]);
+    expect(period().state).toBe('paid');
+  });
+  it('确认草稿需要换算却没有汇率时被拒绝，说明缺哪种币种的汇率，不入账', () => {
+    const L = createTestEnv().ledger;
+    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD', openingBalance: 0 }).data!.id;
+    L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') });
+    L.mapPayMethod('alipay', '余额', usd);
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row({ line: 1, time: '2026-12-03 10:00', amount: 12900, counterparty: '京东', platformTxId: 'FX1' })] });
+    const [d] = L.listDrafts('all');
+    const r = L.confirmDraft(d.id);
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('美元汇率');
+    expect(L.listTransactions({})).toEqual([]);
+    expect(L.listDrafts('all').map((x) => x.id)).toEqual([d.id]);
+  });
+  it('关联交易时其中一边没有汇率，不按 0 元记金额变化', () => {
+    const env = createTestEnv('2026-12-05');
+    const L = env.ledger;
+    const cny = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const jpy = L.addAccount({ name: '日元卡', type: 'debit', currency: 'JPY', openingBalance: 0 }).data!.id;
+    const sub = L.addSubscription({ name: '视频会员', amount: toMinor(30), currency: 'CNY', accountId: cny, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } }).data!;
+    const tx = L.addTransaction({ kind: 'expense', amount: toMinor(600, 'JPY'), accountId: jpy, merchantName: '视频会员', date: '2026-12-05' }).data!;
+    const p = L.periodsOf(sub.id).find((x) => x.due === '2026-12-05')!;
+    L.linkPeriod(p.id, tx.id);
+    expect(L.subscriptionDetail(sub.id)!.periods.find((x) => x.due === '2026-12-05')!.priceChange).toBeNull();
+  });
+  it('没有汇率时扣费提醒写原币金额，不写 ¥0.00', () => {
+    const L = createTestEnv('2026-12-05').ledger;
+    const acc = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    L.addSubscription({ name: 'ChatGPT Plus', amount: toMinor(20, 'USD'), currency: 'USD', accountId: acc, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 } });
+    L.runDaily();
+    expect(L.listReminders().filter((r) => r.kind === 'due-tomorrow').map((r) => r.title)).toEqual(['ChatGPT Plus 明天扣费 $20.00']);
+  });
+});

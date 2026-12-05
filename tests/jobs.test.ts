@@ -84,4 +84,13 @@ describe('定时任务', () => {
     expect(readdirSync(path.join(dir, 'backups'))).toHaveLength(2);
     expect(db.select().from(reminders).all().some((r) => r.kind === 'calibrate')).toBe(true);
   });
+  it('同一轮里先拉汇率、再跑每日核对：外币订阅当天按新汇率自动记账', async () => {
+    const { user, ledger } = createUserWithLedger(db, { username: 'alice', password: 'correct horse battery', role: 'user' });
+    const L = new LedgerService(db, { ledgerId: ledger.id, userId: user.id, today: () => '2026-12-05' });
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0, noBillImport: true }).data!.id;
+    L.addSubscription({ name: 'ChatGPT Plus', amount: 2000, currency: 'USD', accountId: acc, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 } });
+    const s = createScheduler({ db, dataDir: dir, now: () => new Date('2026-12-06T01:00:00Z'), fetchImpl: async () => ok({ '2026-12-05': 7.1 }) });
+    await s.tick();
+    expect(L.listTransactions({}).filter((x) => x.source === 'subscription-auto').map((x) => [x.date, x.amount])).toEqual([['2026-12-06', 14200]]);
+  });
 });

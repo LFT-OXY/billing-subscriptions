@@ -27,6 +27,15 @@ export function createScheduler(deps: SchedulerDeps) {
     running = true;
     const now = deps.now();
     try {
+      // 先拉汇率再跑每日核对：外币订阅自动记账要用当天的汇率
+      const fx = getAppSetting<{ date?: string; ok?: boolean; at?: string }>(deps.db, 'fx-last', {});
+      const utcToday = now.toISOString().slice(0, 10);
+      const retryDue = !fx.ok && (!fx.at || now.getTime() - Date.parse(fx.at) > 3600e3);
+      if (fx.date !== utcToday || retryDue) {
+        const r = await fetchRates(deps.db, now, { source: deps.fxSource, fetchImpl: deps.fetchImpl });
+        setAppSetting(deps.db, 'fx-last', { date: utcToday, ok: r.ok, at: now.toISOString() });
+        if (!r.ok) logger.warn('fx fetch failed', { error: r.error });
+      }
       for (const u of deps.db.select().from(users).where(eq(users.status, 'active')).all()) {
         const tz = getSettings(deps.db, u.id).timezone;
         const today = todayIn(tz, now);
@@ -37,14 +46,6 @@ export function createScheduler(deps: SchedulerDeps) {
         } catch (e) {
           logger.error('daily job failed', { user: u.id, error: e instanceof Error ? e.message : String(e) });
         }
-      }
-      const fx = getAppSetting<{ date?: string; ok?: boolean; at?: string }>(deps.db, 'fx-last', {});
-      const utcToday = now.toISOString().slice(0, 10);
-      const retryDue = !fx.ok && (!fx.at || now.getTime() - Date.parse(fx.at) > 3600e3);
-      if (fx.date !== utcToday || retryDue) {
-        const r = await fetchRates(deps.db, now, { source: deps.fxSource, fetchImpl: deps.fetchImpl });
-        setAppSetting(deps.db, 'fx-last', { date: utcToday, ok: r.ok, at: now.toISOString() });
-        if (!r.ok) logger.warn('fx fetch failed', { error: r.error });
       }
       const b = getBackupSettings(deps.db);
       const last = getAppSetting<string | null>(deps.db, 'backup-last', null);

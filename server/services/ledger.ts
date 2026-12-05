@@ -231,14 +231,16 @@ export class LedgerService {
       return { value: convertToBase(minor, cur, unit.rate), fallback: unit.fallback };
     };
   }
-  /** 金额从一种币种换到另一种（经人民币） */
-  private convertBetween(minor: number, from: Currency, to: Currency, date: string) {
-    if (from === to) return minor;
-    const cny = from === 'CNY' ? minor : this.convertToCNY(minor, from, date).value;
-    if (to === 'CNY') return cny;
+  /** 金额从一种币种换到另一种（经人民币）；缺汇率时返回缺的币种，调用方不得按 0 写库 */
+  private convertBetween(minor: number, from: Currency, to: Currency, date: string): { value: number } | { missing: Currency } {
+    if (from === to) return { value: minor };
+    const src = rateFor(this.db, this.ledgerId, from, date);
+    if (!src) return { missing: from };
+    const cny = convertToBase(minor, from, src.rate);
+    if (to === 'CNY') return { value: cny };
     const r = rateFor(this.db, this.ledgerId, to, date);
-    if (!r) return 0;
-    return Math.round((cny / 100 / r.rate) * 10 ** CURRENCIES[to].digits);
+    if (!r) return { missing: to };
+    return { value: Math.round((cny / 100 / r.rate) * 10 ** CURRENCIES[to].digits) };
   }
   setManualRate(date: string, currency: Currency, rate: number): Result {
     if (!isIsoDate(date)) rule(t.rule.invalidDate, 'date');
@@ -842,7 +844,9 @@ export class LedgerService {
     let original: { amount: number; currency: Currency } | null = p.original ?? null;
     if (acc.currency !== p.currency) {
       original = { amount: p.amount, currency: p.currency };
-      amount = this.convertBetween(p.amount, p.currency, acc.currency, p.date);
+      const c = this.convertBetween(p.amount, p.currency, acc.currency, p.date);
+      if ('missing' in c) return { ok: false, message: t.rule.fxMissing(t.currency[c.missing]) };
+      amount = c.value;
     }
     let toAccountId: string | null = null, toAmount: number | null = null, toCurrency: Currency | null = null;
     if (p.kind === 'transfer') {
@@ -850,7 +854,12 @@ export class LedgerService {
       if (to.id === acc.id) rule(t.rule.sameAccount, 'toAccountId');
       toAccountId = to.id;
       toCurrency = to.currency;
-      toAmount = to.currency === acc.currency ? amount : this.convertBetween(p.amount, p.currency, to.currency, p.date);
+      if (to.currency === acc.currency) toAmount = amount;
+      else {
+        const c = this.convertBetween(p.amount, p.currency, to.currency, p.date);
+        if ('missing' in c) return { ok: false, message: t.rule.fxMissing(t.currency[c.missing]) };
+        toAmount = c.value;
+      }
     }
     const tx = this.db.insert(transactions).values({
       id: randomUUID(), ledgerId: this.ledgerId, kind: p.kind, date: p.date, time: p.time ?? null, amount, currency: acc.currency, accountId: acc.id,
@@ -1130,10 +1139,12 @@ export class LedgerService {
   private matchPeriod(p: PeriodRow, tx: TxRow, by: 'auto' | 'manual' | 'auto-post') {
     this.db.update(subscriptionPeriods).set({ state: 'paid', matchedTxId: tx.id, actual: tx.amount, matchedBy: by }).where(eq(subscriptionPeriods.id, p.id)).run();
     const s = this.sub(p.subscriptionId)!;
-    const exp = this.convertToCNY(p.expected, p.currency, p.due).value;
-    const act = this.convertToCNY(tx.amount, tx.currency, tx.date).value;
-    if (exceedsTolerance(exp, act, s.tolerancePct)) {
-      this.db.insert(priceChanges).values({ id: randomUUID(), ledgerId: this.ledgerId, subscriptionId: s.id, periodId: p.id, fromAmount: exp, toAmount: act, onDate: tx.date, applied: false }).run();
+    const exp = this.convertToCNY(p.expected, p.currency, p.due);
+    const act = this.convertToCNY(tx.amount, tx.currency, tx.date);
+    // 任一边没汇率就没法比较，不按 0 元记金额变化
+    if (exp.missing || act.missing) return;
+    if (exceedsTolerance(exp.value, act.value, s.tolerancePct)) {
+      this.db.insert(priceChanges).values({ id: randomUUID(), ledgerId: this.ledgerId, subscriptionId: s.id, periodId: p.id, fromAmount: exp.value, toAmount: act.value, onDate: tx.date, applied: false }).run();
     }
   }
 
@@ -1161,7 +1172,9 @@ export class LedgerService {
       const s = subMap.get(p.subscriptionId);
       const acc = s && accs.get(s.accountId);
       if (!s || !acc?.noBillImport || acc.archived) continue;
-      const amount = this.convertBetween(p.expected, p.currency, acc.currency, p.due);
+      const c = this.convertBetween(p.expected, p.currency, acc.currency, p.due);
+      if ('missing' in c) continue; // 没汇率：这期保持未对上，等有汇率的那次每日核对再记
+      const amount = c.value;
       const tx = this.db.insert(transactions).values({
         id: randomUUID(), ledgerId: this.ledgerId, kind: 'expense', date: p.due, amount, currency: acc.currency, accountId: acc.id, merchantName: s.name, categoryId: s.categoryId,
         note: t.autoPostNote, source: 'subscription-auto', originalAmount: p.currency !== acc.currency ? p.expected : null, originalCurrency: p.currency !== acc.currency ? p.currency : null,
@@ -1267,7 +1280,8 @@ export class LedgerService {
     const today = this.today;
     for (const v of this.upcoming(7)) {
       const s = { name: v.name };
-      const money = formatMoney(v.expectedCNY);
+      // 折合人民币为 0 而原币金额不为 0，说明缺汇率：提醒里写原币金额
+      const money = v.expectedCNY || !v.expected ? formatMoney(v.expectedCNY) : formatMoney(v.expected, v.currency);
       if (v.daysUntil != null && v.daysUntil >= 1 && v.daysUntil <= Math.max(1, (this.sub(v.subscriptionId)?.remindDays ?? 1))) {
         this.remind('due-tomorrow', `due:${v.id}`, v.daysUntil === 1 ? t.reminder.tomorrow(s.name, money) : t.reminder.dueSoon(s.name, v.daysUntil, money), `/subscriptions/${v.subscriptionId}`, 'accent');
       }

@@ -108,6 +108,7 @@ export const zhCN = {
     unsupportedFile: '无法识别的账单文件：请上传支付宝 App/网页 CSV 或微信 CSV/XLSX',
     notAutoPost: '这笔交易不是订阅自动记账',
     rateInvalid: '汇率要大于 0',
+    fxMissing: (cur: string) => `还没有${cur}汇率，没法换算金额：先在设置里手动填一个${cur}汇率，或等汇率拉取成功后再确认`,
     kindRequired: '请选择交易类型',
   },
 
