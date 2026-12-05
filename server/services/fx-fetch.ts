@@ -8,7 +8,7 @@ import { reminders, users } from '../db/schema.ts';
 import { eq } from 'drizzle-orm';
 import { setAutoRate } from './fx.ts';
 
-export const DEFAULT_FX_SOURCE = 'https://api.frankfurter.dev/v1';
+const DEFAULT_FX_SOURCE = 'https://api.frankfurter.dev/v1';
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 export async function fetchRates(db: DB, now: Date, opts: { source?: string; fetchImpl?: Fetch } = {}) {

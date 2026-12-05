@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
-import { addDays, diffDays, isIsoDate, isValidTimeZone, monthOf } from '../../shared/dates.ts';
+import { addDays, dayOfMonth, diffDays, isIsoDate, isValidTimeZone, monthOf } from '../../shared/dates.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import { CURRENCIES, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
 import type { DB } from '../db/index.ts';
@@ -61,7 +61,7 @@ export interface TxPayload {
   original?: { amount: number; currency: Currency } | null;
 }
 /** 草稿负载的统一视图：交易字段，加上提议（targetId/before/after）与订阅草稿（name）字段 */
-export type DraftPayload = TxPayload & { targetId?: string; targetVersion?: number; before?: Record<string, unknown>; after?: Record<string, unknown>; reason?: string; name?: string };
+type DraftPayload = TxPayload & { targetId?: string; targetVersion?: number; before?: Record<string, unknown>; after?: Record<string, unknown>; reason?: string; name?: string };
 export interface SubscriptionInput {
   name: string;
   icon?: string;
@@ -1048,7 +1048,7 @@ export class LedgerService {
     const trackFrom = x.trackFrom ?? (x.startDate >= addDays(this.today, -40) ? x.startDate : this.today);
     return this.db.insert(subscriptions).values({
       id: randomUUID(), ledgerId: this.ledgerId, name: x.name.trim(), icon: x.icon ?? '', amount: x.amount, currency: x.currency, accountId: x.accountId,
-      cycleUnit: x.cycle.unit, cycleEvery: x.cycle.every, startDate: x.startDate, anchorDay: Number(x.startDate.slice(8, 10)), trackFrom,
+      cycleUnit: x.cycle.unit, cycleEvery: x.cycle.every, startDate: x.startDate, anchorDay: dayOfMonth(x.startDate), trackFrom,
       trialEnd: x.trialEnd || null, trialAmount: x.trialAmount ?? 0, keywords: x.keywords?.filter((k) => k.trim()).length ? x.keywords : [x.name.trim()],
       categoryId: x.categoryId ?? null, tolerancePct: x.tolerancePct ?? 7.5, earlyDays: x.earlyDays ?? 2, lateDays: x.lateDays ?? 7, graceDays: x.graceDays ?? 3,
       remindDays: x.remindDays ?? 1, note: x.note ?? '',
@@ -1072,7 +1072,7 @@ export class LedgerService {
       }
       if (x.keywords) set.keywords = x.keywords.filter((k) => k.trim());
       if (x.cycle) Object.assign(set, { cycleUnit: x.cycle.unit, cycleEvery: x.cycle.every });
-      if (x.startDate) set.anchorDay = Number(x.startDate.slice(8, 10));
+      if (x.startDate) set.anchorDay = dayOfMonth(x.startDate);
       const scheduleChanged = !!(x.cycle || x.startDate || x.trialEnd !== undefined || x.currency);
       const row = this.db.update(subscriptions).set({ ...set, version: s.version + 1 }).where(eq(subscriptions.id, id)).returning().get();
       if (x.amount !== undefined && x.amount !== s.amount) {

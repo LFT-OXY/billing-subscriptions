@@ -5,7 +5,7 @@ import { RuleError } from '../services/errors.ts';
 import { parseCsv } from './csv.ts';
 import { excelSerialToDateTime, readXlsxFirstSheet } from './xlsx.ts';
 
-export type BillFormat = 'alipay-app-csv' | 'alipay-web-csv' | 'wechat-csv' | 'wechat-xlsx';
+type BillFormat = 'alipay-app-csv' | 'alipay-web-csv' | 'wechat-csv' | 'wechat-xlsx';
 export interface ParsedBill {
   platform: Platform;
   format: BillFormat;
@@ -37,7 +37,7 @@ const LAYOUTS: Record<BillFormat, Layout> = {
 };
 LAYOUTS['wechat-xlsx'] = { ...LAYOUTS['wechat-csv'] };
 // 网页版没有付款方式列：用一个固定名称，让用户一次性对应到账户
-export const ALIPAY_WEB_PAY_METHOD = '支付宝网页账单';
+const ALIPAY_WEB_PAY_METHOD = '支付宝网页账单';
 
 const clean = (v: unknown) => String(v ?? '').replace(/[\t ]/g, '').trim();
 // 平台用「/」表示空值

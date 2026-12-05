@@ -13,9 +13,9 @@ import path from 'node:path';
 import { rule, RuleError } from './errors.ts';
 import { createUserWithLedger } from './users.ts';
 
-export const accountFields = { id: users.id, username: users.username, role: users.role, status: users.status, createdAt: users.createdAt, lastLoginAt: users.lastLoginAt, totpEnabled: users.totpEnabled };
+const accountFields = { id: users.id, username: users.username, role: users.role, status: users.status, createdAt: users.createdAt, lastLoginAt: users.lastLoginAt, totpEnabled: users.totpEnabled };
 
-export function validateCredentials(username: unknown, password: unknown) {
+function validateCredentials(username: unknown, password: unknown) {
   if (typeof username !== 'string' || !/^[A-Za-z0-9_.\-一-龥]{2,32}$/.test(username.trim())) rule(msg.auth.usernameInvalid, 'username');
   if (typeof password !== 'string' || password.length < 10) rule(msg.auth.passwordTooShort, 'password');
   return { username: (username as string).trim(), password: password as string };

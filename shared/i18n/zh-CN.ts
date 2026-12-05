@@ -215,4 +215,3 @@ export const zhCN = {
     backupFailed: (err: string) => `整库备份失败：${err}`,
   },
 };
-export type Messages = typeof zhCN;

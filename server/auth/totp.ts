@@ -3,7 +3,7 @@ import { zhCN } from '../../shared/i18n/zh-CN.ts';
 
 // RFC 6238：SHA-1、30 秒、6 位
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-export function base32Encode(buf: Buffer) {
+function base32Encode(buf: Buffer) {
   let bits = 0, value = 0, out = '';
   for (const b of buf) {
     value = (value << 8) | b;
@@ -13,7 +13,7 @@ export function base32Encode(buf: Buffer) {
   if (bits > 0) out += ALPHABET[(value << (5 - bits)) & 31];
   return out;
 }
-export function base32Decode(s: string) {
+function base32Decode(s: string) {
   const clean = s.replace(/=+$/, '').replace(/\s/g, '').toUpperCase();
   let bits = 0, value = 0;
   const out: number[] = [];

@@ -6,7 +6,6 @@ export const CURRENCIES = {
 } as const;
 export type Currency = keyof typeof CURRENCIES;
 export const CURRENCY_CODES = Object.keys(CURRENCIES) as Currency[];
-export const BASE_CURRENCY: Currency = 'CNY';
 
 export const isCurrency = (x: unknown): x is Currency => typeof x === 'string' && x in CURRENCIES;
 

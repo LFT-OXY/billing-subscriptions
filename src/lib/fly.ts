@@ -4,7 +4,7 @@ function target() {
   const all = [...document.querySelectorAll<HTMLElement>('[data-nav="transactions"]')];
   return all.find((el) => el.offsetParent !== null) ?? null;
 }
-export function bumpNav(name: string) {
+function bumpNav(name: string) {
   for (const el of document.querySelectorAll<HTMLElement>(`[data-nav="${name}"]`)) {
     el.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: reduced() ? 1 : 320, easing: 'cubic-bezier(.2,.8,.2,1)' });
   }

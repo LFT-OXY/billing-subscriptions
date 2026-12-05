@@ -20,7 +20,7 @@ const colIndex = (ref: string) => {
 
 export interface XlsxLimits { entryBytes: number; totalBytes: number }
 // 解压上限：单个条目与本次解压总量。真实微信账单一年也远小于此
-export const XLSX_LIMITS: XlsxLimits = { entryBytes: 32 * 1024 * 1024, totalBytes: 64 * 1024 * 1024 };
+const XLSX_LIMITS: XlsxLimits = { entryBytes: 32 * 1024 * 1024, totalBytes: 64 * 1024 * 1024 };
 
 /** 读取 XLSX 第一张表为二维字符串数组；数字单元格保留为数字。只解压需要的条目，解压后大小超过上限时抛错 */
 export function readXlsxFirstSheet(bytes: Uint8Array, limits: XlsxLimits = XLSX_LIMITS): (string | number)[][] {

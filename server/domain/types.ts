@@ -3,7 +3,7 @@ import type { Currency } from '../../shared/money.ts';
 export type TxKind = 'expense' | 'income' | 'transfer' | 'refund' | 'adjustment';
 export type TxSource = 'manual' | 'alipay' | 'wechat' | 'ai' | 'subscription-auto';
 export type Platform = 'alipay' | 'wechat';
-export type CycleUnit = 'day' | 'week' | 'month' | 'year';
+type CycleUnit = 'day' | 'week' | 'month' | 'year';
 export interface Cycle {
   unit: CycleUnit;
   every: number;
@@ -26,14 +26,14 @@ export interface SubscriptionRule {
   keywords: string[];
 }
 
-export type PeriodState = 'scheduled' | 'paid' | 'skipped' | 'trial';
-export type MatchedBy = 'auto' | 'manual' | 'auto-post';
+type PeriodState = 'scheduled' | 'paid' | 'skipped' | 'trial';
+type MatchedBy = 'auto' | 'manual' | 'auto-post';
 export interface PeriodFacts {
   due: string;
   state: PeriodState;
   matchedBy: MatchedBy | null;
 }
-export type PeriodStatus = 'trial' | 'skipped' | 'changed' | 'matched' | 'upcoming' | 'due' | 'grace' | 'missed';
+type PeriodStatus = 'trial' | 'skipped' | 'changed' | 'matched' | 'upcoming' | 'due' | 'grace' | 'missed';
 export type Tone = 'neutral' | 'accent' | 'warning' | 'danger' | 'success';
 export interface PeriodStatusView {
   status: PeriodStatus;
@@ -57,7 +57,7 @@ export interface DraftFlags {
   needsManual?: string;
 }
 export type DraftKind = 'transaction' | 'subscription' | 'modify' | 'delete';
-export type BlockerCode = 'unmappedPayMethod' | 'suspectedDuplicate' | 'unknownMerchant' | 'conflict' | 'needsManual';
+type BlockerCode = 'unmappedPayMethod' | 'suspectedDuplicate' | 'unknownMerchant' | 'conflict' | 'needsManual';
 export interface Blocker {
   code: BlockerCode;
   message: string;

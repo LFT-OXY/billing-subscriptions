@@ -35,7 +35,7 @@ export interface Tx {
   statusRaw: string | null; version: number; kindLabel: string; sourceLabel: string; accountName: string; toAccountName: string | null; categoryLabel: string; amountCNY: number; fxFallback: boolean;
   subscriptionName: string | null; subscriptionId: string | null; refundOfTx: { id: string; date: string; merchantName: string; amount: number } | null;
 }
-export interface Blocker { code: string; message: string }
+interface Blocker { code: string; message: string }
 export interface Draft {
   id: string; kind: 'transaction' | 'subscription' | 'modify' | 'delete'; source: 'alipay' | 'wechat' | 'ai' | 'manual'; batchId: string | null; createdAt: string;
   flags: { unmappedPayMethod?: string; unmappedCounterpart?: string; suspectedDuplicateOf?: string; duplicateResolved?: boolean; unknownMerchant?: string; refundCandidate?: string; refundUnlinked?: boolean; conflict?: { currentVersion?: number; deleted?: boolean }; needsManual?: string };
@@ -52,7 +52,7 @@ export interface DraftSummary {
   total: number; alipay: number; wechat: number; ai: number; suspectedDuplicate: number; refund: number; unknownMerchant: number; unmapped: number; proposals: number; conflicts: number; clean: number;
 }
 export interface DraftCounts { all: number; problems: number; import: number; ai: number }
-export interface MonthSummary { month: string; expense: number; grossExpense: number; refund: number; income: number; adjustment: number; subscription: number; fxFallback: boolean; byCategory: { name: string; value: number }[] }
+interface MonthSummary { month: string; expense: number; grossExpense: number; refund: number; income: number; adjustment: number; subscription: number; fxFallback: boolean; byCategory: { name: string; value: number }[] }
 export interface Overview {
   today: string; upcoming: PeriodView[]; upcomingTotal: number; attention: PeriodView[]; recentChecks: PeriodView[]; drafts: { summary: DraftSummary; counts: DraftCounts };
   month: MonthSummary; accounts: Account[]; netWorth: number; subscriptionCount: number; costs: { count: number; monthlyCNY: number; yearlyCNY: number }; unreadReminders: number; empty: boolean;

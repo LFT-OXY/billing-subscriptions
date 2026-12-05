@@ -3,7 +3,6 @@ import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { MotionConfig } from 'motion/react';
 import { AnimateUIProvider } from '@animate-ui/react/provider';
 import { useQuery } from '@tanstack/react-query';
-import { TooltipProvider } from '@/components/ui/tooltip';
 import { Shell } from '@/components/Shell';
 import { QuickAddProvider } from '@/components/QuickAdd';
 import { SkeletonRows } from '@/components/common';
@@ -34,7 +33,8 @@ export function App() {
   const providers = (node: React.ReactNode) => (
     <MotionConfig reducedMotion={reduce ? 'always' : 'user'}>
       <AnimateUIProvider reducedMotion={reduce ? 'always' : 'user'}>
-        <TooltipProvider>{node}<Toaster /></TooltipProvider>
+        {node}
+        <Toaster />
       </AnimateUIProvider>
     </MotionConfig>
   );

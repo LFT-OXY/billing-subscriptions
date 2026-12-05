@@ -6,6 +6,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { formatMoney, t, type Currency } from '@/lib/i18n';
 import { motion } from 'motion/react';
 import { EASE_OUT, useRolling } from '@/lib/motion';
+import { weekdayIndex } from '@shared/dates.ts';
 import type { PeriodView, Tone } from '@/lib/types';
 
 export function PageHeader({ title, subtitle, actions, back }: { title: string; subtitle?: ReactNode; actions?: ReactNode; back?: ReactNode }) {
@@ -172,5 +173,5 @@ export function ConfirmDialog({ open, onOpenChange, title, body, confirmLabel, o
 }
 
 export const md = (d: string) => t.date.md(d);
-export const weekday = (d: string) => t.date.weekday(new Date(`${d}T00:00:00Z`).getUTCDay());
+const weekday = (d: string) => t.date.weekday(weekdayIndex(d));
 export const mdw = (d: string) => `${md(d)} ${weekday(d)}`;

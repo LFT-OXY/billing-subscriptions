@@ -9,7 +9,7 @@ export type DB = BetterSQLite3Database<typeof schema> & { $client: Database.Data
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // 源码运行时迁移在 server/db/migrations；构建后由 Dockerfile 复制到同一相对位置
-export const MIGRATIONS_DIR = process.env.MIGRATIONS_DIR ?? path.join(here, 'migrations');
+const MIGRATIONS_DIR = process.env.MIGRATIONS_DIR ?? path.join(here, 'migrations');
 
 export function openDatabase(file: string): DB {
   const sqlite = new Database(file);

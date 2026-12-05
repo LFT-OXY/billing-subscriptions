@@ -3,7 +3,7 @@ import type { DB } from '../db/index.ts';
 import { categories } from '../db/schema.ts';
 
 // 内置两级分类（来自原型）；builtinKey 便于引用，用户可改名、增删
-export const BUILTIN_CATEGORIES: [key: string, name: string, parent: string | null, kind?: 'expense' | 'income'][] = [
+const BUILTIN_CATEGORIES: [key: string, name: string, parent: string | null, kind?: 'expense' | 'income'][] = [
   ['food', '餐饮', null, 'expense'], ['food-delivery', '外卖', 'food'], ['food-coffee', '咖啡茶饮', 'food'], ['food-grocery', '买菜', 'food'], ['food-dining', '正餐', 'food'],
   ['transport', '交通', null, 'expense'], ['transport-metro', '地铁公交', 'transport'], ['transport-taxi', '打车', 'transport'], ['transport-bike', '单车', 'transport'],
   ['shopping', '购物', null, 'expense'], ['shopping-online', '网购', 'shopping'], ['shopping-store', '便利店', 'shopping'], ['shopping-digital', '数码', 'shopping'], ['shopping-home', '家居', 'shopping'],

@@ -94,7 +94,7 @@ export function Accounts() {
   );
 }
 
-export function AccountFormDialog({ state, onClose, onSaved }: { state: { edit?: Account } | null; onClose: () => void; onSaved?: () => void }) {
+function AccountFormDialog({ state, onClose, onSaved }: { state: { edit?: Account } | null; onClose: () => void; onSaved?: () => void }) {
   return (
     <Dialog open={!!state} onOpenChange={(o) => !o && onClose()}>
       <DialogContent>{state && <AccountForm edit={state.edit} onDone={() => { onClose(); onSaved?.(); }} onCancel={onClose} />}</DialogContent>

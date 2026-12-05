@@ -25,11 +25,6 @@ export function addMonthsAnchored(s: string, n: number, anchorDay: number) {
 export const monthOf = (s: string) => s.slice(0, 7);
 export const dayOfMonth = (s: string) => Number(s.slice(8, 10));
 export const weekdayIndex = (s: string) => pd(s).getUTCDay();
-export const lastDayOfMonth = (ym: string) => {
-  const [y, m] = ym.split('-').map(Number);
-  return new Date(Date.UTC(y, m, 0)).getUTCDate();
-};
-export const prevMonth = (ym: string) => addMonthsAnchored(`${ym}-01`, -1, 1).slice(0, 7);
 
 /** 某时区的「今天」 */
 export function todayIn(timeZone: string, now: Date = new Date()) {

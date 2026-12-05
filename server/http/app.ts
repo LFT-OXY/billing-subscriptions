@@ -23,7 +23,7 @@ import { LedgerService, type DraftFilter, type TxQuery } from '../services/ledge
 import { msg } from '../services/messages.ts';
 import { logger } from '../logger.ts';
 
-export interface AppConfig {
+interface AppConfig {
   dataDir: string;
   trustProxy: boolean;
   cookieSecure: 'auto' | boolean;
@@ -415,4 +415,4 @@ export function createApp(deps: AppDeps) {
 }
 
 /** 日志里不记录邀请令牌等敏感路径片段 */
-export const redactPath = (p: string) => p.replace(/(\/invites\/)[^/]+/, '$1***');
+const redactPath = (p: string) => p.replace(/(\/invites\/)[^/]+/, '$1***');

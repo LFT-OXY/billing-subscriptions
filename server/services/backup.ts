@@ -16,7 +16,7 @@ export interface BackupSettings {
   intervalHours: number;
   keep: number;
 }
-export const DEFAULT_BACKUP: BackupSettings = { enabled: true, intervalHours: 24, keep: 7 };
+const DEFAULT_BACKUP: BackupSettings = { enabled: true, intervalHours: 24, keep: 7 };
 export const getBackupSettings = (db: DB) => getAppSetting<BackupSettings>(db, 'backup', DEFAULT_BACKUP);
 export function saveBackupSettings(db: DB, x: Partial<BackupSettings>) {
   const cur = getBackupSettings(db);

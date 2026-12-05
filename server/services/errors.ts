@@ -8,7 +8,7 @@ export class RuleError extends Error {
 export const rule = (message: string, field?: string): never => {
   throw new RuleError(message, field);
 };
-export class NotFoundError extends RuleError {
+class NotFoundError extends RuleError {
   constructor(message: string) {
     super(message, undefined, 404);
   }
