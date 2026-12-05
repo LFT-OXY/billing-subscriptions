@@ -34,7 +34,7 @@ export interface PeriodFacts {
   matchedBy: MatchedBy | null;
 }
 type PeriodStatus = 'trial' | 'skipped' | 'changed' | 'matched' | 'upcoming' | 'due' | 'grace' | 'missed';
-export type Tone = 'neutral' | 'accent' | 'warning' | 'danger' | 'success';
+type Tone = 'neutral' | 'accent' | 'warning' | 'danger' | 'success';
 export interface PeriodStatusView {
   status: PeriodStatus;
   label: string;
