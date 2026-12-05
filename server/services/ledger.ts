@@ -415,6 +415,16 @@ export class LedgerService {
         if (to.id === (set.accountId ?? tx.accountId)) rule(t.rule.sameAccount, 'toAccountId');
         set.toCurrency = to.currency;
       }
+      // 改完仍须是合法转账，规则与 addTransaction 一致
+      if (tx.kind === 'transfer') {
+        if (set.accountId !== undefined && set.accountId === (set.toAccountId ?? tx.toAccountId)) rule(t.rule.sameAccount, 'accountId');
+        const toCurrency = set.toCurrency ?? tx.toCurrency!;
+        if ((set.currency ?? tx.currency) === toCurrency) set.toAmount = set.amount ?? tx.amount;
+        // 跨币种：改了金额、币种组合或到账金额时，必须给出有效的到账金额（前端编辑总会带上原金额，按值比较）
+        else if ((set.amount ?? tx.amount) !== tx.amount || set.toAmount !== undefined || (set.currency ?? tx.currency) !== tx.currency || toCurrency !== tx.toCurrency) {
+          if (!(Number.isInteger(set.toAmount) && set.toAmount! > 0)) rule(t.rule.crossCurrencyNeedsToAmount(toCurrency), 'toAmount');
+        }
+      }
       if (set.merchantName !== undefined && tx.kind !== 'transfer') {
         const m = this.merchantFor(set.merchantName);
         set.merchantId = m?.id ?? null;

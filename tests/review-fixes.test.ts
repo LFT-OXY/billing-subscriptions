@@ -106,3 +106,40 @@ describe('数据目录文件删除', () => {
     }
   });
 });
+
+describe('修改转账后仍是合法转账', () => {
+  const setup = () => {
+    const L = createTestEnv('2026-12-05').ledger;
+    const add = (name: string, currency: 'CNY' | 'USD') => L.addAccount({ name, type: 'debit', currency, openingBalance: 0, openingDate: '2026-12-01' }).data!.id;
+    const a = { cash: add('现金', 'CNY'), card: add('储蓄卡', 'CNY'), usd: add('美元卡', 'USD') };
+    const balance = (id: string) => L.listAccounts({ includeArchived: true }).find((x) => x.id === id)!.balance;
+    const ruleOf = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (e) {
+        if (e instanceof RuleError) return { message: e.message, field: e.field };
+        throw e;
+      }
+      throw new Error('没有被拒绝');
+    };
+    return { L, a, balance, ruleOf };
+  };
+  it('同币种转账 ¥100 改成 ¥200，转出少 200、转入多 200', () => {
+    const { L, a, balance } = setup();
+    const tx = L.addTransaction({ kind: 'transfer', amount: toMinor(100), accountId: a.cash, toAccountId: a.card, date: '2026-12-02' }).data!;
+    L.editTransaction(tx.id, { amount: toMinor(200) });
+    expect([balance(a.cash), balance(a.card)]).toEqual([-toMinor(200), toMinor(200)]);
+  });
+  it('只把转出账户改成与转入账户相同时被拒绝，字段为 accountId', () => {
+    const { L, a, ruleOf } = setup();
+    const tx = L.addTransaction({ kind: 'transfer', amount: toMinor(100), accountId: a.cash, toAccountId: a.card, date: '2026-12-02' }).data!;
+    expect(ruleOf(() => L.editTransaction(tx.id, { accountId: a.card }))).toMatchObject({ field: 'accountId' });
+  });
+  it('跨币种转账只改转出金额、不给到账金额时被拒绝，字段为 toAmount', () => {
+    const { L, a, ruleOf } = setup();
+    const tx = L.addTransaction({ kind: 'transfer', amount: toMinor(71.3), accountId: a.cash, toAccountId: a.usd, toAmount: toMinor(10, 'USD'), date: '2026-12-02' }).data!;
+    const fromNew = ruleOf(() => L.addTransaction({ kind: 'transfer', amount: toMinor(100), accountId: a.cash, toAccountId: a.usd, date: '2026-12-02' }));
+    expect(ruleOf(() => L.editTransaction(tx.id, { amount: toMinor(100) }))).toEqual(fromNew);
+    expect(fromNew.field).toBe('toAmount');
+  });
+});
