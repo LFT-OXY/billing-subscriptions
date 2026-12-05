@@ -15,5 +15,9 @@
 | 删除数据目录文件前检查文件属主 | Docs only | 本行（未实现） | 评审复核遗留（P1） | — |
 | 登录限流按 IP 与用户名，代理后按 X-Forwarded-For；不读其他客户端可伪造的头 | test | `tests/http.test.ts`「连续登录失败」「同一 IP 换着用户名」 | 评审发现（P1） | — |
 | 汇率请求只含币种与日期，不含账本数据 | test | `tests/jobs.test.ts`「汇率拉取」 | 12-06-billing-p1-core | — |
+| 所有 `/api` 请求体先限 64 KB，超出 413；导入与恢复按路径豁免（`server/http/app.ts` 的 `except` 名单），新增大上传接口必须加进豁免名单；登录先判 IP 限流再读请求体 | test | `tests/http.test.ts`「请求体大小上限」 | 跨模型复查（P1）工单 07 | — |
+| 需要换算却没有汇率时不记 0：自动记账推迟、确认草稿拒绝并说明缺哪种币种、金额变化不写；定时任务先拉汇率再核对 | test | `tests/review-fixes.test.ts`「没有汇率时不记 0 元」、`tests/jobs.test.ts`「同一轮里先拉汇率」 | 跨模型复查（P1）工单 02 | — |
+| 返回 `ok:false` 的拒绝不回滚事务：会被拒绝的检查放在任何写入之前 | test | `tests/review-fixes.test.ts`「缺汇率被拒绝的确认不留下任何写入」「批量确认里缺汇率的一条只留在草稿箱」 | 整任务审查（P1 修复） | — |
+| 新增引用列或日期列时同步 `REF_KEYS`/`DATE_COLUMNS` | Docs only | `database-guidelines.md`「恢复导出数据」 | 整任务审查判断项（P1 修复） | — |
 | 不写空 catch | script | `floor_guard.py`（评审时） | 评审发现（P1） | — |
 | 日志不记录密码、令牌与账本内容 | Docs only | `logging-guidelines.md` | PRD「接口与安全」 | — |

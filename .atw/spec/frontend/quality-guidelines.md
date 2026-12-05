@@ -9,5 +9,5 @@
 | 表单报错、失败提示用 warning（橙），不用 danger | test（部分） | 同上 | P1 评审 | — |
 | 手机上输入框字号 ≥ 16px | Docs only | `Select` / `Input` 默认 `text-base`；atw-ui 截图工具会报 | P1 取证 | — |
 | 危险操作二次确认 | Docs only | `ConfirmDialog` | design-system.md、P1 评审 | — |
-| 关键流程有浏览器端到端测试 | test | `e2e/flows.spec.ts`（`pnpm build && pnpm test:e2e`） | PRD 测试决策 | — |
+| 关键流程有浏览器端到端测试 | test | `e2e/flows.spec.ts`（`pnpm build && pnpm test:e2e`；用例前后串连——后面的用例依赖前面创建的管理员与账户——不能用 `--grep` 只跑一部分，要跑就跑整套） | PRD 测试决策 | — |
 | 1440 与 390 视口对照视觉基线 | Docs only | 取证用 atw-ui 截图工具 `--compare`，尚未做成自动化测试 | PRD 测试决策、P1 评审复核遗留 | — |
