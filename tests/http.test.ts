@@ -248,3 +248,42 @@ describe('账单上传', () => {
     expect([bad.status, bad.data.error.message]).toEqual([422, '无法识别的账单文件：请上传支付宝 App/网页 CSV 或微信 CSV/XLSX']);
   });
 });
+
+describe('请求体大小上限', () => {
+  const big = 'x'.repeat(70 * 1024);
+  /** 不带 Content-Length 的流式请求体：每块 16 KB、最多 200 块（约 3 MB），记录服务端实际读了几块 */
+  const streamReq = (url: string) => {
+    let pulled = 0;
+    const chunk = new TextEncoder().encode('x'.repeat(16 * 1024));
+    const stream = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        pulled++;
+        if (pulled > 200) ctrl.close();
+        else ctrl.enqueue(chunk);
+      },
+    });
+    const res = app.request(url, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: stream, duplex: 'half' } as RequestInit);
+    return { res, pulled: () => pulled };
+  };
+  it('未登录接口的超大请求体返回 413，且不读完整个请求体', async () => {
+    const admin = await setupAdmin();
+    const token = (await admin.post('/api/admin/invites', { hours: 24 })).data.token as string;
+    for (const url of ['/api/auth/login', '/api/setup', `/api/invites/${token}/accept`]) {
+      expect((await new Client().post(url, { username: 'bob', password: big })).status, url).toBe(413);
+      const s = streamReq(url);
+      expect((await s.res).status, url).toBe(413);
+      expect(s.pulled(), url).toBeLessThan(10);
+    }
+  });
+  it('已被限流的 IP 再登录直接 429，不解析请求体', async () => {
+    const c = new Client();
+    for (let i = 0; i < 5; i++) await c.post('/api/auth/login', { username: `nobody${i}`, password: 'wrong password!' });
+    const r = await app.request('/api/auth/login', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: '{不是 JSON' });
+    expect(r.status).toBe(429);
+  });
+  it('恢复接口保留更大的上限', async () => {
+    const admin = await setupAdmin();
+    const r = await admin.post('/api/export/restore', { padding: big });
+    expect(r.status).not.toBe(413);
+  });
+});

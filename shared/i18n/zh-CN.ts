@@ -196,6 +196,7 @@ export const zhCN = {
     webNotBuilt: '前端尚未构建：请先运行 pnpm build',
     versionRequired: '缺少版本号，请刷新后再改',
     badRequest: '请求格式不对',
+    bodyTooLarge: '请求内容太大',
     internal: '服务出错了，请稍后再试',
   },
   reminder: {

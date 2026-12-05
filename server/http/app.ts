@@ -1,6 +1,7 @@
 // HTTP 接口：/api 下全部为 JSON。会话 Cookie（HttpOnly、SameSite=Lax，HTTPS 时 Secure）；写请求校验来源（CSRF）。
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { except } from 'hono/combine';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { eq } from 'drizzle-orm';
 import { todayIn } from '../../shared/dates.ts';
@@ -84,6 +85,11 @@ export function createApp(deps: AppDeps) {
     await next();
   });
 
+  // JSON 接口在解析前限制请求体大小（未登录接口也一样）；导入与恢复走各自更大的上限
+  const JSON_MAX_BYTES = 64 * 1024;
+  app.use('/api/*', except(['/api/imports', '/api/imports/preview', '/api/export/restore'],
+    bodyLimit({ maxSize: JSON_MAX_BYTES, onError: (c) => c.json({ error: { message: msg.bodyTooLarge } }, 413) })));
+
   const body = async <T = Record<string, unknown>>(c: Context): Promise<T> => {
     try {
       return (await c.req.json()) as T;
@@ -114,10 +120,13 @@ export function createApp(deps: AppDeps) {
     return c.json({ ok: true, user: me(user) });
   });
   app.post('/api/auth/login', async (c) => {
+    const ts = now().getTime();
+    const ipKey = `ip:${clientIp(c)}`;
+    // 先按 IP 判断限流再读请求体；用户名维度要等读到请求体后再判断
+    if (limiter.blocked([ipKey], ts)) return c.json({ error: { message: msg.auth.tooManyAttempts } }, 429);
     const b = await body<{ username?: string; password?: string; code?: string }>(c);
     const username = String(b.username ?? '').trim();
-    const keys = [`ip:${clientIp(c)}`, `user:${username.toLowerCase()}`];
-    const ts = now().getTime();
+    const keys = [ipKey, `user:${username.toLowerCase()}`];
     if (limiter.blocked(keys, ts)) return c.json({ error: { message: msg.auth.tooManyAttempts } }, 429);
     const u = db.select().from(users).where(eq(users.username, username)).get();
     if (!u || u.status !== 'active' || !verifyPassword(String(b.password ?? ''), u.passwordHash)) {
