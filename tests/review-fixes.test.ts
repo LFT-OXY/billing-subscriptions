@@ -193,3 +193,50 @@ describe('没有汇率时不记 0 元', () => {
     expect(L.listReminders().filter((r) => r.kind === 'due-tomorrow').map((r) => r.title)).toEqual(['ChatGPT Plus 明天扣费 $20.00']);
   });
 });
+
+describe('修改已对上的交易后重新核对', () => {
+  const setup = () => {
+    const env = createTestEnv('2026-12-05');
+    const L = env.ledger;
+    const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const other = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const sub = L.addSubscription({ name: 'B站大会员', amount: toMinor(15), currency: 'CNY', accountId: card, startDate: '2026-12-03', cycle: { unit: 'month', every: 1 } }).data!;
+    const view = () => L.subscriptionDetail(sub.id)!.periods.find((x) => x.due === '2026-12-03')!;
+    return { L, card, other, sub, view };
+  };
+  it('对上后标了金额变化 ¥15 → ¥25 的扣费，金额改回 ¥15 后变成已对上，未应用的金额变化消失', () => {
+    const { L, card, sub, view } = setup();
+    const tx = L.addTransaction({ kind: 'expense', amount: toMinor(25), accountId: card, merchantName: 'B站大会员', date: '2026-12-03' }).data!;
+    expect(view().label).toBe('金额变化 ¥15.00 → ¥25.00');
+    L.editTransaction(tx.id, { amount: toMinor(15) });
+    expect([view().label, view().actual, view().matchedTxId]).toEqual(['已对上', toMinor(15), tx.id]);
+    expect(L.subscriptionDetail(sub.id)!.priceChanges).toEqual([]);
+  });
+  it('自动对上的交易改到别的账户后，那期回到未对上，按日期显示宽限期', () => {
+    const { L, card, other, view } = setup();
+    const tx = L.addTransaction({ kind: 'expense', amount: toMinor(15), accountId: card, merchantName: 'B站大会员', date: '2026-12-03' }).data!;
+    expect(view().label).toBe('已对上');
+    L.editTransaction(tx.id, { accountId: other });
+    expect([view().state, view().matchedTxId, view().actual, view().label]).toEqual(['scheduled', null, null, '宽限期中，已过 2 天']);
+  });
+  it('自动对上的交易改了日期不再符合条件后，撤销并重新自动匹配到符合条件的另一笔', () => {
+    const { L, card, view } = setup();
+    const tx = L.addTransaction({ kind: 'expense', amount: toMinor(15), accountId: card, merchantName: 'B站大会员', date: '2026-12-03' }).data!;
+    const later = L.addTransaction({ kind: 'expense', amount: toMinor(15), accountId: card, merchantName: 'B站大会员', date: '2026-12-05' }).data!;
+    expect(view().matchedTxId).toBe(tx.id);
+    L.editTransaction(tx.id, { date: '2026-11-01' });
+    expect([view().state, view().matchedTxId, view().label]).toEqual(['paid', later.id, '已对上']);
+  });
+  it('手动关联的交易改金额后仍是手动关联，金额变化按新金额判断', () => {
+    const { L, other, sub, view } = setup();
+    const tx = L.addTransaction({ kind: 'expense', amount: toMinor(30), accountId: other, merchantName: '其他商户', date: '2026-12-03' }).data!;
+    L.linkPeriod(view().id, tx.id);
+    expect(view().label).toBe('金额变化 ¥15.00 → ¥30.00');
+    L.editTransaction(tx.id, { amount: toMinor(25) });
+    expect([view().matchedBy, view().matchedTxId, view().actual, view().label]).toEqual(['manual', tx.id, toMinor(25), '金额变化 ¥15.00 → ¥25.00']);
+    expect(L.subscriptionDetail(sub.id)!.priceChanges).toEqual([expect.objectContaining({ fromAmount: toMinor(15), toAmount: toMinor(25), applied: false })]);
+    L.editTransaction(tx.id, { amount: toMinor(15) });
+    expect([view().matchedBy, view().label]).toEqual(['manual', '已手动关联']);
+    expect(L.subscriptionDetail(sub.id)!.priceChanges).toEqual([]);
+  });
+});

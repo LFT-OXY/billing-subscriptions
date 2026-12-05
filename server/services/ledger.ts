@@ -433,6 +433,7 @@ export class LedgerService {
         set.merchantName = m?.name ?? set.merchantName.trim();
       }
       const row = this.db.update(transactions).set({ ...set, version: tx.version + 1, updatedAt: nowIso() }).where(eq(transactions.id, id)).returning().get();
+      this.recheckMatched(row);
       this.settle();
       return { ok: true, message: t.result.edited(row.merchantName || t.kind[row.kind], row.version), data: row };
     });
@@ -1145,6 +1146,24 @@ export class LedgerService {
     if (exp.missing || act.missing) return;
     if (exceedsTolerance(exp.value, act.value, s.tolerancePct)) {
       this.db.insert(priceChanges).values({ id: randomUUID(), ledgerId: this.ledgerId, subscriptionId: s.id, periodId: p.id, fromAmount: exp.value, toAmount: act.value, onDate: tx.date, applied: false }).run();
+    }
+  }
+
+  /** 已对上的交易被修改后重算核对：自动匹配不再符合条件的撤销（交给 settle 重新匹配），其余按新金额重判金额变化 */
+  private recheckMatched(tx: TxRow) {
+    for (const p of this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.matchedTxId, tx.id))).all()) {
+      this.db.delete(priceChanges).where(and(eq(priceChanges.periodId, p.id), eq(priceChanges.applied, false))).run();
+      const s = this.sub(p.subscriptionId)!;
+      const w = matchWindow(p.due, s);
+      const stillFits = tx.kind === 'expense' && tx.accountId === s.accountId && tx.date >= w.from && tx.date <= w.to && keywordHit(s.keywords, `${tx.merchantName} ${tx.note ?? ''}`);
+      if (p.matchedBy === 'auto' && !stillFits) {
+        this.db.update(subscriptionPeriods).set({ state: 'scheduled', matchedTxId: null, actual: null, matchedBy: null }).where(eq(subscriptionPeriods.id, p.id)).run();
+        continue;
+      }
+      // 已应用过的金额变化（订阅价格已按它更新）保留，不再重复生成提议
+      const applied = this.db.select().from(priceChanges).where(and(eq(priceChanges.periodId, p.id), eq(priceChanges.applied, true))).get();
+      if (applied) this.db.update(subscriptionPeriods).set({ actual: tx.amount }).where(eq(subscriptionPeriods.id, p.id)).run();
+      else this.matchPeriod(p, tx, p.matchedBy ?? 'auto');
     }
   }
 
