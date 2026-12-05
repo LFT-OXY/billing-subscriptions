@@ -29,3 +29,5 @@
 | 2026-12-06T03:22:32+08:00 | 08 实现 | 密码错误也计入关闭两步验证失败次数，与登录共用限流器不同键；密码错误字段名为 password；lookupSession 返回 { user, renewed }；超上限丢掉最久未失败的键；3 条测试先失败在 TypeError、1 万用户名那条在空壳上即通过 | 防借会话猜密码；按 atw-tdd 照实报告 | 468e218；server/http/app.ts:205；server/http/app.ts:211；server/services/accounts-admin.ts:105；server/auth/ratelimit.ts:32 | 已实现 |
 | 2026-12-06T03:22:33+08:00 | 08 实现 | 登录失败记录键数上限先定为 5000；多 IP 用大量用户名刷可挤掉被攻击账号的记录使锁定失效 | 实现助手提出需要你定上限是否调大 | 468e218；server/auth/ratelimit.ts:32 | 待你确认：暂按 5000，等你决定 |
 | 2026-12-06T03:22:34+08:00 | 08 关单 | 关闭工单 08 | typecheck 与全量 141 测试通过（来自报告）；设置页用 pnpm dev 看过；端到端留到收尾 | 468e218；/tmp/bs-08-test.log | 还没审 |
+| 2026-12-06T03:27:33+08:00 | 09 实现 | 版本号只在接口层必填、服务层保持可选；改状态接口返回更新后的订阅；versioned() 改成泛型并返回其余字段 | 与 updateSubscription 一致；退订后提示条的恢复按钮需新版本号，否则必然 409 | 4b1821f；server/services/ledger.ts:1087；src/pages/SubscriptionDetail.tsx:102；server/http/app.ts:180 | 已实现；端到端没有覆盖这几个按钮，用 pnpm dev 手动走过 |
+| 2026-12-06T03:27:34+08:00 | 09 关单 | 关闭工单 09 | typecheck 与全量 143 测试通过（来自报告）；端到端留到收尾 | 4b1821f；/tmp/bs09-test.log | 还没审 |
