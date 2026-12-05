@@ -21,7 +21,8 @@
   "children": [
     "12-06-billing-p1-core",
     "12-06-billing-p2-reports",
-    "12-06-billing-p3-mcp-notify"
+    "12-06-billing-p3-mcp-notify",
+    "12-06-billing-real-samples"
   ],
   "parent": null,
   "relatedFiles": [],
