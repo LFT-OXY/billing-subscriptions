@@ -1,61 +1,18 @@
-# Quality Guidelines
-
-> Code quality standards for backend development.
-
----
+# 质量规范（后端）
 
 ## Rule Table
 
-Every rule in this file has a row here: the rule in one sentence, what enforces it (architecture / types / lint / test / script / docs only), where that enforcement lives (test file or checker name), the task or bug that produced it, and the expiry date of each exception to this rule with its `file:line` (`—` when there is none). Add a row whenever you write a rule. "Docs only" means nothing in code catches a violation yet — the next time that rule is broken, upgrade it to a test, lint or script instead of rewording the docs. Delete the row once the rule can no longer be broken. The `_Example:_` row below is a placeholder, not a rule — replace it with your first real rule.
-
 | Rule | Enforced by | Where | Source | Expires |
 |------|-------------|-------|--------|---------|
-| _Example: no `console.log` left in committed code_ | lint | `eslint no-console` | _task or bug id_ | `—` |
-
----
-
-## Overview
-
-<!--
-Document your project's quality standards here.
-
-Questions to answer:
-- What patterns are forbidden?
-- What linting rules do you enforce?
-- What are your testing requirements?
-- What code review standards apply?
--->
-
-(To be filled by the team)
-
----
-
-## Forbidden Patterns
-
-<!-- Patterns that should never be used and why -->
-
-(To be filled by the team)
-
----
-
-## Required Patterns
-
-<!-- Patterns that must always be used -->
-
-(To be filled by the team)
-
----
-
-## Testing Requirements
-
-<!-- What level of testing is expected -->
-
-(To be filled by the team)
-
----
-
-## Code Review Checklist
-
-<!-- What reviewers should check -->
-
-(To be filled by the team)
+| 业务规则以原型逻辑模块为准，6 个演练场景结果与原型一致 | test | `tests/scenarios.test.ts` | 12-06-billing-p1-core | — |
+| 用户 A 的任何接口拿不到用户 B 的数据；管理员接口只有账号字段 | test | `tests/http.test.ts`「用户隔离」 | 12-06-billing-p1-core | — |
+| 修改接口必须带版本号，版本不符 409 | test | `tests/http.test.ts`「乐观并发」「修改接口必须带版本号」 | 评审发现（P1） | — |
+| 修改只接受白名单字段 | test | `tests/review-fixes.test.ts`「数据隔离」 | 评审发现（P1） | — |
+| 恢复数据拒绝指向文件外的 UUID 与不合法设置 | test | `tests/review-fixes.test.ts` | 评审发现（P1） | — |
+| 恢复数据逐行校验字段取值（金额整数、kind 取值） | Docs only | 本行（未实现，靠数据库约束兜底） | 评审复核遗留（P1） | — |
+| 删除数据目录文件前解析符号链接、限定 imports/ 与 backups/ | test | `tests/review-fixes.test.ts`「数据目录文件删除」 | 评审发现（P1） | — |
+| 删除数据目录文件前检查文件属主 | Docs only | 本行（未实现） | 评审复核遗留（P1） | — |
+| 登录限流按 IP 与用户名，代理后按 X-Forwarded-For；不读其他客户端可伪造的头 | test | `tests/http.test.ts`「连续登录失败」「同一 IP 换着用户名」 | 评审发现（P1） | — |
+| 汇率请求只含币种与日期，不含账本数据 | test | `tests/jobs.test.ts`「汇率拉取」 | 12-06-billing-p1-core | — |
+| 不写空 catch | script | `floor_guard.py`（评审时） | 评审发现（P1） | — |
+| 日志不记录密码、令牌与账本内容 | Docs only | `logging-guidelines.md` | PRD「接口与安全」 | — |

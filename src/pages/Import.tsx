@@ -1,0 +1,188 @@
+import { useRef, useState } from 'react';
+import { Link } from 'react-router';
+import { ArrowRight, Download, FileSpreadsheet, FileText, RefreshCw, Undo2, Upload } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { cn } from 'cn';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { Card, CardTitle, ConfirmDialog, EmptyState, ErrorState, PageHeader, Select, SkeletonRows, StatusTag } from '@/components/common';
+import { api, ApiError, type Result } from '@/lib/api';
+import { t } from '@/lib/i18n';
+import { toast } from '@/lib/toast';
+import { useAccounts, useBatches, useDrafts, useLedgerAction } from '@/lib/queries';
+import type { Batch } from '@/lib/types';
+
+const im = t.ui.import;
+interface Preview { platform: string; format: string; platformLabel: string; formatLabel: string; rowCount: number; toDrafts: number; skippedClosed: number; skippedDuplicate: number; needsManual: number; unmappedPayMethods: string[] }
+
+export function Import() {
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [drag, setDrag] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const qc = useQueryClient();
+  const form = (f: File) => {
+    const fd = new FormData();
+    fd.append('file', f, f.name);
+    return fd;
+  };
+  const choose = async (f: File | undefined) => {
+    if (!f) return;
+    setFile(f);
+    setPreview(null);
+    setError(null);
+    setDone(false);
+    setBusy(true);
+    try {
+      setPreview(await api.post<Preview>('/api/imports/preview', form(f)));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const submit = async () => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const r = await api.post<Result>('/api/imports', form(file));
+      toast(r.message, 'success');
+      setDone(true);
+      await qc.invalidateQueries({ queryKey: ['ledger'] });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'warning');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const reset = () => {
+    setFile(null);
+    setPreview(null);
+    setError(null);
+    setDone(false);
+    if (input.current) input.current.value = '';
+  };
+  const step = done ? 3 : preview ? 2 : 1;
+  return (
+    <>
+      <PageHeader title={im.title} subtitle={im.lead} />
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <Card>
+          <ol className="mb-4 flex flex-wrap gap-2 text-[14px] font-medium">
+            {[im.step1, im.step2, im.step3].map((s, i) => (
+              <li key={s} aria-current={step === i + 1 ? 'step' : undefined} className={cn('inline-flex h-7 items-center gap-1.5 rounded-full px-3', step === i + 1 ? 'bg-accent-soft text-accent-text' : step > i + 1 ? 'bg-ok-soft text-ok-text' : 'bg-fill text-text-2')}>
+                <span className="num">{i + 1}</span>{s}
+              </li>
+            ))}
+          </ol>
+          {!preview && !done && (
+            <label
+              onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+              onDrop={(e) => { e.preventDefault(); setDrag(false); void choose(e.dataTransfer.files[0]); }}
+              className={cn('flex cursor-pointer flex-col items-center rounded-[16px] border-2 border-dashed px-6 py-10 text-center transition-colors', drag ? 'border-accent-c bg-accent-soft' : 'border-sep-strong bg-inset hover:bg-fill')}
+            >
+              <Upload className="mb-3 size-8 text-accent-text" aria-hidden />
+              <span className="text-[17px] font-semibold">{busy ? t.ui.common.loading : im.drop}</span>
+              <span className="mt-1 text-[14px] text-text-2">{im.formats}</span>
+              <input ref={input} type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" onChange={(e) => void choose(e.target.files?.[0])} />
+            </label>
+          )}
+          {error && <p role="alert" className="mt-3 rounded-inner bg-warn-soft px-3 py-2.5 text-[14px] font-medium text-warn-text">{error}</p>}
+          {preview && !done && (
+            <div className="grid gap-4">
+              <p className="flex items-center gap-2 text-[15px]"><FileSpreadsheet className="size-5 text-accent-text" aria-hidden /><span className="min-w-0 truncate font-medium">{file?.name}</span></p>
+              <p className="text-[14px] text-text-2">{im.detected(preview.platformLabel, preview.formatLabel)}</p>
+              <dl className="num grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[[im.toDrafts, preview.toDrafts, 'text-accent-text'], [im.closed, preview.skippedClosed, ''], [im.dup, preview.skippedDuplicate, ''], [im.manual, preview.needsManual, preview.needsManual ? 'text-warn-text' : '']].map(([label, n, cls]) => (
+                  <div key={label as string} className="rounded-inner bg-inset px-4 py-3"><dt className="text-[13px] text-text-2">{label}</dt><dd className={cn('text-[26px] font-bold', cls as string)}>{n}</dd></div>
+                ))}
+              </dl>
+              <p className="num text-[13px] text-text-2">{im.rows} {preview.rowCount}{preview.unmappedPayMethods.length ? ` · ${im.unmapped}：${preview.unmappedPayMethods.join('、')}` : ''}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" onClick={reset}>{im.again}</Button>
+                <Button disabled={busy || preview.toDrafts === 0} onClick={submit}>{im.submit(preview.toDrafts)}</Button>
+              </div>
+            </div>
+          )}
+          {done && <AfterImport onAgain={reset} />}
+        </Card>
+        <Card>
+          <CardTitle as="h2">{im.how}</CardTitle>
+          <ul className="grid gap-3 text-[14px] text-text-2">
+            <li className="flex gap-2"><FileText className="mt-0.5 size-4 shrink-0" aria-hidden />{im.howAlipay}</li>
+            <li className="flex gap-2"><FileText className="mt-0.5 size-4 shrink-0" aria-hidden />{im.howWechat}</li>
+          </ul>
+        </Card>
+      </div>
+      <Batches />
+    </>
+  );
+}
+
+function AfterImport({ onAgain }: { onAgain: () => void }) {
+  const drafts = useDrafts('all');
+  const accounts = useAccounts();
+  const map = useLedgerAction((x: { platform: string; raw: string; accountId: string }) => api.post<Result>('/api/pay-methods', x));
+  const unmapped = drafts.data?.unmapped ?? [];
+  return (
+    <div className="grid gap-4">
+      {unmapped.length > 0 && (
+        <div>
+          <p className="text-[17px] font-semibold">{im.mapTitle}</p>
+          <p className="mb-3 text-[14px] text-text-2">{im.mapLead}</p>
+          <div className="grid gap-2">
+            {unmapped.map((u) => (
+              <label key={`${u.platform}|${u.raw}`} className="flex flex-wrap items-center gap-2 text-[15px]">
+                <span>{t.platform[u.platform]}「{u.raw}」</span><ArrowRight className="size-4 text-text-2" aria-hidden />
+                <Select className="h-10 w-auto min-w-[200px]" value="" onChange={(e) => e.target.value && map.mutate({ platform: u.platform, raw: u.raw, accountId: e.target.value })}>
+                  <option value="">{t.ui.drafts.selectAccount}</option>
+                  {(accounts.data?.items ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </Select>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" onClick={onAgain}>{im.again}</Button>
+        <Link to="/drafts" className={buttonVariants()}>{im.goDrafts}<ArrowRight aria-hidden /></Link>
+      </div>
+    </div>
+  );
+}
+
+function Batches() {
+  const q = useBatches();
+  const [undo, setUndo] = useState<Batch | null>(null);
+  const act = useLedgerAction((x: { id: string; op: 'reparse' | 'undo' }) => api.post<Result>(`/api/imports/${x.id}/${x.op}`), { onDone: () => setUndo(null) });
+  return (
+    <Card className="mt-5">
+      <CardTitle>{im.batches}</CardTitle>
+      {q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : q.isPending ? <SkeletonRows rows={3} /> : !q.data.items.length ? <EmptyState icon={FileText} title={im.batchesEmpty} className="py-6" /> : (
+        <ul>
+          {q.data.items.map((b) => (
+            <li key={b.id} className="flex flex-wrap items-center gap-3 border-t border-sep py-3 first:border-t-0">
+              <FileSpreadsheet className="size-5 shrink-0 text-text-2" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[15px] font-medium">{b.fileName}</p>
+                <p className="num text-[13px] text-text-2">{b.platformLabel} · {b.formatLabel} · {new Date(b.importedAt).toLocaleString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
+                <p className="num text-[13px] text-text-2">{im.batchMeta(b.confirmed, b.pending)} · {im.skippedMeta(b.skippedClosed, b.skippedDuplicate)}</p>
+              </div>
+              {b.status === 'undone' ? <StatusTag tone="neutral" label={im.undone} /> : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <StatusTag tone="success" label={im.active} status="matched" />
+                  {b.hasFile && <a href={`/api/imports/${b.id}/file`} className={buttonVariants({ variant: 'secondary', size: 'sm' })}><Download aria-hidden />{im.download}</a>}
+                  {b.hasFile && <Button size="sm" variant="secondary" onClick={() => act.mutate({ id: b.id, op: 'reparse' })}><RefreshCw aria-hidden />{im.reparse}</Button>}
+                  <Button size="sm" variant="destructive" onClick={() => setUndo(b)}><Undo2 aria-hidden />{im.undo}</Button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <ConfirmDialog open={!!undo} onOpenChange={(o) => !o && setUndo(null)} title={im.undoTitle} body={im.undoBody} confirmLabel={im.undo} busy={act.isPending} onConfirm={() => undo && act.mutate({ id: undo.id, op: 'undo' })} />
+    </Card>
+  );
+}

@@ -1,51 +1,6 @@
-# Logging Guidelines
+# 日志
 
-> How logging is done in this project.
-
----
-
-## Overview
-
-<!--
-Document your project's logging conventions here.
-
-Questions to answer:
-- What logging library do you use?
-- What are the log levels and when to use each?
-- What should be logged?
-- What should NOT be logged (PII, secrets)?
--->
-
-(To be filled by the team)
-
----
-
-## Log Levels
-
-<!-- When to use each level: debug, info, warn, error -->
-
-(To be filled by the team)
-
----
-
-## Structured Logging
-
-<!-- Log format, required fields -->
-
-(To be filled by the team)
-
----
-
-## What to Log
-
-<!-- Important events to log -->
-
-(To be filled by the team)
-
----
-
-## What NOT to Log
-
-<!-- Sensitive data, PII, secrets -->
-
-(To be filled by the team)
+- 用 `server/logger.ts`：单行 JSON（`t`、`level`、`msg` 加字段）。`LOG_LEVEL=silent` 关闭；测试里不输出 info。
+- **不记录**：密码、会话令牌、邀请令牌、TOTP 密钥、账单原文、账本内容（金额、商户、备注）。
+- HTTP 访问日志只记方法、路径、状态码、耗时；路径经 `redactPath()` 把 `/invites/<token>` 换成 `***`。新增带令牌的路径时同样加进 `redactPath`。
+- 定时任务失败记 `error`，只带用户 id 与错误信息，不带账本数据。

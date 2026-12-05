@@ -1,0 +1,266 @@
+import { useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
+import { AnimatePresence, motion } from 'motion/react';
+import { AlertTriangle, ArrowRight, Bot, Check, CheckCircle2, Copy, CreditCard, Download, FileText, RefreshCw, RotateCcw } from 'lucide-react';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { Card, ErrorState, Money, PageHeader, Segmented, Select, SkeletonRows, SubIcon, md, mdw } from '@/components/common';
+import { api, type Result } from '@/lib/api';
+import { flyToTransactions } from '@/lib/fly';
+import { formatMoney, t } from '@/lib/i18n';
+import { EASE_OUT } from '@/lib/motion';
+import { useAccounts, useCategories, useDrafts, useLedgerAction } from '@/lib/queries';
+import type { Account, Category, Draft } from '@/lib/types';
+
+const dr = t.ui.drafts;
+type Filter = 'all' | 'problems' | 'import' | 'ai';
+const SRC_ICON = { alipay: FileText, wechat: FileText, ai: Bot, manual: FileText } as const;
+
+export function Drafts() {
+  const [params, setParams] = useSearchParams();
+  const filter = (['all', 'problems', 'import', 'ai'].includes(params.get('filter') ?? '') ? params.get('filter') : 'all') as Filter;
+  const q = useDrafts(filter);
+  const accounts = useAccounts();
+  const cats = useCategories();
+  const listRef = useRef<HTMLUListElement>(null);
+  const confirmAll = useLedgerAction(() => api.post<Result>('/api/drafts/confirm-all'), {
+    onDone: (r) => { if (r.ok) flyToTransactions(listRef.current?.querySelector('li') ?? null); },
+  });
+  const counts = q.data?.counts;
+  const clean = q.data?.summary.clean ?? 0;
+  const accs = accounts.data?.items ?? [];
+  return (
+    <>
+      <PageHeader title={dr.title} subtitle={counts ? dr.lead(counts.all) : ' '}
+        actions={<>
+          <Link to="/import" className={buttonVariants({ variant: 'secondary' })}><Download aria-hidden />{dr.importBill}</Link>
+          <Button disabled={!clean || confirmAll.isPending} onClick={() => confirmAll.mutate(undefined)}><Check aria-hidden />{dr.confirmAll(clean)}</Button>
+        </>} />
+      <Segmented<Filter> label={dr.title} value={filter} onChange={(f) => setParams(f === 'all' ? {} : { filter: f }, { replace: true })} className="mb-4 max-w-full overflow-x-auto"
+        options={(['all', 'problems', 'import', 'ai'] as const).map((k) => ({ value: k, label: <>{dr.filters[k]} <span className="ml-1 font-medium text-text-2">{counts?.[k] ?? ''}</span></> }))} />
+      {q.data && q.data.unmapped.length > 0 && <UnmappedBanner items={q.data.unmapped} accounts={accs} />}
+      {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card> : q.isPending ? <Card><SkeletonRows rows={5} /></Card> : !q.data.items.length ? (
+        <Card className="flex flex-col items-center py-12 text-center">
+          <motion.span initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 0.24, ease: EASE_OUT }} className="mb-3 grid size-14 place-items-center rounded-full bg-ok-soft text-ok-text"><CheckCircle2 className="size-7" aria-hidden /></motion.span>
+          {counts?.all ? <p className="text-[17px] font-semibold">{dr.emptyFilter}</p> : <><p className="text-[17px] font-semibold">{dr.doneTitle}</p><p className="mt-1 max-w-[40ch] text-[15px] text-text-2">{dr.doneLead}</p>
+            <Link to="/import" className={buttonVariants({ variant: 'secondary', className: 'mt-4' })}><Download aria-hidden />{dr.importBill}</Link></>}
+        </Card>
+      ) : (
+        <Card className="px-5 py-1">
+          <ul ref={listRef}>
+            <AnimatePresence initial={false}>
+              {q.data.items.map((d) => (
+                <motion.li key={d.id} layout="position" exit={{ opacity: 0, height: 0, transition: { duration: 0.24, ease: EASE_OUT } }} className="overflow-hidden border-t border-sep first:border-t-0">
+                  {d.kind === 'transaction' ? <TxDraft d={d} accounts={accs} cats={cats.data?.items ?? []} /> : d.kind === 'subscription' ? <SubDraft d={d} /> : <ProposalDraft d={d} cats={cats.data?.items ?? []} />}
+                </motion.li>
+              ))}
+            </AnimatePresence>
+          </ul>
+        </Card>
+      )}
+    </>
+  );
+}
+
+function UnmappedBanner({ items, accounts }: { items: { platform: string; raw: string; count: number }[]; accounts: Account[] }) {
+  const map = useLedgerAction((x: { platform: string; raw: string; accountId: string }) => api.post<Result>('/api/pay-methods', x));
+  return (
+    <Card className="mb-4">
+      <p className="mb-3 flex items-start gap-2 rounded-inner bg-warn-soft px-3 py-2.5 text-[14px] text-warn-text"><CreditCard className="mt-0.5 size-4 shrink-0" aria-hidden />{dr.unmappedBanner(items.length)}</p>
+      <div className="grid gap-2">
+        {items.map((u) => (
+          <label key={`${u.platform}|${u.raw}`} className="flex flex-wrap items-center gap-2 text-[15px]">
+            <span>{t.platform[u.platform]}「{u.raw}」</span><ArrowRight className="size-4 text-text-2" aria-hidden />
+            <Select className="h-10 w-auto min-w-[200px]" value="" onChange={(e) => e.target.value && map.mutate({ platform: u.platform, raw: u.raw, accountId: e.target.value })}>
+              <option value="">{dr.selectAccount}</option>
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </Select>
+            <span className="num text-[13px] text-text-2">{t.ui.common.count(u.count)}</span>
+          </label>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+function CategorySelect({ value, onChange, cats, kind, invalid }: { value: string; onChange: (v: string) => void; cats: Category[]; kind: 'expense' | 'income'; invalid?: boolean }) {
+  const list = cats.filter((c) => c.kind === kind);
+  return (
+    <Select aria-label={dr.category} className="h-9 w-auto min-w-[150px] text-base md:text-[15px]" value={value} onChange={(e) => onChange(e.target.value)} invalid={invalid}>
+      <option value="">{dr.pickCategory}</option>
+      {list.filter((c) => !c.parentId).map((p) => (
+        <optgroup key={p.id} label={p.name}>
+          <option value={p.id}>{p.name}</option>
+          {list.filter((c) => c.parentId === p.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </optgroup>
+      ))}
+    </Select>
+  );
+}
+
+function Head({ d }: { d: Draft }) {
+  const Icon = SRC_ICON[d.source];
+  const p = d.payload;
+  return (
+    <div className="mb-1 flex flex-wrap items-center gap-2 text-[13px] text-text-2">
+      <span className="inline-flex h-6 items-center gap-1 rounded-md bg-fill px-2 font-medium text-[color-mix(in_srgb,var(--text)_72%,var(--text-2))]"><Icon className="size-3.5" aria-hidden />{d.sourceLabel}</span>
+      {p.date && <span className="num">{mdw(p.date)}{p.time ? ` ${p.time}` : ''}</span>}
+    </div>
+  );
+}
+function Blockers({ d }: { d: Draft }) {
+  if (!d.blockers.length) return null;
+  return (
+    <ul className="mt-2 grid gap-1">
+      {d.blockers.map((b) => <li key={b.code} className="flex items-start gap-1.5 text-[14px] font-medium text-warn-text"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />{b.message}</li>)}
+    </ul>
+  );
+}
+
+function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: Category[] }) {
+  const p = d.payload;
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [categoryId, setCategoryId] = useState(p.categoryId ?? '');
+  const update = useLedgerAction((edits: Record<string, unknown>) => api.put<Result>(`/api/drafts/${d.id}`, edits), { silent: true });
+  // 付款方式还没对应时，行内选账户等同于记住对应：同批与以后导入的同名付款方式都会对上
+  const map = useLedgerAction((x: { raw: string; accountId: string }) => api.post<Result>('/api/pay-methods', { platform: p.platform, ...x }));
+  const pickAccount = (field: 'accountId' | 'toAccountId', accountId: string) => {
+    const raw = field === 'accountId' ? d.flags.unmappedPayMethod : d.flags.unmappedCounterpart;
+    if (raw && p.platform && accountId) map.mutate({ raw, accountId });
+    else update.mutate({ [field]: accountId });
+  };
+  const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, { edits: categoryId !== (p.categoryId ?? '') ? { categoryId: categoryId || null } : {} }), {
+    onDone: (r) => r.ok && flyToTransactions(rowRef.current),
+  });
+  const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/discard`));
+  const dup = useLedgerAction((decision: 'keep' | 'discard') => api.post<Result>(`/api/drafts/${d.id}/duplicate`, { decision }));
+  const sign = p.kind === 'expense' ? -p.amount : p.amount;
+  const unresolvedDup = d.flags.suspectedDuplicateOf && !d.flags.duplicateResolved;
+  return (
+    <div ref={rowRef} className="grid gap-3 py-4 sm:grid-cols-[1fr_auto_148px] sm:gap-5">
+      <div className="min-w-0">
+        <Head d={d} />
+        <div className="flex items-baseline justify-between gap-3">
+          <p className="truncate text-[17px] font-semibold">{p.merchantName || t.kind[p.kind]}</p>
+          <Money value={sign} currency={p.currency} sign={p.kind !== 'expense' && p.kind !== 'transfer'} className="text-[17px] font-semibold sm:hidden" />
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-[14px] text-text-2">
+          {d.flags.needsManual && (
+            <Select aria-label={dr.kind} className="h-9 w-auto text-base md:text-[15px]" value="" onChange={(e) => e.target.value && update.mutate({ kind: e.target.value })}>
+              <option value="">{dr.needsManual}：{t.kind[p.kind]}?</option>
+              {(['expense', 'income', 'transfer', 'refund'] as const).map((k) => <option key={k} value={k}>{t.kind[k]}</option>)}
+            </Select>
+          )}
+          <span className="inline-flex items-center gap-1.5"><CreditCard className="size-4" aria-hidden />
+            <Select aria-label={dr.account} className="h-9 w-auto min-w-[140px] text-base md:text-[15px]" value={p.accountId ?? ''} invalid={!p.accountId} onChange={(e) => pickAccount('accountId', e.target.value)}>
+              {!p.accountId && <option value="">{d.flags.unmappedPayMethod ? `「${d.flags.unmappedPayMethod}」→ ${dr.selectAccount}` : dr.selectAccount}</option>}
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </Select>
+          </span>
+          {p.kind === 'transfer' ? (
+            <span className="inline-flex items-center gap-1.5"><ArrowRight className="size-4" aria-hidden />
+              <Select aria-label={dr.toAccount} className="h-9 w-auto min-w-[140px] text-base md:text-[15px]" value={p.toAccountId ?? ''} invalid={!p.toAccountId} onChange={(e) => pickAccount('toAccountId', e.target.value)}>
+                {!p.toAccountId && <option value="">{d.flags.unmappedCounterpart ? `「${d.flags.unmappedCounterpart}」→ ${dr.selectAccount}` : dr.selectAccount}</option>}
+                {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </Select>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5">{dr.category}<CategorySelect value={categoryId} onChange={setCategoryId} cats={cats} kind={p.kind === 'income' ? 'income' : 'expense'} invalid={!!d.flags.unknownMerchant && !categoryId} /></span>
+          )}
+        </div>
+        {p.note && <p className="mt-2 text-[14px] text-text-2">{p.note}</p>}
+        {d.duplicateOf && <p className="num mt-2 flex items-center gap-1.5 text-[14px] text-text-2"><Copy className="size-4" aria-hidden />{dr.existing(`${mdw(d.duplicateOf.date)} ${d.duplicateOf.merchantName} ${formatMoney(d.duplicateOf.amount, d.duplicateOf.currency)} · ${d.duplicateOf.sourceLabel}`)}</p>}
+        {p.kind === 'refund' && <p className="num mt-2 flex items-center gap-1.5 text-[14px] text-text-2"><RotateCcw className="size-4" aria-hidden />{d.refundTarget ? dr.refundOf(`${md(d.refundTarget.date)} ${d.refundTarget.merchantName} ${formatMoney(d.refundTarget.amount)}`) : dr.refundUnlinked}</p>}
+        <Blockers d={{ ...d, blockers: d.blockers.filter((b) => !(b.code === 'unknownMerchant' && categoryId)) }} />
+      </div>
+      <Money value={sign} currency={p.currency} sign={p.kind !== 'expense' && p.kind !== 'transfer'} className="hidden pt-6 text-right text-[17px] font-semibold sm:block" />
+      <div className="flex flex-wrap items-start gap-2 sm:flex-col sm:items-stretch">
+        {unresolvedDup ? (
+          <>
+            <Button variant="secondary" size="sm" onClick={() => dup.mutate('keep')}>{dr.keepBoth}</Button>
+            <Button variant="destructive" size="sm" onClick={() => dup.mutate('discard')}>{dr.discardThis}</Button>
+            <Button size="sm" disabled={confirm.isPending} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirm}</Button>
+          </>
+        ) : (
+          <>
+            <Button size="sm" disabled={confirm.isPending} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirm}</Button>
+            <Button variant="secondary" size="sm" onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SubDraft({ d }: { d: Draft }) {
+  const p = d.payload;
+  const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, {}));
+  const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/discard`));
+  return (
+    <div className="grid gap-3 py-4 sm:grid-cols-[1fr_auto]">
+      <div className="min-w-0">
+        <Head d={{ ...d, payload: { ...p, date: '' } }} />
+        <div className="flex items-center gap-3">
+          <SubIcon name={p.name ?? ''} size={36} />
+          <div className="min-w-0">
+            <p className="text-[13px] font-medium text-accent-text">{dr.subDraft}</p>
+            <p className="truncate text-[17px] font-semibold">{p.name}</p>
+            <p className="num text-[14px] text-text-2">{p.cycle ? t.cycleLabel(p.cycle.every, p.cycle.unit) : ''} · {formatMoney(p.amount, p.currency)}{p.startDate ? ` · ${t.ui.subForm.start} ${md(p.startDate)}` : ''}</p>
+          </div>
+        </div>
+        {p.note && <p className="mt-2 text-[14px] text-text-2">{p.note}</p>}
+      </div>
+      <div className="flex gap-2 sm:w-[160px] sm:flex-col">
+        <Button size="sm" onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirmSub}</Button>
+        <Button variant="secondary" size="sm" onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
+      </div>
+    </div>
+  );
+}
+
+const FIELD_LABEL: Record<string, string> = { date: t.ui.tx.date, amount: t.ui.quickAdd.amount, merchantName: t.ui.tx.merchant, categoryId: t.ui.tx.category, accountId: t.ui.tx.account, note: t.ui.tx.note };
+function ProposalDraft({ d, cats }: { d: Draft; cats: Category[] }) {
+  const p = d.payload;
+  const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, {}));
+  const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/discard`));
+  const refresh = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/refresh`));
+  const show = (k: string, v: unknown) => {
+    if (v == null || v === '') return '—';
+    if (k === 'amount') return formatMoney(Number(v));
+    if (k === 'categoryId') {
+      const c = cats.find((x) => x.id === v);
+      const parent = c?.parentId ? cats.find((x) => x.id === c.parentId) : null;
+      return c ? (parent ? `${parent.name} / ${c.name}` : c.name) : String(v);
+    }
+    if (k === 'date') return md(String(v));
+    return String(v);
+  };
+  const keys = Object.keys(p.after ?? p.before ?? {});
+  return (
+    <div className="grid gap-3 py-4 sm:grid-cols-[1fr_auto]">
+      <div className="min-w-0">
+        <Head d={{ ...d, payload: { ...p, date: '' } }} />
+        <p className="text-[13px] font-medium text-accent-text">{d.kind === 'modify' ? dr.proposalModify : dr.proposalDelete}</p>
+        <p className="truncate text-[17px] font-semibold">{d.target ? `${d.target.merchantName} · ${mdw(d.target.date)} · ${formatMoney(d.target.amount, d.target.currency)}` : dr.targetGone}</p>
+        {d.flags.conflict && <p className="mt-2 flex items-start gap-1.5 rounded-inner bg-warn-soft px-3 py-2 text-[14px] font-medium text-warn-text"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />{d.blockers[0]?.message}</p>}
+        <table className="mt-3 w-full max-w-[560px] text-[14px]">
+          <thead><tr className="text-left text-text-2"><th className="py-1 pr-3 font-medium" /><th className="py-1 pr-3 font-medium">{dr.before}</th>{d.kind === 'modify' && <th className="py-1 font-medium">{dr.after}</th>}</tr></thead>
+          <tbody>
+            {keys.map((k) => (
+              <tr key={k} className="border-t border-sep">
+                <th scope="row" className="py-1.5 pr-3 text-left font-medium text-text-2">{FIELD_LABEL[k] ?? k}</th>
+                <td className="num py-1.5 pr-3">{show(k, p.before?.[k])}</td>
+                {d.kind === 'modify' && <td className="num py-1.5 font-semibold text-accent-text">{show(k, p.after?.[k])}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {p.reason && <p className="mt-2 text-[14px] text-text-2">{dr.reason}：{p.reason}</p>}
+      </div>
+      <div className="flex flex-wrap gap-2 sm:w-[200px] sm:flex-col">
+        <Button variant="secondary" size="sm" onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
+        {d.flags.conflict && !d.flags.conflict.deleted && <Button variant="secondary" size="sm" onClick={() => refresh.mutate(undefined)}><RefreshCw aria-hidden />{dr.refresh}</Button>}
+        {!d.flags.conflict && <Button size="sm" onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirm}</Button>}
+      </div>
+    </div>
+  );
+}

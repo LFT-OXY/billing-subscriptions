@@ -1,0 +1,189 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* 深色：显式选深色，或跟随系统且系统为深色（由 main.tsx 设置 .dark） */
+@custom-variant dark (&:is(.dark *));
+
+/* 设计令牌（.atw/spec/frontend/design-system.md）是唯一来源；shadcn 主题变量映射到这些令牌 */
+:root {
+  --bg: #f2f2f7;
+  --card: #ffffff;
+  --inset: #f2f2f7;
+  --wcard: #ffffff;
+  --text: #1c1c1e;
+  --text-2: #6e6e73;
+  --sep: rgba(60, 60, 67, 0.12);
+  --sep-strong: rgba(60, 60, 67, 0.2);
+  --fill: rgba(118, 118, 128, 0.12);
+  --fill-2: rgba(118, 118, 128, 0.18);
+  --glass: rgba(244, 244, 249, 0.72);
+  --glass-solid: #f4f4f9;
+  --accent-c: #0a84ff;
+  /* 小号白字压在蓝底上（角标）时用的深一档蓝，保证 4.5:1 */
+  --accent-strong: #0071e3;
+  --accent-text: #0062cc;
+  --accent-soft: rgba(10, 132, 255, 0.12);
+  --warn: #ff9f0a;
+  --warn-text: #9a5600;
+  --warn-soft: rgba(255, 159, 10, 0.16);
+  --danger: #ff453a;
+  --danger-text: #c4251a;
+  --danger-soft: rgba(255, 69, 58, 0.12);
+  --ok: #30d158;
+  --ok-text: #1b7a38;
+  --ok-soft: rgba(48, 209, 88, 0.16);
+  --r-card: 18px;
+  --r-inner: 14px;
+  --r-ctl: 10px;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.05);
+  --shadow-wcard: 0 1px 2px rgba(0, 0, 0, 0.05), 0 6px 16px rgba(0, 0, 0, 0.08);
+  --shadow-pop: 0 20px 60px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.06);
+  --dur-s: 160ms;
+  --dur-m: 240ms;
+  --dur-l: 320ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card-foreground: var(--text);
+  --popover: var(--card);
+  --popover-foreground: var(--text);
+  --primary: var(--accent-c);
+  --primary-foreground: #ffffff;
+  --secondary: var(--fill);
+  --secondary-foreground: var(--text);
+  --muted: var(--fill);
+  --muted-foreground: var(--text-2);
+  --accent: var(--fill);
+  --accent-foreground: var(--text);
+  --destructive: var(--danger-text);
+  --border: var(--sep);
+  --input: var(--sep-strong);
+  --ring: var(--accent-c);
+  --radius: 10px;
+  color-scheme: light;
+}
+.dark {
+  --bg: #000000;
+  --card: #2c2c2e;
+  --inset: #1c1c1e;
+  --wcard: #3a3a3c;
+  --text: #f5f5f7;
+  --text-2: #98989d;
+  --sep: rgba(84, 84, 88, 0.55);
+  --sep-strong: rgba(84, 84, 88, 0.8);
+  --fill: rgba(118, 118, 128, 0.24);
+  --fill-2: rgba(118, 118, 128, 0.32);
+  --glass: rgba(28, 28, 30, 0.74);
+  --glass-solid: #1c1c1e;
+  --accent-text: #8cc6ff;
+  --accent-soft: rgba(10, 132, 255, 0.22);
+  --warn-text: #ffb340;
+  --warn-soft: rgba(255, 159, 10, 0.2);
+  --danger-text: #ff8a80;
+  --danger-soft: rgba(255, 69, 58, 0.2);
+  --ok-text: #30d158;
+  --ok-soft: rgba(48, 209, 88, 0.18);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset;
+  --shadow-wcard: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 6px 16px rgba(0, 0, 0, 0.4);
+  --shadow-pop: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-heading: var(--font-sans);
+  --color-bg: var(--bg);
+  --color-card: var(--card);
+  --color-inset: var(--inset);
+  --color-wcard: var(--wcard);
+  --color-text: var(--text);
+  --color-text-2: var(--text-2);
+  --color-sep: var(--sep);
+  --color-sep-strong: var(--sep-strong);
+  --color-fill: var(--fill);
+  --color-fill-2: var(--fill-2);
+  --color-glass: var(--glass);
+  --color-accent-c: var(--accent-c);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-text: var(--accent-text);
+  --color-accent-soft: var(--accent-soft);
+  --color-warn: var(--warn);
+  --color-warn-text: var(--warn-text);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-text: var(--danger-text);
+  --color-danger-soft: var(--danger-soft);
+  --color-ok: var(--ok);
+  --color-ok-text: var(--ok-text);
+  --color-ok-soft: var(--ok-soft);
+  --radius-card: var(--r-card);
+  --radius-inner: var(--r-inner);
+  --radius-ctl: var(--r-ctl);
+  --shadow-card: var(--shadow-card);
+  --shadow-wcard: var(--shadow-wcard);
+  --shadow-pop: var(--shadow-pop);
+  --ease-out-soft: var(--ease-out);
+  --ease-spring: var(--ease-spring);
+
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply bg-bg text-text;
+    font-size: 16px;
+    min-height: 100dvh;
+  }
+  button, [role="button"], a { cursor: pointer; }
+  input, select, textarea { font-size: 16px; }
+}
+
+@layer utilities {
+  .num { font-variant-numeric: tabular-nums; }
+  /* 毛玻璃只用于顶部胶囊、底部标签栏和弹出层；不支持时退回纯色 */
+  .glass { background: var(--glass-solid); }
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .glass { background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); }
+  }
+  .card { background: var(--card); border-radius: var(--r-card); box-shadow: var(--shadow-card); }
+  .hairline { box-shadow: inset 0 0 0 0.5px var(--sep-strong); }
+  .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+}
+
+/* 减少动效：系统设置或应用内开关（html.rm）时，动效降为直接切换或淡入淡出 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+}
+html.rm *, html.rm *::before, html.rm *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }

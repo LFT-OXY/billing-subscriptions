@@ -1,0 +1,1378 @@
+// 账本服务：一个账本内的全部业务操作。领域规则来自 server/domain 的纯函数，这里负责持久化与编排。
+// 约定：每个修改操作都在一个 SQLite 事务里完成，并在结束前调用 settle()（生成扣费期、自动记账、自动匹配）。
+import { randomUUID } from 'node:crypto';
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
+import { addDays, diffDays, isIsoDate, isValidTimeZone, monthOf } from '../../shared/dates.ts';
+import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
+import { CURRENCIES, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
+import type { DB } from '../db/index.ts';
+import {
+  accounts, categories, categoryRules, drafts, fxOverrides, importBatches, ledgers, merchantAliases, merchants, payMethodMaps,
+  priceChanges, reminders, subscriptionPeriods, subscriptions, transactions, userSettings,
+} from '../db/schema.ts';
+import { classifyRow } from '../domain/classify.ts';
+import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cycle.ts';
+import { blockers, isRefundOf, isSuspectedDuplicate } from '../domain/drafts.ts';
+import { exceedsTolerance, keywordHit, matchWindow, periodStatus } from '../domain/periods.ts';
+import { balanceEffect, summarizeMonth, type StatItem } from '../domain/stats.ts';
+import type { Cycle, DraftFlags, DraftKind, Platform, StandardRow, TxKind, TxSource } from '../domain/types.ts';
+import { notFound, rule, RuleError, type Result } from './errors.ts';
+import { rateFor } from './fx.ts';
+
+export interface LedgerScope {
+  ledgerId: string;
+  userId: string;
+  today: () => string;
+}
+
+type AccountRow = typeof accounts.$inferSelect;
+type TxRow = typeof transactions.$inferSelect;
+type DraftRow = typeof drafts.$inferSelect;
+type SubRow = typeof subscriptions.$inferSelect;
+type PeriodRow = typeof subscriptionPeriods.$inferSelect;
+type AccountType = AccountRow['type'];
+
+/** 交易草稿的负载（导入标准行或 AI 提交的内容） */
+export interface TxPayload {
+  kind: TxKind;
+  date: string;
+  time: string | null;
+  amount: number;
+  currency: Currency;
+  accountId: string | null;
+  toAccountId?: string | null;
+  toAmount?: number | null;
+  merchantId: string | null;
+  merchantName: string;
+  categoryId: string | null;
+  note: string;
+  platform?: Platform | null;
+  platformTxId?: string | null;
+  merchantOrderId?: string | null;
+  counterparty?: string | null;
+  payMethodRaw?: string | null;
+  counterpartRaw?: string | null;
+  transferDirection?: 'out' | 'in';
+  statusRaw?: string | null;
+  txType?: string | null;
+  refundOfPlatformTxId?: string | null;
+  raw?: Record<string, string> | null;
+  original?: { amount: number; currency: Currency } | null;
+}
+/** 草稿负载的统一视图：交易字段，加上提议（targetId/before/after）与订阅草稿（name）字段 */
+export type DraftPayload = TxPayload & { targetId?: string; targetVersion?: number; before?: Record<string, unknown>; after?: Record<string, unknown>; reason?: string; name?: string };
+export interface SubscriptionInput {
+  name: string;
+  icon?: string;
+  amount: number;
+  currency: Currency;
+  accountId: string;
+  cycle: Cycle;
+  startDate: string;
+  trialEnd?: string | null;
+  trialAmount?: number;
+  keywords?: string[];
+  categoryId?: string | null;
+  tolerancePct?: number;
+  earlyDays?: number;
+  lateDays?: number;
+  graceDays?: number;
+  remindDays?: number;
+  note?: string;
+  trackFrom?: string;
+}
+export interface TxInput {
+  kind: TxKind;
+  amount: number;
+  accountId: string;
+  toAccountId?: string | null;
+  toAmount?: number | null;
+  date?: string;
+  time?: string | null;
+  merchantName?: string;
+  categoryId?: string | null;
+  note?: string;
+  original?: { amount: number; currency: Currency } | null;
+}
+export interface TxQuery {
+  keyword?: string;
+  from?: string;
+  to?: string;
+  accountId?: string;
+  categoryId?: string;
+  merchantId?: string;
+  min?: number;
+  max?: number;
+  kind?: TxKind;
+  limit?: number;
+  offset?: number;
+}
+export type DraftFilter = 'all' | 'problems' | 'import' | 'ai';
+
+const PICK_KEYS = ['date', 'amount', 'merchantName', 'categoryId', 'accountId', 'note'] as const;
+const EDITABLE_TX = ['date', 'time', 'amount', 'merchantName', 'categoryId', 'note', 'accountId', 'toAccountId', 'toAmount', 'originalAmount', 'originalCurrency'] as const;
+const HORIZON_DAYS = 90;
+const LINK_RANGE_DAYS = 20;
+const REPAYMENT_REMIND_DAYS = 3;
+const nowIso = () => new Date().toISOString();
+// 账单里付款方式为空的行（多为收入）：钱进了平台余额。这是账单格式的取值，不是界面文字
+const DEFAULT_PAY_METHOD: Record<Platform, string> = { alipay: '余额', wechat: '零钱' };
+
+export class LedgerService {
+  readonly ledgerId: string;
+  constructor(
+    readonly db: DB,
+    readonly scope: LedgerScope,
+  ) {
+    this.ledgerId = scope.ledgerId;
+  }
+  get today() {
+    return this.scope.today();
+  }
+  private atomic<T>(fn: () => T): T {
+    return this.db.transaction(() => fn());
+  }
+
+  // ───────────────────────── 分类与商户 ─────────────────────────
+  listCategories() {
+    return this.db.select().from(categories).where(eq(categories.ledgerId, this.ledgerId)).orderBy(asc(categories.sort)).all();
+  }
+  categoryIdByKey(key: string): string | null {
+    return this.db.select({ id: categories.id }).from(categories).where(and(eq(categories.ledgerId, this.ledgerId), eq(categories.builtinKey, key))).get()?.id ?? null;
+  }
+  private categoryMap() {
+    return new Map(this.listCategories().map((c) => [c.id, c]));
+  }
+  categoryPath(id: string | null, map = this.categoryMap()) {
+    const c = id ? map.get(id) : null;
+    if (!c) return t.uncategorized;
+    const p = c.parentId ? map.get(c.parentId) : null;
+    return p ? `${p.name} / ${c.name}` : c.name;
+  }
+  private topCategory(id: string | null, map: Map<string, { name: string; parentId: string | null }>) {
+    const c = id ? map.get(id) : null;
+    if (!c) return t.uncategorized;
+    return c.parentId ? (map.get(c.parentId)?.name ?? c.name) : c.name;
+  }
+  addCategory(input: { name: string; parentId?: string | null; kind?: 'expense' | 'income' }): Result<{ id: string }> {
+    return this.atomic(() => {
+      const name = input.name?.trim() || rule(t.rule.nameRequired, 'name');
+      let kind = input.kind ?? 'expense';
+      if (input.parentId) {
+        const p = this.listCategories().find((c) => c.id === input.parentId) ?? notFound(t.rule.categoryNotFound);
+        if (p.parentId) rule(t.rule.categoryDepth, 'parentId');
+        kind = p.kind;
+      }
+      const id = randomUUID();
+      this.db.insert(categories).values({ id, ledgerId: this.ledgerId, name, parentId: input.parentId ?? null, kind, sort: 1000 + Date.now() % 100000 }).run();
+      return { ok: true, message: t.result.done, data: { id } };
+    });
+  }
+  renameCategory(id: string, name: string): Result {
+    const n = name?.trim() || rule(t.rule.nameRequired, 'name');
+    const res = this.db.update(categories).set({ name: n }).where(and(eq(categories.id, id), eq(categories.ledgerId, this.ledgerId))).run();
+    if (!res.changes) notFound(t.rule.categoryNotFound);
+    return { ok: true, message: t.result.done };
+  }
+  deleteCategory(id: string): Result {
+    return this.atomic(() => {
+      const used =
+        this.db.select({ n: sql<number>`count(*)` }).from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.categoryId, id))).get()!.n +
+        this.db.select({ n: sql<number>`count(*)` }).from(categories).where(and(eq(categories.ledgerId, this.ledgerId), eq(categories.parentId, id))).get()!.n;
+      if (used) rule(t.rule.categoryInUse);
+      const res = this.db.delete(categories).where(and(eq(categories.id, id), eq(categories.ledgerId, this.ledgerId))).run();
+      if (!res.changes) notFound(t.rule.categoryNotFound);
+      return { ok: true, message: t.result.done };
+    });
+  }
+
+  private loadMerchants() {
+    const ms = this.db.select().from(merchants).where(eq(merchants.ledgerId, this.ledgerId)).all();
+    const aliases = this.db.select().from(merchantAliases).where(eq(merchantAliases.ledgerId, this.ledgerId)).all();
+    return ms.map((m) => ({ ...m, aliases: aliases.filter((a) => a.merchantId === m.id).map((a) => a.alias) }));
+  }
+  listMerchants() {
+    return this.loadMerchants();
+  }
+  addMerchant(input: { name: string; aliases?: string[]; categoryId?: string | null }) {
+    const id = randomUUID();
+    this.db.insert(merchants).values({ id, ledgerId: this.ledgerId, name: input.name, categoryId: input.categoryId ?? null }).run();
+    for (const alias of new Set([input.name, ...(input.aliases ?? [])])) this.db.insert(merchantAliases).values({ id: randomUUID(), ledgerId: this.ledgerId, merchantId: id, alias }).run();
+    return { id, name: input.name };
+  }
+  /** 商户识别：名称相同，或包含任一别名（不区分大小写） */
+  merchantFor(name: string | null | undefined, list = this.loadMerchants()) {
+    if (!name) return null;
+    const n = name.toLowerCase();
+    return list.find((m) => m.name === name || m.aliases.some((a) => a && n.includes(a.toLowerCase()))) ?? null;
+  }
+  categoryForMerchant(merchantId: string | null): string | null {
+    if (!merchantId) return null;
+    const learned = this.db.select().from(categoryRules).where(and(eq(categoryRules.ledgerId, this.ledgerId), eq(categoryRules.merchantId, merchantId))).get();
+    if (learned) return learned.categoryId;
+    return this.db.select().from(merchants).where(eq(merchants.id, merchantId)).get()?.categoryId ?? null;
+  }
+
+  // ───────────────────────── 汇率 ─────────────────────────
+  convertToCNY(minor: number, cur: Currency, date: string) {
+    const r = rateFor(this.db, this.ledgerId, cur, date);
+    if (!r) return { value: 0, rate: null as number | null, rateDate: null as string | null, fallback: true, missing: true };
+    return { value: convertToBase(minor, cur, r.rate), rate: r.rate, rateDate: r.rateDate, fallback: r.rateDate !== date };
+  }
+  /** 带缓存的折算，用于一次查询里的大量交易 */
+  private fxMemo() {
+    const cache = new Map<string, ReturnType<LedgerService['convertToCNY']>>();
+    return (minor: number, cur: Currency, date: string) => {
+      if (cur === 'CNY') return { value: minor, fallback: false };
+      const k = `${cur}|${date}`;
+      let unit = cache.get(k);
+      if (!unit) cache.set(k, (unit = this.convertToCNY(10 ** CURRENCIES[cur].digits * 100, cur, date)));
+      if (unit.rate == null) return { value: 0, fallback: true };
+      return { value: convertToBase(minor, cur, unit.rate), fallback: unit.fallback };
+    };
+  }
+  /** 金额从一种币种换到另一种（经人民币） */
+  private convertBetween(minor: number, from: Currency, to: Currency, date: string) {
+    if (from === to) return minor;
+    const cny = from === 'CNY' ? minor : this.convertToCNY(minor, from, date).value;
+    if (to === 'CNY') return cny;
+    const r = rateFor(this.db, this.ledgerId, to, date);
+    if (!r) return 0;
+    return Math.round((cny / 100 / r.rate) * 10 ** CURRENCIES[to].digits);
+  }
+  setManualRate(date: string, currency: Currency, rate: number): Result {
+    if (!isIsoDate(date)) rule(t.rule.invalidDate, 'date');
+    if (!isCurrency(currency) || currency === 'CNY') rule(t.rule.invalidCurrency, 'currency');
+    if (!(typeof rate === 'number' && rate > 0 && Number.isFinite(rate))) rule(t.rule.rateInvalid, 'rate');
+    this.db.insert(fxOverrides).values({ ledgerId: this.ledgerId, date, currency, rate }).onConflictDoUpdate({ target: [fxOverrides.ledgerId, fxOverrides.date, fxOverrides.currency], set: { rate } }).run();
+    return { ok: true, message: t.result.rateSaved };
+  }
+  deleteManualRate(date: string, currency: Currency): Result {
+    this.db.delete(fxOverrides).where(and(eq(fxOverrides.ledgerId, this.ledgerId), eq(fxOverrides.date, date), eq(fxOverrides.currency, currency))).run();
+    return { ok: true, message: t.result.done };
+  }
+  listManualRates() {
+    return this.db.select().from(fxOverrides).where(eq(fxOverrides.ledgerId, this.ledgerId)).orderBy(desc(fxOverrides.date)).all();
+  }
+
+  // ───────────────────────── 账户 ─────────────────────────
+  private account(id: string | null | undefined): AccountRow | undefined {
+    if (!id) return undefined;
+    return this.db.select().from(accounts).where(and(eq(accounts.id, id), eq(accounts.ledgerId, this.ledgerId))).get();
+  }
+  private accountMap() {
+    return new Map(this.db.select().from(accounts).where(eq(accounts.ledgerId, this.ledgerId)).all().map((a) => [a.id, a]));
+  }
+  private balances(): Map<string, number> {
+    const rows = this.db
+      .select({ id: transactions.accountId, kind: transactions.kind, sum: sql<number>`sum(${transactions.amount})` })
+      .from(transactions).where(eq(transactions.ledgerId, this.ledgerId)).groupBy(transactions.accountId, transactions.kind).all();
+    const incoming = this.db
+      .select({ id: transactions.toAccountId, sum: sql<number>`sum(${transactions.toAmount})` })
+      .from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.kind, 'transfer'))).groupBy(transactions.toAccountId).all();
+    const m = new Map<string, number>();
+    const add = (id: string, v: number) => m.set(id, (m.get(id) ?? 0) + v);
+    for (const r of rows) add(r.id, balanceEffect({ kind: r.kind, accountId: r.id, amount: r.sum, toAccountId: null, toAmount: null }, r.id));
+    for (const r of incoming) if (r.id) add(r.id, r.sum ?? 0);
+    return m;
+  }
+  listAccounts(opts: { includeArchived?: boolean } = {}) {
+    const bal = this.balances();
+    const fx = this.fxMemo();
+    return this.db.select().from(accounts).where(and(eq(accounts.ledgerId, this.ledgerId), opts.includeArchived ? undefined : eq(accounts.archived, false)))
+      .orderBy(asc(accounts.sort), asc(accounts.createdAt)).all()
+      .map((a) => {
+        const balance = a.openingBalance + (bal.get(a.id) ?? 0);
+        return { ...a, balance, balanceCNY: fx(balance, a.currency, this.today).value, typeLabel: t.accountType[a.type] };
+      });
+  }
+  netWorth() {
+    return this.listAccounts().reduce((n, a) => n + a.balanceCNY, 0);
+  }
+  private validateAccountInput(x: Partial<{ name: string; type: AccountType; currency: Currency; openingBalance: number; openingDate: string; repaymentDay: number | null; last4: string | null }>, partial: boolean) {
+    if (!partial || x.name !== undefined) if (!x.name?.trim()) rule(t.rule.nameRequired, 'name');
+    if (!partial || x.type !== undefined) if (!x.type || !(x.type in t.accountType)) rule(t.rule.selectAccount, 'type');
+    if (!partial || x.currency !== undefined) if (!isCurrency(x.currency)) rule(t.rule.invalidCurrency, 'currency');
+    if (x.openingBalance !== undefined && !Number.isInteger(x.openingBalance)) rule(t.rule.amountPositive, 'openingBalance');
+    if (!partial || x.openingDate !== undefined) if (!isIsoDate(x.openingDate)) rule(t.rule.invalidDate, 'openingDate');
+    if (x.repaymentDay != null && !(Number.isInteger(x.repaymentDay) && x.repaymentDay >= 1 && x.repaymentDay <= 28)) rule(t.rule.repaymentDayRange, 'repaymentDay');
+  }
+  addAccount(input: { name: string; type: AccountType; currency: Currency; openingBalance: number; openingDate?: string; last4?: string | null; repaymentDay?: number | null; noBillImport?: boolean }): Result<AccountRow> {
+    const x = { ...input, openingDate: input.openingDate ?? this.today };
+    this.validateAccountInput(x, false);
+    const row = this.db.insert(accounts).values({
+      id: randomUUID(), ledgerId: this.ledgerId, name: x.name.trim(), type: x.type, currency: x.currency, openingBalance: x.openingBalance ?? 0, openingDate: x.openingDate,
+      last4: x.last4 || null, repaymentDay: x.repaymentDay ?? null, noBillImport: !!x.noBillImport, sort: Date.now() % 1e9,
+    }).returning().get();
+    return { ok: true, message: t.result.accountAdded(row.name), data: row };
+  }
+  updateAccount(id: string, changes: Partial<{ name: string; type: AccountType; currency: Currency; openingBalance: number; openingDate: string; last4: string | null; repaymentDay: number | null; noBillImport: boolean }>, expectedVersion?: number): Result<AccountRow> {
+    return this.atomic(() => {
+      const a = this.account(id) ?? notFound(t.rule.accountNotFound);
+      if (expectedVersion != null && a.version !== expectedVersion) throw new RuleError(t.rule.versionConflict, undefined, 409);
+      this.validateAccountInput(changes, true);
+      // 只接受可编辑字段，其余（如 ledgerId、余额相关的派生值）一律忽略
+      const set: Partial<AccountRow> = {};
+      for (const k of ['name', 'type', 'openingBalance', 'openingDate', 'last4', 'repaymentDay', 'noBillImport'] as const) if (changes[k] !== undefined) (set as Record<string, unknown>)[k] = changes[k];
+      const row = this.db.update(accounts).set({ ...set, name: changes.name?.trim() ?? a.name, version: a.version + 1 }).where(eq(accounts.id, id)).returning().get();
+      this.settle();
+      return { ok: true, message: t.result.accountSaved(row.name), data: row };
+    });
+  }
+  previewCalibration(accountId: string, actual: number) {
+    const a = this.listAccounts({ includeArchived: true }).find((x) => x.id === accountId) ?? notFound(t.rule.accountNotFound);
+    return { current: a.balance, diff: actual - a.balance };
+  }
+  calibrateBalance(accountId: string, actual: number): Result {
+    if (!Number.isInteger(actual)) rule(t.rule.amountPositive, 'actual');
+    return this.atomic(() => {
+      const acc = this.account(accountId) ?? notFound(t.rule.accountNotFound);
+      const { diff } = this.previewCalibration(accountId, actual);
+      this.db.update(accounts).set({ lastCalibratedOn: this.today }).where(eq(accounts.id, acc.id)).run();
+      if (!diff) return { ok: true, message: t.result.calibrateSame(acc.name) };
+      this.db.insert(transactions).values({
+        id: randomUUID(), ledgerId: this.ledgerId, kind: 'adjustment', date: this.today, time: null, amount: diff, currency: acc.currency, accountId: acc.id,
+        merchantName: t.balanceAdjustment, note: t.result.calibrateNote(formatMoney(actual, acc.currency)), source: 'manual',
+      }).run();
+      return { ok: true, message: t.result.calibrated(acc.name, formatMoney(diff, acc.currency, { sign: true })) };
+    });
+  }
+  archiveAccount(accountId: string): Result {
+    return this.atomic(() => {
+      const acc = this.account(accountId) ?? notFound(t.rule.accountNotFound);
+      const n = this.db.select({ n: sql<number>`count(*)` }).from(drafts)
+        .where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.status, 'pending'), or(sql`json_extract(${drafts.payload}, '$.accountId') = ${acc.id}`, sql`json_extract(${drafts.payload}, '$.toAccountId') = ${acc.id}`)))
+        .get()!.n;
+      if (n) rule(t.rule.archiveBlocked(n, acc.name));
+      this.db.update(accounts).set({ archived: true, version: acc.version + 1 }).where(eq(accounts.id, acc.id)).run();
+      const bal = this.previewCalibration(acc.id, 0).current;
+      return { ok: true, message: t.result.archived(acc.name, bal ? formatMoney(bal, acc.currency) : null) };
+    });
+  }
+  unarchiveAccount(accountId: string): Result {
+    const acc = this.account(accountId) ?? notFound(t.rule.accountNotFound);
+    this.db.update(accounts).set({ archived: false, version: acc.version + 1 }).where(eq(accounts.id, acc.id)).run();
+    return { ok: true, message: t.result.unarchived(acc.name) };
+  }
+
+  // ───────────────────────── 交易 ─────────────────────────
+  getTransaction(id: string): TxRow | undefined {
+    return this.db.select().from(transactions).where(and(eq(transactions.id, id), eq(transactions.ledgerId, this.ledgerId))).get();
+  }
+  addTransaction(input: TxInput): Result<TxRow> {
+    return this.atomic(() => {
+      if (!['expense', 'income', 'transfer'].includes(input.kind)) rule(t.rule.kindRequired, 'kind');
+      const acc = this.account(input.accountId) ?? rule(t.rule.selectAccount, 'accountId');
+      if (acc.archived) rule(t.rule.accountArchived(acc.name), 'accountId');
+      if (!(Number.isInteger(input.amount) && input.amount > 0)) rule(t.rule.amountPositive, 'amount');
+      const date = input.date ?? this.today;
+      if (!isIsoDate(date)) rule(t.rule.invalidDate, 'date');
+      const base = {
+        id: randomUUID(), ledgerId: this.ledgerId, kind: input.kind, date, time: input.time ?? null, amount: input.amount, currency: acc.currency, accountId: acc.id,
+        note: input.note?.trim() ?? '', source: 'manual' as const,
+      };
+      let row: typeof transactions.$inferInsert;
+      if (input.kind === 'transfer') {
+        const to = this.account(input.toAccountId) ?? rule(t.rule.selectToAccount, 'toAccountId');
+        if (to.id === acc.id) rule(t.rule.sameAccount, 'toAccountId');
+        if (to.archived) rule(t.rule.accountArchived(to.name), 'toAccountId');
+        if (to.currency !== acc.currency && !(Number.isInteger(input.toAmount) && input.toAmount! > 0)) rule(t.rule.crossCurrencyNeedsToAmount(to.currency), 'toAmount');
+        row = { ...base, toAccountId: to.id, toAmount: to.currency === acc.currency ? input.amount : input.toAmount!, toCurrency: to.currency, merchantName: '' };
+      } else {
+        const name = input.merchantName?.trim() ?? '';
+        // 手动记账遇到新商户名时直接建商户，之后可按商户筛选与学习分类
+        const m = this.merchantFor(name) ?? (name ? this.addMerchant({ name, categoryId: input.categoryId ?? null }) : null);
+        row = {
+          ...base, merchantId: m?.id ?? null, merchantName: m?.name ?? name,
+          categoryId: input.categoryId || this.categoryForMerchant(m?.id ?? null),
+        };
+        if (input.original) {
+          if (!isCurrency(input.original.currency)) rule(t.rule.invalidCurrency, 'originalCurrency');
+          if (!(Number.isInteger(input.original.amount) && input.original.amount > 0)) rule(t.rule.amountPositive, 'originalAmount');
+          if (input.original.currency !== acc.currency) Object.assign(row, { originalAmount: input.original.amount, originalCurrency: input.original.currency });
+        }
+      }
+      const saved = this.db.insert(transactions).values(row).returning().get();
+      this.settle();
+      const who = saved.merchantName || this.account(saved.toAccountId)?.name || '';
+      return { ok: true, message: t.result.added(t.kind[saved.kind], who, formatMoney(saved.amount, saved.currency)), data: saved };
+    });
+  }
+  editTransaction(id: string, changes: Partial<Pick<TxRow, (typeof EDITABLE_TX)[number]>>, expectedVersion?: number): Result<TxRow> {
+    return this.atomic(() => {
+      const tx = this.getTransaction(id) ?? notFound(t.rule.txNotFound);
+      if (expectedVersion != null && tx.version !== expectedVersion) throw new RuleError(t.rule.versionConflict, undefined, 409);
+      const set: Partial<TxRow> = {};
+      for (const k of EDITABLE_TX) if (changes[k] !== undefined) (set as Record<string, unknown>)[k] = changes[k];
+      if (set.amount !== undefined && !(Number.isInteger(set.amount) && (tx.kind === 'adjustment' ? set.amount !== 0 : set.amount > 0))) rule(t.rule.amountPositive, 'amount');
+      if (set.date !== undefined && !isIsoDate(set.date)) rule(t.rule.invalidDate, 'date');
+      if (set.accountId !== undefined) {
+        const acc = this.account(set.accountId) ?? rule(t.rule.selectAccount, 'accountId');
+        set.currency = acc.currency;
+      }
+      if (set.toAccountId !== undefined && tx.kind === 'transfer') {
+        const to = this.account(set.toAccountId) ?? rule(t.rule.selectToAccount, 'toAccountId');
+        if (to.id === (set.accountId ?? tx.accountId)) rule(t.rule.sameAccount, 'toAccountId');
+        set.toCurrency = to.currency;
+      }
+      if (set.merchantName !== undefined && tx.kind !== 'transfer') {
+        const m = this.merchantFor(set.merchantName);
+        set.merchantId = m?.id ?? null;
+        set.merchantName = m?.name ?? set.merchantName.trim();
+      }
+      const row = this.db.update(transactions).set({ ...set, version: tx.version + 1, updatedAt: nowIso() }).where(eq(transactions.id, id)).returning().get();
+      this.settle();
+      return { ok: true, message: t.result.edited(row.merchantName || t.kind[row.kind], row.version), data: row };
+    });
+  }
+  deleteTransaction(id: string, expectedVersion?: number): Result {
+    return this.atomic(() => {
+      const tx = this.getTransaction(id) ?? notFound(t.rule.txNotFound);
+      if (expectedVersion != null && tx.version !== expectedVersion) throw new RuleError(t.rule.versionConflict, undefined, 409);
+      this.removeTx(tx.id);
+      this.settle();
+      return { ok: true, message: t.result.deleted(tx.merchantName || t.kind[tx.kind], formatMoney(tx.amount, tx.currency)) };
+    });
+  }
+  undoAutoPost(txId: string): Result {
+    return this.atomic(() => {
+      const tx = this.getTransaction(txId) ?? notFound(t.rule.txNotFound);
+      if (tx.source !== 'subscription-auto') rule(t.rule.notAutoPost);
+      this.removeTx(tx.id);
+      this.settle();
+      return { ok: true, message: t.result.autoPostUndone };
+    });
+  }
+  /** 删除交易：关联的扣费期恢复为未对上；自动记账被撤销的期不再自动记账 */
+  private removeTx(id: string) {
+    for (const p of this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.matchedTxId, id))).all()) {
+      this.db.update(subscriptionPeriods).set({ state: 'scheduled', matchedTxId: null, actual: null, matchedBy: null, autoPostDismissed: p.matchedBy === 'auto-post' || p.autoPostDismissed }).where(eq(subscriptionPeriods.id, p.id)).run();
+      this.db.delete(priceChanges).where(and(eq(priceChanges.periodId, p.id), eq(priceChanges.applied, false))).run();
+    }
+    this.db.update(transactions).set({ refundOf: null }).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.refundOf, id))).run();
+    this.db.delete(transactions).where(and(eq(transactions.id, id), eq(transactions.ledgerId, this.ledgerId))).run();
+  }
+  listTransactions(q: TxQuery) {
+    const cats = this.categoryMap();
+    const conds: (SQL | undefined)[] = [eq(transactions.ledgerId, this.ledgerId)];
+    if (q.keyword) {
+      const k = `%${q.keyword.replace(/[%_]/g, (c) => `\\${c}`)}%`;
+      conds.push(sql`(${transactions.merchantName} like ${k} escape '\\' or ${transactions.note} like ${k} escape '\\' or coalesce(${transactions.counterparty}, '') like ${k} escape '\\')`);
+    }
+    if (q.from) conds.push(gte(transactions.date, q.from));
+    if (q.to) conds.push(lte(transactions.date, q.to));
+    if (q.accountId) conds.push(or(eq(transactions.accountId, q.accountId), eq(transactions.toAccountId, q.accountId)));
+    if (q.categoryId) {
+      const ids = [q.categoryId, ...[...cats.values()].filter((c) => c.parentId === q.categoryId).map((c) => c.id)];
+      conds.push(inArray(transactions.categoryId, ids));
+    }
+    if (q.merchantId) conds.push(eq(transactions.merchantId, q.merchantId));
+    if (q.min != null) conds.push(sql`abs(${transactions.amount}) >= ${q.min}`);
+    if (q.max != null) conds.push(sql`abs(${transactions.amount}) <= ${q.max}`);
+    if (q.kind) conds.push(eq(transactions.kind, q.kind));
+    let query = this.db.select().from(transactions).where(and(...conds)).orderBy(desc(transactions.date), sql`coalesce(${transactions.time}, '') desc`, desc(transactions.createdAt)).$dynamic();
+    if (q.limit) query = query.limit(q.limit).offset(q.offset ?? 0);
+    const rows = query.all();
+    return this.decorateTx(rows, cats);
+  }
+  countTransactions() {
+    return this.db.select({ n: sql<number>`count(*)` }).from(transactions).where(eq(transactions.ledgerId, this.ledgerId)).get()!.n;
+  }
+  private decorateTx(rows: TxRow[], cats = this.categoryMap()) {
+    const accs = this.accountMap();
+    const fx = this.fxMemo();
+    const ids = rows.map((r) => r.id);
+    const linked = ids.length
+      ? this.db.select({ txId: subscriptionPeriods.matchedTxId, name: subscriptions.name, subId: subscriptions.id }).from(subscriptionPeriods)
+        .innerJoin(subscriptions, eq(subscriptions.id, subscriptionPeriods.subscriptionId))
+        .where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), inArray(subscriptionPeriods.matchedTxId, ids))).all()
+      : [];
+    const refundIds = rows.map((r) => r.refundOf).filter((x): x is string => !!x);
+    const refunds = refundIds.length ? this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), inArray(transactions.id, refundIds))).all() : [];
+    return rows.map((r) => {
+      const c = fx(r.amount, r.currency, r.date);
+      const sub = linked.find((l) => l.txId === r.id);
+      const ref = refunds.find((x) => x.id === r.refundOf);
+      return {
+        ...r, kindLabel: t.kind[r.kind], sourceLabel: t.source[r.source], accountName: accs.get(r.accountId)?.name ?? t.unmappedAccount,
+        toAccountName: r.toAccountId ? (accs.get(r.toAccountId)?.name ?? t.unmappedAccount) : null, categoryLabel: this.categoryPath(r.categoryId, cats),
+        amountCNY: c.value, fxFallback: c.fallback, subscriptionName: sub?.name ?? null, subscriptionId: sub?.subId ?? null,
+        refundOfTx: ref ? { id: ref.id, date: ref.date, merchantName: ref.merchantName, amount: ref.amount } : null,
+      };
+    });
+  }
+
+  // ───────────────────────── 账单导入 ─────────────────────────
+  createBatch(meta: { platform: Platform; format: string; fileName: string; fileHash?: string | null; filePath?: string | null; rowCount?: number }) {
+    const id = randomUUID();
+    this.db.insert(importBatches).values({ id, ledgerId: this.ledgerId, platform: meta.platform, format: meta.format, fileName: meta.fileName, fileHash: meta.fileHash ?? null, filePath: meta.filePath ?? null, rowCount: meta.rowCount ?? 0 }).run();
+    return id;
+  }
+  private payMap(platform: string) {
+    return new Map(this.db.select().from(payMethodMaps).where(and(eq(payMethodMaps.ledgerId, this.ledgerId), eq(payMethodMaps.platform, platform))).all().map((m) => [m.raw, m.accountId]));
+  }
+  private platformTxExists(platform: string, txId: string) {
+    if (!txId) return false;
+    const inTx = this.db.select({ id: transactions.id }).from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.platform, platform), eq(transactions.platformTxId, txId))).get();
+    if (inTx) return true;
+    return !!this.db.select({ id: drafts.id }).from(drafts).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.platform, platform), eq(drafts.platformTxId, txId), ne(drafts.status, 'discarded'))).get();
+  }
+  /** 标准行 → 草稿负载；跳过的返回 skip */
+  private rowToPayload(platform: Platform, row: StandardRow, map: Map<string, string>): { skip: 'closed' } | { payload: TxPayload; needsManual?: string } {
+    const cls = classifyRow(platform, row);
+    if ('skip' in cls) return { skip: 'closed' };
+    const payMethodRaw = row.payMethod?.trim() || DEFAULT_PAY_METHOD[platform];
+    const payload: TxPayload = {
+      kind: cls.kind, date: row.time.slice(0, 10), time: row.time.slice(11, 16) || null, amount: Math.abs(row.amount), currency: 'CNY',
+      accountId: map.get(payMethodRaw) ?? null, merchantId: null, merchantName: row.counterparty.trim(), categoryId: null, note: row.goods.trim(),
+      platform, platformTxId: row.platformTxId || null, merchantOrderId: row.merchantOrderId || null, counterparty: row.counterparty || null,
+      payMethodRaw, statusRaw: row.status, txType: row.txType || null, raw: row.raw,
+    };
+    if (cls.kind === 'transfer') {
+      const counterpartRaw = row.counterparty.trim() || row.goods.trim() || row.txType;
+      const other = map.get(counterpartRaw) ?? null;
+      payload.counterpartRaw = counterpartRaw;
+      payload.transferDirection = cls.transferDirection ?? 'out';
+      if (payload.transferDirection === 'in') Object.assign(payload, { accountId: other, toAccountId: payload.accountId });
+      else payload.toAccountId = other;
+      payload.toAmount = payload.amount;
+    }
+    return { payload, needsManual: cls.needsManual };
+  }
+  previewRows(platform: Platform, rows: StandardRow[]) {
+    const map = this.payMap(platform);
+    const seen = new Set<string>();
+    const out = { rowCount: rows.length, toDrafts: 0, skippedClosed: 0, skippedDuplicate: 0, needsManual: 0, unmappedPayMethods: [] as string[] };
+    const unmapped = new Set<string>();
+    for (const row of rows) {
+      const r = this.rowToPayload(platform, row, map);
+      if ('skip' in r) { out.skippedClosed++; continue; }
+      if (row.platformTxId && (seen.has(row.platformTxId) || this.platformTxExists(platform, row.platformTxId))) { out.skippedDuplicate++; continue; }
+      seen.add(row.platformTxId);
+      out.toDrafts++;
+      if (r.needsManual) out.needsManual++;
+      if (!r.payload.accountId && r.payload.payMethodRaw && !map.has(r.payload.payMethodRaw)) unmapped.add(r.payload.payMethodRaw);
+      if (r.payload.counterpartRaw && !map.has(r.payload.counterpartRaw)) unmapped.add(r.payload.counterpartRaw);
+    }
+    out.unmappedPayMethods = [...unmapped];
+    return out;
+  }
+  importRows(input: { platform: Platform; format: string; fileName: string; rows: StandardRow[]; fileHash?: string | null; filePath?: string | null; batchId?: string }) {
+    return this.atomic(() => {
+      const batchId = input.batchId ?? this.createBatch({ ...input, rowCount: input.rows.length });
+      const map = this.payMap(input.platform);
+      const ms = this.loadMerchants();
+      const counts = { draftCount: 0, skippedClosed: 0, skippedDuplicate: 0, needsManual: 0 };
+      for (const row of input.rows) {
+        const r = this.rowToPayload(input.platform, row, map);
+        if ('skip' in r) { counts.skippedClosed++; continue; }
+        if (row.platformTxId && this.platformTxExists(input.platform, row.platformTxId)) { counts.skippedDuplicate++; continue; }
+        this.addTxDraft(r.payload, input.platform, batchId, r.needsManual ? { needsManual: r.needsManual } : {}, ms);
+        counts.draftCount++;
+        if (r.needsManual) counts.needsManual++;
+      }
+      const b = this.db.select().from(importBatches).where(eq(importBatches.id, batchId)).get()!;
+      const total = { draftCount: b.draftCount + counts.draftCount, skippedClosed: input.batchId ? b.skippedClosed : counts.skippedClosed, skippedDuplicate: input.batchId ? b.skippedDuplicate : counts.skippedDuplicate, needsManual: b.needsManual + counts.needsManual };
+      this.db.update(importBatches).set(total).where(eq(importBatches.id, batchId)).run();
+      const sk = [counts.skippedClosed && t.result.skippedClosed(counts.skippedClosed), counts.skippedDuplicate && t.result.skippedDuplicate(counts.skippedDuplicate)].filter(Boolean).join('、');
+      return { ok: true, message: t.result.imported(input.fileName, counts.draftCount, sk), data: { batchId, ...counts } };
+    });
+  }
+  listBatches() {
+    const rows = this.db.select().from(importBatches).where(eq(importBatches.ledgerId, this.ledgerId)).orderBy(desc(importBatches.importedAt), sql`rowid desc`).all();
+    return rows.map((b) => ({
+      ...b, platformLabel: t.platform[b.platform], formatLabel: t.format[b.format] ?? b.format,
+      confirmed: this.db.select({ n: sql<number>`count(*)` }).from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.batchId, b.id))).get()!.n,
+      pending: this.db.select({ n: sql<number>`count(*)` }).from(drafts).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.batchId, b.id), eq(drafts.status, 'pending'))).get()!.n,
+    }));
+  }
+  getBatch(id: string) {
+    return this.db.select().from(importBatches).where(and(eq(importBatches.id, id), eq(importBatches.ledgerId, this.ledgerId))).get();
+  }
+  /** 撤销导入：删除本批中入账后没改过（版本仍为 1）的交易，改过的保留；未处理草稿丢弃 */
+  undoBatch(batchId: string) {
+    return this.atomic(() => {
+      const b = this.getBatch(batchId) ?? notFound(t.rule.batchNotFound);
+      if (b.status !== 'active') rule(t.rule.batchUndone);
+      const mine = this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.batchId, b.id))).all();
+      const kept = mine.filter((x) => x.version > 1);
+      for (const x of mine) if (x.version === 1) this.removeTx(x.id);
+      const dropped = this.db.update(drafts).set({ status: 'discarded', resolvedAt: nowIso() }).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.batchId, b.id), eq(drafts.status, 'pending'))).run().changes;
+      const summary = { deleted: mine.length - kept.length, kept: kept.length, dropped };
+      this.db.update(importBatches).set({ status: 'undone', undoneAt: nowIso(), undoSummary: summary }).where(eq(importBatches.id, b.id)).run();
+      this.settle();
+      return { ok: true, message: t.result.undone(b.fileName, summary.deleted, dropped, summary.kept), data: { ...summary, filePath: b.filePath } };
+    });
+  }
+  clearBatchFile(batchId: string) {
+    this.db.update(importBatches).set({ filePath: null }).where(and(eq(importBatches.id, batchId), eq(importBatches.ledgerId, this.ledgerId))).run();
+  }
+
+  // ───────────────────────── 草稿 ─────────────────────────
+  private addTxDraft(payload: TxPayload, source: 'alipay' | 'wechat' | 'ai' | 'manual', batchId: string | null, extraFlags: DraftFlags = {}, ms = this.loadMerchants(), idempotencyKey?: string) {
+    const flags: DraftFlags = { ...extraFlags };
+    if (payload.kind !== 'transfer') {
+      const m = this.merchantFor(payload.merchantName, ms);
+      payload.merchantId = m?.id ?? null;
+      if (m) payload.merchantName = payload.kind === 'refund' ? `${m.name} ${t.refundSuffix}` : m.name;
+      payload.categoryId = payload.categoryId || this.categoryForMerchant(payload.merchantId);
+      if (!m) flags.unknownMerchant = payload.merchantName;
+    }
+    if (!payload.accountId) flags.unmappedPayMethod = payload.transferDirection === 'in' ? (payload.counterpartRaw ?? '?') : (payload.payMethodRaw || '?');
+    if (payload.kind === 'transfer' && !payload.toAccountId) flags.unmappedCounterpart = payload.transferDirection === 'in' ? (payload.payMethodRaw ?? '?') : (payload.counterpartRaw ?? '?');
+    if (payload.kind === 'refund') {
+      const orig = this.findRefundOriginal(payload);
+      if (orig) flags.refundCandidate = orig.id;
+      else flags.refundUnlinked = true;
+    }
+    if (payload.kind === 'expense') {
+      const same = this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.kind, 'expense'), eq(transactions.date, payload.date), eq(transactions.amount, payload.amount))).all();
+      const dup = same.find((x) => isSuspectedDuplicate(payload, x));
+      if (dup) flags.suspectedDuplicateOf = dup.id;
+    }
+    const row = this.db.insert(drafts).values({
+      id: randomUUID(), ledgerId: this.ledgerId, kind: 'transaction', source, batchId, status: 'pending', flags: flags as Record<string, unknown>,
+      payload: payload as unknown as Record<string, unknown>, platform: payload.platform ?? null, platformTxId: payload.platformTxId ?? null, idempotencyKey: idempotencyKey ?? null,
+    }).returning().get();
+    return row;
+  }
+  private findRefundOriginal(p: Pick<TxPayload, 'platform' | 'platformTxId' | 'refundOfPlatformTxId'>) {
+    if (!p.platform) return undefined;
+    const cands = this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.kind, 'expense'), eq(transactions.platform, p.platform))).all();
+    return cands.find((x) => isRefundOf({ platform: p.platform ?? null, platformTxId: p.platformTxId ?? null, refundOfPlatformTxId: p.refundOfPlatformTxId }, x));
+  }
+  private draft(id: string) {
+    return this.db.select().from(drafts).where(and(eq(drafts.id, id), eq(drafts.ledgerId, this.ledgerId))).get();
+  }
+  private pending(id: string) {
+    const d = this.draft(id) ?? notFound(t.rule.draftNotFound);
+    if (d.status !== 'pending') rule(t.rule.draftHandled);
+    return d;
+  }
+  private draftBlockers(d: DraftRow) {
+    return blockers({ kind: d.kind as DraftKind, flags: d.flags as DraftFlags, categoryId: (d.payload as { categoryId?: string | null }).categoryId ?? null });
+  }
+  private draftTitle(d: DraftRow, txs?: Map<string, TxRow>) {
+    const p = d.payload as Record<string, unknown>;
+    if (d.kind === 'subscription') return t.draftTitle.subscription(p.name as string);
+    if (d.kind === 'modify' || d.kind === 'delete') {
+      const target = txs?.get(p.targetId as string) ?? this.getTransaction(p.targetId as string);
+      return t.draftTitle[d.kind](target ? target.merchantName : t.draftTitle.deletedRecord);
+    }
+    return `${p.merchantName as string} ${formatMoney(p.amount as number, p.currency as Currency)}`;
+  }
+  private pendingDrafts() {
+    return this.db.select().from(drafts).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.status, 'pending'))).orderBy(asc(drafts.createdAt), sql`rowid`).all();
+  }
+  private matchesFilter(d: DraftRow, filter: DraftFilter) {
+    if (filter === 'all') return true;
+    if (filter === 'problems') return this.draftBlockers(d).length > 0 || d.kind !== 'transaction';
+    if (filter === 'ai') return d.source === 'ai';
+    return d.source === 'alipay' || d.source === 'wechat';
+  }
+  listDrafts(filter: DraftFilter = 'all') {
+    const cats = this.categoryMap();
+    const accs = this.accountMap();
+    const ds = this.pendingDrafts().filter((d) => this.matchesFilter(d, filter));
+    const targetIds = ds.map((d) => (d.payload as { targetId?: string }).targetId).filter((x): x is string => !!x);
+    const targets = new Map((targetIds.length ? this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), inArray(transactions.id, targetIds))).all() : []).map((x) => [x.id, x]));
+    return ds.map((d) => {
+      const p = d.payload as unknown as DraftPayload;
+      const refundTarget = (d.flags as DraftFlags).refundCandidate ? this.getTransaction((d.flags as DraftFlags).refundCandidate!) : undefined;
+      const dup = (d.flags as DraftFlags).suspectedDuplicateOf ? this.getTransaction((d.flags as DraftFlags).suspectedDuplicateOf!) : undefined;
+      return {
+        ...d, payload: p, flags: d.flags as DraftFlags, title: this.draftTitle(d, targets), sourceLabel: t.source[d.source], blockers: this.draftBlockers(d),
+        accountName: p.accountId ? (accs.get(p.accountId)?.name ?? null) : null, toAccountName: p.toAccountId ? (accs.get(p.toAccountId)?.name ?? null) : null,
+        categoryLabel: p.categoryId ? this.categoryPath(p.categoryId, cats) : null, target: p.targetId ? (targets.get(p.targetId) ?? null) : null,
+        refundTarget: refundTarget ? { id: refundTarget.id, date: refundTarget.date, merchantName: refundTarget.merchantName, amount: refundTarget.amount } : null,
+        duplicateOf: dup ? { id: dup.id, date: dup.date, merchantName: dup.merchantName, amount: dup.amount, currency: dup.currency, source: dup.source, sourceLabel: t.source[dup.source] } : null,
+      };
+    });
+  }
+  draftCounts() {
+    const ds = this.pendingDrafts();
+    const c = (f: DraftFilter) => ds.filter((d) => this.matchesFilter(d, f)).length;
+    return { all: ds.length, problems: c('problems'), import: c('import'), ai: c('ai') };
+  }
+  draftSummary() {
+    const p = this.pendingDrafts();
+    const c = (fn: (d: DraftRow & { flags: DraftFlags }) => unknown) => p.filter((d) => fn(d as DraftRow & { flags: DraftFlags })).length;
+    return {
+      total: p.length, alipay: c((d) => d.source === 'alipay'), wechat: c((d) => d.source === 'wechat'), ai: c((d) => d.source === 'ai'),
+      suspectedDuplicate: c((d) => d.flags.suspectedDuplicateOf && !d.flags.duplicateResolved), refund: c((d) => d.flags.refundCandidate || d.flags.refundUnlinked),
+      unknownMerchant: c((d) => d.flags.unknownMerchant), unmapped: c((d) => d.flags.unmappedPayMethod || d.flags.unmappedCounterpart),
+      proposals: c((d) => d.kind === 'modify' || d.kind === 'delete'), conflicts: c((d) => d.flags.conflict), clean: c((d) => d.kind === 'transaction' && !this.draftBlockers(d).length),
+    };
+  }
+  unmappedPayMethods() {
+    const m = new Map<string, { platform: string; raw: string; count: number }>();
+    for (const d of this.pendingDrafts()) {
+      const f = d.flags as DraftFlags;
+      for (const raw of [f.unmappedPayMethod, f.unmappedCounterpart]) {
+        if (!raw || !d.platform) continue;
+        const k = `${d.platform}|${raw}`;
+        const e = m.get(k) ?? { platform: d.platform, raw, count: 0 };
+        e.count++;
+        m.set(k, e);
+      }
+    }
+    return [...m.values()];
+  }
+  listPayMethodMaps() {
+    return this.db.select().from(payMethodMaps).where(eq(payMethodMaps.ledgerId, this.ledgerId)).all();
+  }
+  mapPayMethod(platform: Platform, raw: string, accountId: string): Result {
+    return this.atomic(() => {
+      const acc = this.account(accountId) ?? rule(t.rule.selectAccount, 'accountId');
+      this.db.insert(payMethodMaps).values({ ledgerId: this.ledgerId, platform, raw, accountId: acc.id }).onConflictDoUpdate({ target: [payMethodMaps.ledgerId, payMethodMaps.platform, payMethodMaps.raw], set: { accountId: acc.id } }).run();
+      let n = 0;
+      for (const d of this.pendingDrafts()) {
+        if (d.platform !== platform) continue;
+        const p = d.payload as unknown as TxPayload;
+        const f = { ...(d.flags as DraftFlags) };
+        let touched = false;
+        const inward = p.transferDirection === 'in';
+        if (p.payMethodRaw === raw) {
+          if (inward) p.toAccountId = acc.id;
+          else p.accountId = acc.id;
+          touched = true;
+        }
+        if (p.counterpartRaw === raw && p.kind === 'transfer') {
+          if (inward) p.accountId = acc.id;
+          else p.toAccountId = acc.id;
+          touched = true;
+        }
+        if (!touched) continue;
+        if (p.accountId) delete f.unmappedPayMethod;
+        if (p.kind !== 'transfer' || p.toAccountId) delete f.unmappedCounterpart;
+        this.db.update(drafts).set({ payload: p as unknown as Record<string, unknown>, flags: f as Record<string, unknown> }).where(eq(drafts.id, d.id)).run();
+        n++;
+      }
+      return { ok: true, message: t.result.mapped(t.platform[platform], raw, acc.name, n) };
+    });
+  }
+  updateDraft(id: string, edits: Partial<{ categoryId: string | null; accountId: string; toAccountId: string; note: string; kind: TxKind; merchantName: string }>): Result {
+    return this.atomic(() => {
+      const d = this.pending(id);
+      if (d.kind !== 'transaction') rule(t.rule.notProposal);
+      const { payload, flags } = this.applyDraftEdits(d, edits);
+      this.db.update(drafts).set({ payload: payload as unknown as Record<string, unknown>, flags: flags as Record<string, unknown> }).where(eq(drafts.id, d.id)).run();
+      return { ok: true, message: t.result.draftSaved };
+    });
+  }
+  private applyDraftEdits(d: DraftRow, edits: Partial<{ categoryId: string | null; accountId: string; toAccountId: string; note: string; kind: TxKind; merchantName: string; refundOf: string | null }>) {
+    const payload = { ...(d.payload as unknown as TxPayload) };
+    const flags = { ...(d.flags as DraftFlags) };
+    if (edits.accountId !== undefined) {
+      const a = this.account(edits.accountId) ?? rule(t.rule.selectAccount, 'accountId');
+      payload.accountId = a.id;
+      delete flags.unmappedPayMethod;
+    }
+    if (edits.toAccountId !== undefined) {
+      const a = this.account(edits.toAccountId) ?? rule(t.rule.selectToAccount, 'toAccountId');
+      payload.toAccountId = a.id;
+      delete flags.unmappedCounterpart;
+    }
+    if (edits.categoryId !== undefined) payload.categoryId = edits.categoryId;
+    if (edits.note !== undefined) payload.note = edits.note;
+    if (edits.kind !== undefined) {
+      if (!['expense', 'income', 'transfer', 'refund'].includes(edits.kind)) rule(t.rule.kindRequired, 'kind');
+      payload.kind = edits.kind;
+      delete flags.needsManual;
+      if (edits.kind === 'transfer') delete flags.unknownMerchant;
+      else delete flags.unmappedCounterpart;
+    }
+    if (edits.merchantName !== undefined && payload.kind !== 'transfer') {
+      const m = this.merchantFor(edits.merchantName);
+      payload.merchantName = m?.name ?? edits.merchantName.trim();
+      payload.merchantId = m?.id ?? null;
+      if (m) delete flags.unknownMerchant;
+      else flags.unknownMerchant = payload.merchantName;
+    }
+    return { payload, flags };
+  }
+  confirmDraft(id: string, edits: Partial<{ categoryId: string | null; accountId: string; toAccountId: string; note: string; kind: TxKind; refundOf: string | null }> = {}): Result<{ id?: string }> {
+    return this.atomic(() => {
+      const d = this.pending(id);
+      let res: Result<{ id?: string }>;
+      if (d.kind === 'modify' || d.kind === 'delete') res = this.confirmProposal(d);
+      else if (d.kind === 'subscription') {
+        const sub = this.createSubscription({ ...(d.payload as unknown as SubscriptionInput), ...(edits as object) });
+        this.resolveDraft(d.id, 'confirmed', sub.id);
+        this.settle();
+        res = { ok: true, message: t.result.subscriptionConfirmed(sub.name, t.date.md(firstDueFrom(this.subRule(sub), this.today))), data: { id: sub.id } };
+      } else res = this.confirmTxDraft(d, edits);
+      if (res.ok) this.settle();
+      return res;
+    });
+  }
+  private resolveDraft(id: string, status: 'confirmed' | 'discarded', resultId: string | null = null) {
+    this.db.update(drafts).set({ status, resultId, resolvedAt: nowIso() }).where(eq(drafts.id, id)).run();
+  }
+  private confirmTxDraft(d: DraftRow, edits: Parameters<LedgerService['applyDraftEdits']>[1]): Result<{ id?: string }> {
+    const { payload: p, flags } = this.applyDraftEdits(d, edits);
+    const b = blockers({ kind: 'transaction', flags, categoryId: p.categoryId });
+    if (b.length) return { ok: false, message: b[0].message };
+    const acc = this.account(p.accountId) ?? rule(t.rule.selectAccount, 'accountId');
+    let suffix = '';
+    if (!p.merchantId && p.merchantName && p.kind !== 'transfer') {
+      const m = this.addMerchant({ name: p.merchantName, categoryId: p.categoryId });
+      p.merchantId = m.id;
+      suffix += t.result.merchantCreated(m.name);
+    } else if (edits.categoryId && p.merchantId && edits.categoryId !== (d.payload as { categoryId?: string | null }).categoryId) {
+      // 确认时改了分类：记住「商户 → 分类」
+      this.db.insert(categoryRules).values({ id: randomUUID(), ledgerId: this.ledgerId, merchantId: p.merchantId, categoryId: edits.categoryId, source: 'learned', learnedOn: this.today })
+        .onConflictDoUpdate({ target: [categoryRules.ledgerId, categoryRules.merchantId], set: { categoryId: edits.categoryId, source: 'learned', learnedOn: this.today } }).run();
+      const name = p.merchantName.replace(new RegExp(` ${t.refundSuffix}$`), '');
+      suffix += t.result.learned(name, this.categoryPath(edits.categoryId));
+    }
+    let refundOf: string | null = null;
+    if (p.kind === 'refund') refundOf = edits.refundOf !== undefined ? edits.refundOf : (flags.refundCandidate ?? this.findRefundOriginal(p)?.id ?? null);
+    let amount = p.amount;
+    let original: { amount: number; currency: Currency } | null = p.original ?? null;
+    if (acc.currency !== p.currency) {
+      original = { amount: p.amount, currency: p.currency };
+      amount = this.convertBetween(p.amount, p.currency, acc.currency, p.date);
+    }
+    let toAccountId: string | null = null, toAmount: number | null = null, toCurrency: Currency | null = null;
+    if (p.kind === 'transfer') {
+      const to = this.account(p.toAccountId) ?? rule(t.rule.selectToAccount, 'toAccountId');
+      if (to.id === acc.id) rule(t.rule.sameAccount, 'toAccountId');
+      toAccountId = to.id;
+      toCurrency = to.currency;
+      toAmount = to.currency === acc.currency ? amount : this.convertBetween(p.amount, p.currency, to.currency, p.date);
+    }
+    const tx = this.db.insert(transactions).values({
+      id: randomUUID(), ledgerId: this.ledgerId, kind: p.kind, date: p.date, time: p.time ?? null, amount, currency: acc.currency, accountId: acc.id,
+      toAccountId, toAmount, toCurrency, originalAmount: original?.amount ?? null, originalCurrency: original?.currency ?? null,
+      merchantId: p.kind === 'transfer' ? null : p.merchantId, merchantName: p.merchantName, categoryId: p.kind === 'transfer' ? null : p.categoryId, note: p.note ?? '',
+      source: d.source as TxSource, platform: p.platform ?? null, platformTxId: p.platformTxId ?? null, merchantOrderId: p.merchantOrderId ?? null,
+      counterparty: p.counterparty ?? null, payMethodRaw: p.payMethodRaw ?? null, statusRaw: p.statusRaw ?? null, rawRow: p.raw ?? null,
+      batchId: d.batchId, refundOf, draftId: d.id,
+    }).returning().get();
+    this.resolveDraft(d.id, 'confirmed', tx.id);
+    if (tx.kind === 'expense' && tx.platform && tx.platformTxId) this.linkOrphanRefunds(tx);
+    const ref = refundOf ? t.result.refundLinked(t.date.md(this.getTransaction(refundOf)!.date)) : '';
+    const money = p.kind === 'transfer' ? formatMoney(tx.amount, tx.currency) : formatMoney(tx.kind === 'expense' ? -tx.amount : tx.amount, tx.currency, { sign: true });
+    return { ok: true, message: t.result.confirmed(tx.merchantName, money) + ref + suffix, data: { id: tx.id } };
+  }
+  /** 原支出晚于退款入账时（同一份账单里退款排在前面），把还没关联的退款补关联上 */
+  private linkOrphanRefunds(orig: TxRow) {
+    const orphans = this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.kind, 'refund'), eq(transactions.platform, orig.platform!), isNull(transactions.refundOf))).all();
+    for (const r of orphans) {
+      const draft = r.draftId ? this.draft(r.draftId) : undefined;
+      const refundOfPlatformTxId = (draft?.payload as { refundOfPlatformTxId?: string | null } | undefined)?.refundOfPlatformTxId ?? null;
+      if (isRefundOf({ platform: r.platform, platformTxId: r.platformTxId, refundOfPlatformTxId }, orig)) this.db.update(transactions).set({ refundOf: orig.id }).where(eq(transactions.id, r.id)).run();
+    }
+  }
+  /** 批量确认没有问题的交易草稿；修改 / 删除提议和订阅草稿必须单独确认 */
+  confirmAllClean(): Result<{ confirmed: number; left: number }> {
+    return this.atomic(() => {
+      let ok = 0, left = 0;
+      const list = this.pendingDrafts();
+      const ordered = [...list.filter((d) => (d.payload as { kind?: string }).kind !== 'refund'), ...list.filter((d) => (d.payload as { kind?: string }).kind === 'refund')];
+      for (const d of ordered) {
+        if (d.kind !== 'transaction' || this.draftBlockers(d).length) { left++; continue; }
+        if (this.confirmTxDraft(d, {}).ok) ok++;
+        else left++;
+      }
+      if (!ok) rule(t.rule.noCleanDrafts);
+      this.settle();
+      return { ok: true, message: t.result.confirmAll(ok, left), data: { confirmed: ok, left } };
+    });
+  }
+  discardDraft(id: string): Result {
+    return this.atomic(() => {
+      const d = this.pending(id);
+      this.resolveDraft(d.id, 'discarded');
+      return { ok: true, message: t.result.discarded(this.draftTitle(d)) };
+    });
+  }
+  resolveDuplicate(id: string, decision: 'keep' | 'discard'): Result {
+    return this.atomic(() => {
+      const d = this.pending(id);
+      const f = d.flags as DraftFlags;
+      if (!f.suspectedDuplicateOf) rule(t.rule.noDuplicate);
+      if (decision === 'discard') {
+        this.resolveDraft(d.id, 'discarded');
+        return { ok: true, message: t.result.dupDiscarded(this.draftTitle(d)) };
+      }
+      this.db.update(drafts).set({ flags: { ...f, duplicateResolved: true } }).where(eq(drafts.id, d.id)).run();
+      return { ok: true, message: t.result.dupKept(this.draftTitle(d)) };
+    });
+  }
+  /** 外部来源提交交易草稿（P3 的 AI 助手经这里进入草稿箱；P1 用于测试与内部） */
+  submitTransactionDraft(source: 'ai' | 'manual', tx: Partial<TxPayload> & { kind: TxKind; amount: number; date: string }, idempotencyKey?: string): Result<{ id: string }> {
+    return this.atomic(() => {
+      if (idempotencyKey) {
+        const existing = this.db.select().from(drafts).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.idempotencyKey, idempotencyKey))).get();
+        if (existing) return { ok: true, message: t.result.done, data: { id: existing.id } };
+      }
+      if (!(Number.isInteger(tx.amount) && tx.amount > 0)) rule(t.rule.amountPositive, 'amount');
+      if (!isIsoDate(tx.date)) rule(t.rule.invalidDate, 'date');
+      const payload: TxPayload = { time: null, currency: 'CNY', accountId: null, merchantId: null, merchantName: '', categoryId: null, note: '', ...tx };
+      const d = this.addTxDraft(payload, source, null, {}, undefined, idempotencyKey);
+      return { ok: true, message: t.result.done, data: { id: d.id } };
+    });
+  }
+  submitSubscriptionDraft(source: 'ai' | 'manual', sub: SubscriptionInput, idempotencyKey?: string): Result<{ id: string }> {
+    const row = this.db.insert(drafts).values({ id: randomUUID(), ledgerId: this.ledgerId, kind: 'subscription', source, batchId: null, status: 'pending', flags: {}, payload: sub as unknown as Record<string, unknown>, idempotencyKey: idempotencyKey ?? null }).returning().get();
+    return { ok: true, message: t.result.done, data: { id: row.id } };
+  }
+  proposeModify(source: 'ai' | 'manual', targetId: string, changes: Partial<Record<(typeof PICK_KEYS)[number], unknown>>, reason: string): Result<{ id: string }> {
+    const tx = this.getTransaction(targetId) ?? notFound(t.rule.txNotFound);
+    const after: Record<string, unknown> = {};
+    for (const k of PICK_KEYS) if (changes[k] !== undefined) after[k] = changes[k];
+    const before: Record<string, unknown> = {};
+    for (const k of Object.keys(after)) before[k] = tx[k as keyof TxRow];
+    const row = this.db.insert(drafts).values({ id: randomUUID(), ledgerId: this.ledgerId, kind: 'modify', source, status: 'pending', flags: {}, payload: { targetId, targetVersion: tx.version, before, after, reason: reason ?? '' } }).returning().get();
+    return { ok: true, message: t.result.done, data: { id: row.id } };
+  }
+  proposeDelete(source: 'ai' | 'manual', targetId: string, reason: string): Result<{ id: string }> {
+    const tx = this.getTransaction(targetId) ?? notFound(t.rule.txNotFound);
+    const before = Object.fromEntries(PICK_KEYS.map((k) => [k, tx[k]]));
+    const row = this.db.insert(drafts).values({ id: randomUUID(), ledgerId: this.ledgerId, kind: 'delete', source, status: 'pending', flags: {}, payload: { targetId, targetVersion: tx.version, before, reason: reason ?? '' } }).returning().get();
+    return { ok: true, message: t.result.done, data: { id: row.id } };
+  }
+  refreshProposal(id: string): Result {
+    return this.atomic(() => {
+      const d = this.pending(id);
+      if (d.kind !== 'modify' && d.kind !== 'delete') rule(t.rule.notProposal);
+      const p = d.payload as { targetId: string; targetVersion: number; before: Record<string, unknown> };
+      const tx = this.getTransaction(p.targetId) ?? rule(t.rule.proposalTargetGoneRefresh);
+      const before = Object.fromEntries(Object.keys(p.before).map((k) => [k, tx[k as keyof TxRow]]));
+      const f = { ...(d.flags as DraftFlags) };
+      delete f.conflict;
+      this.db.update(drafts).set({ payload: { ...p, targetVersion: tx.version, before }, flags: f as Record<string, unknown> }).where(eq(drafts.id, d.id)).run();
+      return { ok: true, message: t.result.proposalRefreshed };
+    });
+  }
+  /** 修改 / 删除提议：目标记录版本与提议时不同 → 拒绝并标冲突 */
+  private confirmProposal(d: DraftRow): Result<{ id?: string }> {
+    const p = d.payload as { targetId: string; targetVersion: number; after?: Partial<TxRow> };
+    const tx = this.getTransaction(p.targetId);
+    const flags = d.flags as DraftFlags;
+    if (!tx) {
+      this.db.update(drafts).set({ flags: { ...flags, conflict: { deleted: true } } }).where(eq(drafts.id, d.id)).run();
+      return { ok: false, message: t.rule.proposalTargetGone };
+    }
+    if (tx.version !== p.targetVersion) {
+      this.db.update(drafts).set({ flags: { ...flags, conflict: { currentVersion: tx.version } } }).where(eq(drafts.id, d.id)).run();
+      return { ok: false, message: t.rule.proposalConflict(p.targetVersion, tx.version) };
+    }
+    this.resolveDraft(d.id, 'confirmed', tx.id);
+    if (d.kind === 'delete') {
+      this.removeTx(tx.id);
+      return { ok: true, message: t.result.proposalDeleted(tx.merchantName, t.date.md(tx.date)) };
+    }
+    const after = Object.fromEntries(Object.entries(p.after ?? {}).filter(([k]) => (PICK_KEYS as readonly string[]).includes(k)));
+    const row = this.db.update(transactions).set({ ...after, version: tx.version + 1, updatedAt: nowIso() }).where(eq(transactions.id, tx.id)).returning().get();
+    return { ok: true, message: t.result.proposalModified(row.merchantName, t.date.md(row.date), row.version) };
+  }
+
+  // ───────────────────────── 订阅 ─────────────────────────
+  private subRule(s: SubRow) {
+    return { ...s, cycle: { unit: s.cycleUnit, every: s.cycleEvery } as Cycle };
+  }
+  private sub(id: string) {
+    return this.db.select().from(subscriptions).where(and(eq(subscriptions.id, id), eq(subscriptions.ledgerId, this.ledgerId))).get();
+  }
+  private validateSub(x: Partial<SubscriptionInput>, partial: boolean) {
+    const need = (k: keyof SubscriptionInput) => !partial || x[k] !== undefined;
+    if (need('name') && !x.name?.trim()) rule(t.rule.nameRequired, 'name');
+    if (need('amount') && !(Number.isInteger(x.amount) && x.amount! > 0)) rule(t.rule.amountPositive, 'amount');
+    if (need('currency') && !isCurrency(x.currency)) rule(t.rule.invalidCurrency, 'currency');
+    if (need('accountId') && !this.account(x.accountId)) rule(t.rule.selectAccount, 'accountId');
+    if (need('cycle')) {
+      if (!x.cycle || !['day', 'week', 'month', 'year'].includes(x.cycle.unit)) rule(t.rule.cycleEveryPositive, 'cycleUnit');
+      if (!(Number.isInteger(x.cycle!.every) && x.cycle!.every > 0)) rule(t.rule.cycleEveryPositive, 'cycleEvery');
+    }
+    if (need('startDate') && !isIsoDate(x.startDate)) rule(t.rule.invalidDate, 'startDate');
+    if (x.trialEnd && !isIsoDate(x.trialEnd)) rule(t.rule.invalidDate, 'trialEnd');
+    if (x.trialAmount != null && !(Number.isInteger(x.trialAmount) && x.trialAmount >= 0)) rule(t.rule.trialAmountInvalid, 'trialAmount');
+  }
+  private createSubscription(x: SubscriptionInput): SubRow {
+    this.validateSub(x, false);
+    // 首次扣费日在 40 天内的从首次扣费日开始核对，更早的从今天开始，避免补出大量历史「漏扣」
+    const trackFrom = x.trackFrom ?? (x.startDate >= addDays(this.today, -40) ? x.startDate : this.today);
+    return this.db.insert(subscriptions).values({
+      id: randomUUID(), ledgerId: this.ledgerId, name: x.name.trim(), icon: x.icon ?? '', amount: x.amount, currency: x.currency, accountId: x.accountId,
+      cycleUnit: x.cycle.unit, cycleEvery: x.cycle.every, startDate: x.startDate, anchorDay: Number(x.startDate.slice(8, 10)), trackFrom,
+      trialEnd: x.trialEnd || null, trialAmount: x.trialAmount ?? 0, keywords: x.keywords?.filter((k) => k.trim()).length ? x.keywords : [x.name.trim()],
+      categoryId: x.categoryId ?? null, tolerancePct: x.tolerancePct ?? 7.5, earlyDays: x.earlyDays ?? 2, lateDays: x.lateDays ?? 7, graceDays: x.graceDays ?? 3,
+      remindDays: x.remindDays ?? 1, note: x.note ?? '',
+    }).returning().get();
+  }
+  addSubscription(x: SubscriptionInput): Result<SubRow> {
+    return this.atomic(() => {
+      const sub = this.createSubscription(x);
+      this.settle();
+      return { ok: true, message: t.result.subscriptionAdded(sub.name), data: sub };
+    });
+  }
+  updateSubscription(id: string, x: Partial<SubscriptionInput>, expectedVersion?: number): Result<SubRow> {
+    return this.atomic(() => {
+      const s = this.sub(id) ?? notFound(t.rule.subscriptionNotFound);
+      if (expectedVersion != null && s.version !== expectedVersion) throw new RuleError(t.rule.versionConflict, undefined, 409);
+      this.validateSub(x, true);
+      const set: Partial<SubRow> = {};
+      for (const k of ['name', 'icon', 'amount', 'currency', 'accountId', 'startDate', 'trialEnd', 'trialAmount', 'categoryId', 'tolerancePct', 'earlyDays', 'lateDays', 'graceDays', 'remindDays', 'note'] as const) {
+        if (x[k] !== undefined) (set as Record<string, unknown>)[k] = x[k];
+      }
+      if (x.keywords) set.keywords = x.keywords.filter((k) => k.trim());
+      if (x.cycle) Object.assign(set, { cycleUnit: x.cycle.unit, cycleEvery: x.cycle.every });
+      if (x.startDate) set.anchorDay = Number(x.startDate.slice(8, 10));
+      const scheduleChanged = !!(x.cycle || x.startDate || x.trialEnd !== undefined || x.currency);
+      const row = this.db.update(subscriptions).set({ ...set, version: s.version + 1 }).where(eq(subscriptions.id, id)).returning().get();
+      if (x.amount !== undefined && x.amount !== s.amount) {
+        this.db.insert(priceChanges).values({ id: randomUUID(), ledgerId: this.ledgerId, subscriptionId: id, fromAmount: s.amount, toAmount: x.amount, onDate: this.today, applied: true, kind: 'manual' }).run();
+      }
+      const future = and(eq(subscriptionPeriods.subscriptionId, id), eq(subscriptionPeriods.state, 'scheduled'), gte(subscriptionPeriods.due, this.today));
+      if (scheduleChanged) this.db.delete(subscriptionPeriods).where(future).run();
+      else if (x.amount !== undefined) this.db.update(subscriptionPeriods).set({ expected: x.amount }).where(and(future, eq(subscriptionPeriods.trial, false))).run();
+      this.settle();
+      return { ok: true, message: t.result.subscriptionUpdated(row.name), data: row };
+    });
+  }
+  /** active 恢复 / no-renew 不续费（当前周期后不再扣）/ cancelled 已退订 */
+  setSubscriptionStatus(id: string, status: 'active' | 'no-renew' | 'cancelled'): Result {
+    return this.atomic(() => {
+      const s = this.sub(id) ?? notFound(t.rule.subscriptionNotFound);
+      const endsOn = status === 'active' ? null : status === 'no-renew' ? firstDueFrom(this.subRule(s), this.today) : s.endsOn;
+      // 恢复扣费：从今天起重新生成，不补出停用期间已经过去的各期
+      const trackFrom = status === 'active' && s.status !== 'active' && s.trackFrom < this.today ? this.today : s.trackFrom;
+      this.db.update(subscriptions).set({ status, endsOn, trackFrom, version: s.version + 1 }).where(eq(subscriptions.id, id)).run();
+      if (status !== 'active') {
+        this.db.delete(subscriptionPeriods).where(and(eq(subscriptionPeriods.subscriptionId, id), eq(subscriptionPeriods.state, 'scheduled'), gte(subscriptionPeriods.due, this.today))).run();
+      }
+      this.settle();
+      return { ok: true, message: `${s.name}：${t.result.statusSet[status]}` };
+    });
+  }
+  periodsOf(subId: string) {
+    return this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.subscriptionId, subId))).orderBy(asc(subscriptionPeriods.due)).all();
+  }
+  private period(id: string) {
+    return this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.id, id), eq(subscriptionPeriods.ledgerId, this.ledgerId))).get();
+  }
+  skipPeriod(periodId: string): Result {
+    return this.atomic(() => {
+      const p = this.period(periodId) ?? notFound(t.rule.periodNotFound);
+      if (p.state !== 'scheduled') rule(t.rule.onlyScheduledSkip);
+      this.db.update(subscriptionPeriods).set({ state: 'skipped' }).where(eq(subscriptionPeriods.id, p.id)).run();
+      return { ok: true, message: t.result.skipped(this.sub(p.subscriptionId)!.name, t.date.md(p.due)) };
+    });
+  }
+  unskipPeriod(periodId: string): Result {
+    return this.atomic(() => {
+      const p = this.period(periodId) ?? notFound(t.rule.periodNotFound);
+      if (p.state === 'skipped') this.db.update(subscriptionPeriods).set({ state: 'scheduled' }).where(eq(subscriptionPeriods.id, p.id)).run();
+      this.settle();
+      return { ok: true, message: t.result.done };
+    });
+  }
+  linkCandidates(periodId: string) {
+    const p = this.period(periodId) ?? notFound(t.rule.periodNotFound);
+    const s = this.sub(p.subscriptionId)!;
+    const used = this.db.select({ id: subscriptionPeriods.matchedTxId }).from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), sql`${subscriptionPeriods.matchedTxId} is not null`)).all().map((x) => x.id);
+    const rows = this.db.select().from(transactions).where(and(
+      eq(transactions.ledgerId, this.ledgerId), eq(transactions.kind, 'expense'), eq(transactions.accountId, s.accountId),
+      gte(transactions.date, addDays(p.due, -LINK_RANGE_DAYS)), lte(transactions.date, addDays(p.due, LINK_RANGE_DAYS)),
+    )).all().filter((x) => !used.includes(x.id));
+    rows.sort((a, b) => Math.abs(diffDays(a.date, p.due)) - Math.abs(diffDays(b.date, p.due)));
+    return this.decorateTx(rows);
+  }
+  linkPeriod(periodId: string, txId: string): Result {
+    return this.atomic(() => {
+      const p = this.period(periodId) ?? notFound(t.rule.periodNotFound);
+      if (p.state === 'paid') rule(t.rule.onlyUnmatchedLink);
+      const tx = this.getTransaction(txId) ?? notFound(t.rule.txNotFound);
+      if (tx.kind !== 'expense') rule(t.rule.linkNeedsExpense);
+      if (this.db.select().from(subscriptionPeriods).where(eq(subscriptionPeriods.matchedTxId, tx.id)).get()) rule(t.rule.txAlreadyLinked);
+      this.matchPeriod(p, tx, 'manual');
+      return { ok: true, message: t.result.linked(this.sub(p.subscriptionId)!.name, t.date.md(p.due), tx.merchantName, formatMoney(tx.amount, tx.currency)) };
+    });
+  }
+  unlinkPeriod(periodId: string): Result {
+    return this.atomic(() => {
+      const p = this.period(periodId) ?? notFound(t.rule.periodNotFound);
+      if (p.matchedBy === 'auto-post' && p.matchedTxId) {
+        this.removeTx(p.matchedTxId);
+      } else {
+        this.db.update(subscriptionPeriods).set({ state: 'scheduled', matchedTxId: null, actual: null, matchedBy: null }).where(eq(subscriptionPeriods.id, p.id)).run();
+        this.db.delete(priceChanges).where(and(eq(priceChanges.periodId, p.id), eq(priceChanges.applied, false))).run();
+      }
+      return { ok: true, message: t.result.done };
+    });
+  }
+  updatePriceFromActual(subscriptionId: string): Result {
+    return this.atomic(() => {
+      const s = this.sub(subscriptionId) ?? notFound(t.rule.subscriptionNotFound);
+      const pc = this.db.select().from(priceChanges).where(and(eq(priceChanges.subscriptionId, s.id), eq(priceChanges.applied, false))).orderBy(desc(priceChanges.onDate)).get() ?? rule(t.rule.noPriceChange);
+      if (s.currency !== 'CNY') rule(t.rule.foreignPriceManual);
+      this.db.update(subscriptions).set({ amount: pc.toAmount, version: s.version + 1 }).where(eq(subscriptions.id, s.id)).run();
+      this.db.update(priceChanges).set({ applied: true }).where(eq(priceChanges.id, pc.id)).run();
+      this.db.update(subscriptionPeriods).set({ expected: pc.toAmount })
+        .where(and(eq(subscriptionPeriods.subscriptionId, s.id), eq(subscriptionPeriods.state, 'scheduled'), gte(subscriptionPeriods.due, this.today), eq(subscriptionPeriods.trial, false))).run();
+      return { ok: true, message: t.result.priceUpdated(s.name, formatMoney(s.amount), formatMoney(pc.toAmount)) };
+    });
+  }
+  private matchPeriod(p: PeriodRow, tx: TxRow, by: 'auto' | 'manual' | 'auto-post') {
+    this.db.update(subscriptionPeriods).set({ state: 'paid', matchedTxId: tx.id, actual: tx.amount, matchedBy: by }).where(eq(subscriptionPeriods.id, p.id)).run();
+    const s = this.sub(p.subscriptionId)!;
+    const exp = this.convertToCNY(p.expected, p.currency, p.due).value;
+    const act = this.convertToCNY(tx.amount, tx.currency, tx.date).value;
+    if (exceedsTolerance(exp, act, s.tolerancePct)) {
+      this.db.insert(priceChanges).values({ id: randomUUID(), ledgerId: this.ledgerId, subscriptionId: s.id, periodId: p.id, fromAmount: exp, toAmount: act, onDate: tx.date, applied: false }).run();
+    }
+  }
+
+  /** 生成各期扣费、对「无账单导入」账户自动记账、自动匹配交易 */
+  settle() {
+    const today = this.today;
+    const horizon = addDays(today, HORIZON_DAYS);
+    const subs = this.db.select().from(subscriptions).where(and(eq(subscriptions.ledgerId, this.ledgerId), ne(subscriptions.status, 'cancelled'))).all();
+    const existing = new Set(this.db.select({ s: subscriptionPeriods.subscriptionId, d: subscriptionPeriods.due }).from(subscriptionPeriods).where(eq(subscriptionPeriods.ledgerId, this.ledgerId)).all().map((x) => `${x.s}@${x.d}`));
+    for (const s of subs) {
+      const r = this.subRule(s);
+      for (let due = firstDueFrom(r, s.trackFrom); due <= horizon; due = nextDue(r, due)) {
+        if (s.endsOn && due >= s.endsOn) break; // 不续费：服务到期日起不再生成扣费
+        if (existing.has(`${s.id}@${due}`)) continue;
+        const e = expectedFor(s, due);
+        this.db.insert(subscriptionPeriods).values({ id: randomUUID(), ledgerId: this.ledgerId, subscriptionId: s.id, due, expected: e.amount, currency: s.currency, trial: e.trial, state: e.trial && !e.amount ? 'trial' : 'scheduled' }).run();
+        existing.add(`${s.id}@${due}`);
+      }
+    }
+    const subMap = new Map(subs.map((s) => [s.id, s]));
+    const accs = this.accountMap();
+    // 无账单导入账户：到期当天自动记账
+    const duePeriods = this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.state, 'scheduled'), lte(subscriptionPeriods.due, today), eq(subscriptionPeriods.autoPostDismissed, false))).all();
+    for (const p of duePeriods) {
+      const s = subMap.get(p.subscriptionId);
+      const acc = s && accs.get(s.accountId);
+      if (!s || !acc?.noBillImport || acc.archived) continue;
+      const amount = this.convertBetween(p.expected, p.currency, acc.currency, p.due);
+      const tx = this.db.insert(transactions).values({
+        id: randomUUID(), ledgerId: this.ledgerId, kind: 'expense', date: p.due, amount, currency: acc.currency, accountId: acc.id, merchantName: s.name, categoryId: s.categoryId,
+        note: t.autoPostNote, source: 'subscription-auto', originalAmount: p.currency !== acc.currency ? p.expected : null, originalCurrency: p.currency !== acc.currency ? p.currency : null,
+      }).returning().get();
+      this.matchPeriod(p, tx, 'auto-post');
+      this.remind('auto-posted', `auto-post:${p.id}`, t.reminder.autoPosted(s.name, formatMoney(tx.amount, tx.currency)), `/subscriptions/${s.id}`, 'success');
+    }
+    // 自动匹配：按扣费日从早到晚，挑日期窗口内最接近、关键词命中的未关联支出
+    const open = this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.state, 'scheduled'), lte(subscriptionPeriods.due, addDays(today, 31)))).orderBy(asc(subscriptionPeriods.due)).all();
+    if (!open.length) return;
+    const used = new Set(this.db.select({ id: subscriptionPeriods.matchedTxId }).from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), sql`${subscriptionPeriods.matchedTxId} is not null`)).all().map((x) => x.id));
+    const minFrom = addDays(open[0].due, -31);
+    const txs = this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.kind, 'expense'), gte(transactions.date, minFrom))).all();
+    for (const p of open) {
+      const s = subMap.get(p.subscriptionId);
+      if (!s) continue;
+      const w = matchWindow(p.due, s);
+      const cands = txs.filter((x) => !used.has(x.id) && x.accountId === s.accountId && x.date >= w.from && x.date <= w.to && keywordHit(s.keywords, `${x.merchantName} ${x.note ?? ''}`));
+      if (!cands.length) continue;
+      cands.sort((a, b) => Math.abs(diffDays(a.date, p.due)) - Math.abs(diffDays(b.date, p.due)));
+      this.matchPeriod(p, cands[0], 'auto');
+      used.add(cands[0].id);
+    }
+  }
+
+  private periodView(p: PeriodRow, s: SubRow, accs: Map<string, AccountRow>, pcs: Map<string, { fromAmount: number; toAmount: number; applied: boolean; id: string }>) {
+    const exp = this.convertToCNY(p.expected, p.currency, p.due);
+    const pc = pcs.get(p.id) ?? null;
+    const st = periodStatus(p, this.subRule(s), this.today, pc ? { from: pc.fromAmount, to: pc.toAmount } : null);
+    return {
+      ...p, ...st, subscriptionId: s.id, name: s.name, icon: s.icon, accountName: accs.get(s.accountId)?.name ?? t.unmappedAccount, expectedCNY: exp.value, fxFallback: exp.fallback,
+      priceChange: pc, dateLabel: t.date.md(p.due),
+    };
+  }
+  private periodViews(where: SQL | undefined, order: 'asc' | 'desc') {
+    const rows = this.db.select({ p: subscriptionPeriods, s: subscriptions }).from(subscriptionPeriods).innerJoin(subscriptions, eq(subscriptions.id, subscriptionPeriods.subscriptionId))
+      .where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), where)).orderBy(order === 'asc' ? asc(subscriptionPeriods.due) : desc(subscriptionPeriods.due)).all();
+    const accs = this.accountMap();
+    const pcs = new Map(this.db.select().from(priceChanges).where(and(eq(priceChanges.ledgerId, this.ledgerId), sql`${priceChanges.periodId} is not null`)).all().map((x) => [x.periodId!, x]));
+    return rows.map(({ p, s }) => this.periodView(p, s, accs, pcs));
+  }
+  upcoming(days = 30) {
+    return this.periodViews(and(eq(subscriptionPeriods.state, 'scheduled'), gte(subscriptionPeriods.due, this.today), lte(subscriptionPeriods.due, addDays(this.today, days))), 'asc');
+  }
+  upcomingTotal(days = 30) {
+    return this.upcoming(days).reduce((n, v) => n + v.expectedCNY, 0);
+  }
+  recentChecks(days = 40) {
+    return this.periodViews(and(ne(subscriptionPeriods.state, 'trial'), sql`${subscriptionPeriods.due} < ${this.today}`, gte(subscriptionPeriods.due, addDays(this.today, -days))), 'desc');
+  }
+  /** 需要处理：宽限期、可能漏扣、未处理的金额变化、7 天内试用转正 */
+  attention() {
+    const out = this.recentChecks(60).filter((v) => v.status === 'grace' || v.status === 'missed' || (v.status === 'changed' && !v.priceChange?.applied));
+    return out.concat(this.upcoming(7).filter((v) => v.convertsFromTrial));
+  }
+  listSubscriptions(opts: { includeCancelled?: boolean } = {}) {
+    const subs = this.db.select().from(subscriptions).where(and(eq(subscriptions.ledgerId, this.ledgerId), opts.includeCancelled ? undefined : ne(subscriptions.status, 'cancelled'))).orderBy(asc(subscriptions.createdAt), sql`rowid`).all();
+    const accs = this.accountMap();
+    const nextRows = this.periodViews(and(eq(subscriptionPeriods.state, 'scheduled'), gte(subscriptionPeriods.due, this.today)), 'asc');
+    return subs.map((s) => {
+      const monthly = Math.round(this.convertToCNY(s.amount, s.currency, this.today).value * perMonthFactor({ unit: s.cycleUnit, every: s.cycleEvery }));
+      return {
+        ...s, cycle: { unit: s.cycleUnit, every: s.cycleEvery }, accountName: accs.get(s.accountId)?.name ?? t.unmappedAccount, cycleLabel: t.cycleLabel(s.cycleEvery, s.cycleUnit),
+        priceLabel: formatMoney(s.amount, s.currency), monthlyCNY: monthly, yearlyCNY: monthly * 12, next: nextRows.find((v) => v.subscriptionId === s.id) ?? null, statusLabel: t.subStatus[s.status],
+      };
+    });
+  }
+  subscriptionCosts() {
+    const list = this.listSubscriptions().filter((x) => x.status === 'active');
+    const m = list.reduce((n, x) => n + x.monthlyCNY, 0);
+    return { count: list.length, monthlyCNY: m, yearlyCNY: m * 12 };
+  }
+  subscriptionDetail(id: string) {
+    const x = this.listSubscriptions({ includeCancelled: true }).find((s) => s.id === id);
+    if (!x) return null;
+    return {
+      ...x, periods: this.periodViews(eq(subscriptionPeriods.subscriptionId, id), 'desc'),
+      priceChanges: this.db.select().from(priceChanges).where(and(eq(priceChanges.ledgerId, this.ledgerId), eq(priceChanges.subscriptionId, id))).orderBy(desc(priceChanges.onDate), desc(priceChanges.createdAt)).all(),
+    };
+  }
+
+  // ───────────────────────── 统计 ─────────────────────────
+  /** 月度统计：转账不算收支，退款冲减支出（冲减到原支出分类），余额调整单列；外币按交易日汇率折合 */
+  monthSummary(ym = monthOf(this.today)) {
+    const txs = this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), gte(transactions.date, `${ym}-01`), lte(transactions.date, `${ym}-31`))).all();
+    const subTx = new Set(this.db.select({ id: subscriptionPeriods.matchedTxId }).from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), sql`${subscriptionPeriods.matchedTxId} is not null`)).all().map((x) => x.id));
+    const cats = this.categoryMap();
+    const fx = this.fxMemo();
+    const items: StatItem[] = txs.map((x) => {
+      const c = fx(x.amount, x.currency, x.date);
+      let catId = x.categoryId;
+      if (x.kind === 'refund' && x.refundOf) catId = this.getTransaction(x.refundOf)?.categoryId ?? catId;
+      return { kind: x.kind, valueCNY: c.value, isSubscription: subTx.has(x.id), topCategory: this.topCategory(catId, cats), fxFallback: c.fallback };
+    });
+    return { month: ym, ...summarizeMonth(items) };
+  }
+
+  // ───────────────────────── 提醒 ─────────────────────────
+  private remind(kind: string, refKey: string, title: string, link: string | null, tone = 'neutral') {
+    this.db.insert(reminders).values({ id: randomUUID(), userId: this.scope.userId, ledgerId: this.ledgerId, kind, refKey, title, link, tone }).onConflictDoNothing().run();
+  }
+  generateReminders() {
+    const today = this.today;
+    for (const v of this.upcoming(7)) {
+      const s = { name: v.name };
+      const money = formatMoney(v.expectedCNY);
+      if (v.daysUntil != null && v.daysUntil >= 1 && v.daysUntil <= Math.max(1, (this.sub(v.subscriptionId)?.remindDays ?? 1))) {
+        this.remind('due-tomorrow', `due:${v.id}`, v.daysUntil === 1 ? t.reminder.tomorrow(s.name, money) : t.reminder.dueSoon(s.name, v.daysUntil, money), `/subscriptions/${v.subscriptionId}`, 'accent');
+      }
+      if (v.convertsFromTrial) this.remind('trial', `trial:${v.id}`, t.reminder.trial(s.name, t.date.md(v.due)), `/subscriptions/${v.subscriptionId}`, 'warning');
+    }
+    for (const v of this.recentChecks(60)) {
+      if (v.status === 'grace') this.remind('grace', `grace:${v.id}`, t.reminder.grace(v.name, t.date.md(v.due)), `/subscriptions/${v.subscriptionId}`, 'warning');
+      if (v.status === 'missed') this.remind('missed', `missed:${v.id}`, t.reminder.missed(v.name, t.date.md(v.due)), `/subscriptions/${v.subscriptionId}`, 'danger');
+      if (v.status === 'changed' && v.priceChange && !v.priceChange.applied) {
+        this.remind('price-change', `price:${v.priceChange.id}`, t.reminder.priceChange(v.name, formatMoney(v.priceChange.fromAmount), formatMoney(v.priceChange.toAmount)), `/subscriptions/${v.subscriptionId}`, 'warning');
+      }
+    }
+    for (const a of this.listAccounts()) {
+      if (!a.repaymentDay || (a.type !== 'credit' && a.type !== 'credit_line')) continue;
+      let due = `${today.slice(0, 8)}${String(a.repaymentDay).padStart(2, '0')}`;
+      if (due < today) due = `${addDays(`${today.slice(0, 7)}-28`, 5).slice(0, 8)}${String(a.repaymentDay).padStart(2, '0')}`;
+      if (diffDays(due, today) <= REPAYMENT_REMIND_DAYS) this.remind('repayment', `repay:${a.id}:${due}`, t.reminder.repayment(a.name, t.date.md(due)), '/accounts', 'accent');
+    }
+    this.remind('calibrate', `calibrate:${monthOf(today)}`, t.reminder.calibrate(t.date.ym(monthOf(today))), '/accounts', 'neutral');
+  }
+  runDaily() {
+    this.atomic(() => {
+      this.settle();
+      this.generateReminders();
+    });
+  }
+  listReminders(limit = 100) {
+    return this.db.select().from(reminders).where(eq(reminders.userId, this.scope.userId)).orderBy(desc(reminders.createdAt), sql`rowid desc`).limit(limit).all();
+  }
+  unreadReminders() {
+    return this.db.select({ n: sql<number>`count(*)` }).from(reminders).where(and(eq(reminders.userId, this.scope.userId), isNull(reminders.readAt))).get()!.n;
+  }
+  markReminderRead(id: string | 'all') {
+    this.db.update(reminders).set({ readAt: nowIso() }).where(and(eq(reminders.userId, this.scope.userId), isNull(reminders.readAt), id === 'all' ? undefined : eq(reminders.id, id))).run();
+  }
+
+  // ───────────────────────── 导出与恢复 ─────────────────────────
+  private static readonly EXPORT_TABLES = {
+    accounts, categories, merchants, merchantAliases, categoryRules, payMethodMaps, importBatches, transactions, drafts, subscriptions, subscriptionPeriods, priceChanges, fxOverrides,
+  } as const;
+  exportAll() {
+    const data: Record<string, Record<string, unknown>[]> = {};
+    for (const [name, table] of Object.entries(LedgerService.EXPORT_TABLES)) {
+      data[name] = (this.db.select().from(table).where(eq(table.ledgerId, this.ledgerId)).orderBy(sql`rowid`).all() as Record<string, unknown>[]).map(({ ledgerId: _l, ...rest }) => rest);
+    }
+    const settings = this.db.select().from(userSettings).where(eq(userSettings.userId, this.scope.userId)).get();
+    const { userId: _u, ...s } = settings ?? { userId: '' };
+    return { app: 'billing-subscriptions', format: 1, exportedAt: nowIso(), settings: s, data };
+  }
+  /** 恢复到空账本：所有 ID 重新生成，引用随之改写 */
+  restoreAll(dump: unknown): Result {
+    const d = dump as ReturnType<LedgerService['exportAll']>;
+    if (!d || d.app !== 'billing-subscriptions' || d.format !== 1 || typeof d.data !== 'object') rule(t.rule.restoreInvalid);
+    return this.atomic(() => {
+      const count = (tb: typeof accounts | typeof transactions | typeof subscriptions) => this.db.select({ n: sql<number>`count(*)` }).from(tb).where(eq(tb.ledgerId, this.ledgerId)).get()!.n;
+      if (count(accounts) + count(transactions) + count(subscriptions)) rule(t.rule.restoreNeedsEmpty);
+      this.db.delete(categories).where(eq(categories.ledgerId, this.ledgerId)).run();
+      const map = new Map<string, string>();
+      for (const rows of Object.values(d.data)) for (const r of rows) if (typeof r.id === 'string') map.set(r.id, randomUUID());
+      const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const rewrite = (v: unknown): unknown => {
+        // 引用只能指向文件里自己的记录，指向别处的 ID 一律拒绝（防止和其他账本串联）
+        if (typeof v === 'string') return map.get(v) ?? (UUID.test(v) ? rule(t.rule.restoreInvalid) : v);
+        if (Array.isArray(v)) return v.map(rewrite);
+        if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, rewrite(x)]));
+        return v;
+      };
+      for (const [name, table] of Object.entries(LedgerService.EXPORT_TABLES)) {
+        if (d.data[name] !== undefined && !Array.isArray(d.data[name])) rule(t.rule.restoreInvalid);
+        for (const r of d.data[name] ?? []) {
+          if (!r || typeof r !== 'object') rule(t.rule.restoreInvalid);
+          const row: Record<string, unknown> = { ...(rewrite(r) as Record<string, unknown>), ledgerId: this.ledgerId };
+          if (name === 'importBatches') row.filePath = null;
+          this.db.insert(table).values(row as never).run();
+        }
+      }
+      if (d.settings) {
+        const { timezone, theme, reduceMotion } = d.settings as { timezone?: unknown; theme?: unknown; reduceMotion?: unknown };
+        if (typeof timezone !== 'string' || !isValidTimeZone(timezone) || !['light', 'dark', 'system'].includes(theme as string)) rule(t.rule.restoreInvalid);
+        this.db.update(userSettings).set({ timezone: timezone as string, theme: theme as 'light' | 'dark' | 'system', reduceMotion: !!reduceMotion }).where(eq(userSettings.userId, this.scope.userId)).run();
+      }
+      return { ok: true, message: t.result.restored };
+    });
+  }
+  /** 便于比较两次导出：ID 换成按出现顺序编号，去掉导出时间与原始文件位置 */
+  normalizeExport(d: ReturnType<LedgerService['exportAll']>) {
+    const ids = new Map<string, string>();
+    for (const rows of Object.values(d.data)) for (const r of rows) if (typeof r.id === 'string' && !ids.has(r.id)) ids.set(r.id, `#${ids.size}`);
+    const norm = (v: unknown): unknown => {
+      if (typeof v === 'string') return ids.get(v) ?? v;
+      if (Array.isArray(v)) return v.map(norm);
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'filePath').map(([k, x]) => [k, norm(x)]));
+      return v;
+    };
+    return { settings: d.settings, data: norm(d.data) };
+  }
+  exportCsv() {
+    const rows = this.listTransactions({}).reverse();
+    const esc = (v: unknown) => {
+      const s = v == null ? '' : String(v);
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const num = (m: number | null, c: Currency | null) => (m == null || !c ? '' : toMajor(m, c).toFixed(CURRENCIES[c].digits));
+    const header = t.csvHeader;
+    const lines = rows.map((r) => [
+      r.date, r.time ?? '', r.kindLabel, r.accountName, r.toAccountName ?? '', num(r.amount, r.currency), r.currency, num(r.originalAmount, r.originalCurrency), r.originalCurrency ?? '',
+      num(r.amountCNY, 'CNY'), r.merchantName, r.kind === 'transfer' ? '' : r.categoryLabel, r.note, r.sourceLabel, r.platformTxId ?? '',
+    ].map(esc).join(','));
+    return `﻿${[header.join(','), ...lines].join('\r\n')}`;
+  }
+  /** 账本是否为空（首次使用引导、恢复用） */
+  isEmpty() {
+    return !this.db.select({ id: accounts.id }).from(accounts).where(eq(accounts.ledgerId, this.ledgerId)).get();
+  }
+  ledgerExists() {
+    return !!this.db.select({ id: ledgers.id }).from(ledgers).where(eq(ledgers.id, this.ledgerId)).get();
+  }
+}

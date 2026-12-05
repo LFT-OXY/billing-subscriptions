@@ -1,0 +1,108 @@
+// 评审发现的问题的回归测试
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { toMinor } from '../shared/money.ts';
+import { accounts } from '../server/db/schema.ts';
+import { RuleError } from '../server/services/errors.ts';
+import { removeUnder } from '../server/services/files.ts';
+import { createTestEnv } from './fixtures/env.ts';
+
+const row = (o: { line: number; time: string; amount: number; counterparty: string; status?: string; direction?: string; platformTxId: string }) => ({
+  direction: '支出', goods: '', payMethod: '余额', status: '交易成功', merchantOrderId: '', txType: '', note: '', raw: {}, ...o,
+});
+
+describe('订阅恢复扣费', () => {
+  it('停用一段时间后恢复，不补出停用期间已经过去的各期', () => {
+    const env = createTestEnv('2026-12-05');
+    const L = env.ledger;
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0, noBillImport: true }).data!.id;
+    const sub = L.addSubscription({ name: '房租', amount: toMinor(3200), currency: 'CNY', accountId: acc, startDate: '2026-12-10', cycle: { unit: 'month', every: 1 } }).data!;
+    L.setSubscriptionStatus(sub.id, 'cancelled');
+    env.clock.set('2027-03-05');
+    L.setSubscriptionStatus(sub.id, 'active');
+    L.runDaily();
+    const dues = L.periodsOf(sub.id).map((p) => p.due);
+    expect(dues.filter((d) => d > '2026-12-10' && d < '2027-03-05')).toEqual([]);
+    expect(dues).toContain('2027-03-10');
+    expect(L.listTransactions({}).filter((t) => t.source === 'subscription-auto')).toEqual([]);
+  });
+});
+
+describe('同一份账单里退款排在原支出前面', () => {
+  it('批量确认先入账原支出，退款关联得上', () => {
+    const env = createTestEnv();
+    const L = env.ledger;
+    const acc = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0 }).data!.id;
+    L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') });
+    L.mapPayMethod('alipay', '余额', acc);
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [
+      row({ line: 1, time: '2026-12-03 10:00', amount: 12900, counterparty: '京东', status: '退款成功', direction: '收入', platformTxId: 'P100_R1' }),
+      row({ line: 2, time: '2026-12-01 10:00', amount: 12900, counterparty: '京东', platformTxId: 'P100' }),
+    ] });
+    L.confirmAllClean();
+    const refund = L.listTransactions({ kind: 'refund' })[0];
+    expect(refund.refundOfTx).toMatchObject({ date: '2026-12-01' });
+    expect(L.monthSummary('2026-12').expense).toBe(0);
+  });
+  it('先单独确认退款、后确认原支出，也会补关联', () => {
+    const env = createTestEnv();
+    const L = env.ledger;
+    const acc = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0 }).data!.id;
+    L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') });
+    L.mapPayMethod('alipay', '余额', acc);
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [
+      row({ line: 1, time: '2026-12-03 10:00', amount: 12900, counterparty: '京东', status: '退款成功', direction: '收入', platformTxId: 'P200_R1' }),
+      row({ line: 2, time: '2026-12-01 10:00', amount: 12900, counterparty: '京东', platformTxId: 'P200' }),
+    ] });
+    const [refundDraft, expenseDraft] = L.listDrafts('all');
+    L.confirmDraft(refundDraft.id);
+    L.confirmDraft(expenseDraft.id);
+    expect(L.listTransactions({ kind: 'refund' })[0].refundOfTx).toMatchObject({ date: '2026-12-01' });
+  });
+});
+
+describe('数据隔离', () => {
+  it('修改账户时忽略账本归属等不可编辑字段', () => {
+    const a = createTestEnv();
+    const b = createTestEnv('2026-12-05', { db: a.db, username: 'bob' });
+    const acc = a.ledger.addAccount({ name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 }).data!;
+    a.ledger.updateAccount(acc.id, { name: '零钱包', ledgerId: b.ledger.ledgerId } as never, 1);
+    const stored = a.db.select().from(accounts).all().find((x) => x.id === acc.id)!;
+    expect([stored.ledgerId, stored.name]).toEqual([a.ledger.ledgerId, '零钱包']);
+    expect(b.ledger.listAccounts()).toEqual([]);
+  });
+  it('恢复数据时拒绝指向文件之外的 ID 和不合法的设置', () => {
+    const a = createTestEnv();
+    const victim = createTestEnv('2026-12-05', { db: a.db, username: 'victim' });
+    const foreign = victim.ledger.addAccount({ name: '别人的卡', type: 'debit', currency: 'CNY', openingBalance: 100 }).data!.id;
+    const attacker = createTestEnv('2026-12-05', { db: a.db, username: 'mallory' });
+    const dump = attacker.ledger.exportAll();
+    const evil = { ...dump, data: { ...dump.data, payMethodMaps: [{ platform: 'alipay', raw: '余额', accountId: foreign }] } };
+    expect(() => attacker.ledger.restoreAll(evil)).toThrow(RuleError);
+    expect(() => attacker.ledger.restoreAll({ ...dump, settings: { timezone: 'Mars/Base', theme: 'light', reduceMotion: false } })).toThrow(RuleError);
+  });
+});
+
+describe('数据目录文件删除', () => {
+  it('只删数据目录 imports/、backups/ 下的路径，拒绝越界和符号链接逃逸', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'bs-files-'));
+    const outside = mkdtempSync(path.join(tmpdir(), 'bs-outside-'));
+    try {
+      mkdirSync(path.join(dir, 'imports', 'L1'), { recursive: true });
+      writeFileSync(path.join(dir, 'imports', 'L1', 'a.csv'), 'x');
+      writeFileSync(path.join(outside, 'keep.txt'), 'keep');
+      symlinkSync(outside, path.join(dir, 'imports', 'evil'));
+      expect(() => removeUnder(dir, '../' + path.basename(outside))).toThrow();
+      expect(() => removeUnder(dir, 'imports/evil')).toThrow();
+      expect(() => removeUnder(dir, 'billing.db')).toThrow();
+      removeUnder(dir, 'imports/L1/a.csv');
+      expect(existsSync(path.join(dir, 'imports', 'L1', 'a.csv'))).toBe(false);
+      expect(existsSync(path.join(outside, 'keep.txt'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});

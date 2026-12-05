@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { classifyRow } from './classify.ts';
+
+const row = (o: Partial<{ status: string; direction: string; goods: string; txType: string; counterparty: string }>) => ({ status: '交易成功', direction: '支出', goods: '', txType: '', counterparty: '', ...o });
+
+describe('导入行分类', () => {
+  it('「交易关闭」一律跳过，包括「支出 + 交易关闭」', () => {
+    expect(classifyRow('alipay', row({ status: '交易关闭' }))).toEqual({ skip: 'closed' });
+    expect(classifyRow('alipay', row({ status: '交易关闭', direction: '收入' }))).toEqual({ skip: 'closed' });
+  });
+  it('普通支出、收入', () => {
+    expect(classifyRow('alipay', row({}))).toEqual({ kind: 'expense' });
+    expect(classifyRow('wechat', row({ status: '支付成功' }))).toEqual({ kind: 'expense' });
+    expect(classifyRow('wechat', row({ status: '已存入零钱', direction: '收入', txType: '微信红包' }))).toEqual({ kind: 'income' });
+  });
+  it('状态含「退款」的收入行是退款；被退过款的原支出仍是支出', () => {
+    expect(classifyRow('alipay', row({ status: '退款成功', direction: '收入' }))).toEqual({ kind: 'refund' });
+    expect(classifyRow('alipay', row({ status: '退款成功', direction: '不计收支' }))).toEqual({ kind: 'refund' });
+    expect(classifyRow('wechat', row({ status: '已全额退款', direction: '收入', txType: '美团-退款' }))).toEqual({ kind: 'refund' });
+    expect(classifyRow('wechat', row({ status: '已全额退款', direction: '支出', txType: '商户消费' }))).toEqual({ kind: 'expense' });
+  });
+  it('余额宝、零钱通转入转出、信用卡还款识别为转账', () => {
+    expect(classifyRow('alipay', row({ direction: '不计收支', goods: '余额宝-单次转入' }))).toMatchObject({ kind: 'transfer', transferDirection: 'out' });
+    expect(classifyRow('alipay', row({ direction: '不计收支', goods: '余额宝-转出到余额' }))).toMatchObject({ kind: 'transfer', transferDirection: 'in' });
+    expect(classifyRow('alipay', row({ direction: '不计收支', status: '还款成功', goods: '信用卡还款' }))).toMatchObject({ kind: 'transfer' });
+    expect(classifyRow('wechat', row({ direction: '/', status: '支付成功', txType: '零钱通转入' }))).toMatchObject({ kind: 'transfer', transferDirection: 'out' });
+    expect(classifyRow('wechat', row({ direction: '/', status: '支付成功', txType: '信用卡还款' }))).toMatchObject({ kind: 'transfer' });
+    expect(classifyRow('wechat', row({ direction: '/', status: '提现已到账', txType: '零钱提现' }))).toMatchObject({ kind: 'transfer', transferDirection: 'in' });
+  });
+  it('未知交易状态：只标「需人工处理」，不让整份失败', () => {
+    expect(classifyRow('alipay', row({ status: '等待对方发货中' }))).toEqual({ kind: 'expense', needsManual: '等待对方发货中' });
+    expect(classifyRow('alipay', row({ direction: '不计收支', goods: '神秘交易' }))).toMatchObject({ needsManual: '交易成功' });
+  });
+});

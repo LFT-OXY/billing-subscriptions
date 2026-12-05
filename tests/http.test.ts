@@ -1,0 +1,250 @@
+// HTTP 接口集成测试：临时 SQLite 与临时数据目录，覆盖鉴权、用户隔离、乐观并发、CSRF、上传。
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import iconv from 'iconv-lite';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { openDatabase } from '../server/db/index.ts';
+import { createApp, type AppDeps } from '../server/http/app.ts';
+import { totpAt } from '../server/auth/totp.ts';
+
+const ORIGIN = 'http://localhost';
+let dir: string;
+let deps: AppDeps;
+let app: ReturnType<typeof createApp>;
+let nowMs: number;
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), 'bs-http-'));
+  nowMs = Date.parse('2026-12-05T02:00:00Z');
+  deps = { db: openDatabase(':memory:'), config: { dataDir: dir, trustProxy: false, cookieSecure: 'auto', maxUploadBytes: 1024 * 1024 }, now: () => new Date(nowMs) };
+  app = createApp(deps);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+class Client {
+  cookie = '';
+  async req(method: string, url: string, body?: unknown, headers: Record<string, string> = {}) {
+    const h: Record<string, string> = { origin: ORIGIN, ...headers };
+    if (this.cookie) h.cookie = this.cookie;
+    let payload: FormData | string | undefined;
+    if (body instanceof FormData) payload = body;
+    else if (body !== undefined) {
+      h['content-type'] = 'application/json';
+      payload = JSON.stringify(body);
+    }
+    const res = await app.request(url, { method, headers: h, body: payload });
+    const set = res.headers.get('set-cookie');
+    if (set) this.cookie = set.split(';')[0];
+    const type = res.headers.get('content-type') ?? '';
+    const data = type.includes('json') ? await res.json() : await res.text();
+    return { status: res.status, data: data as any, headers: res.headers };
+  }
+  get = (u: string) => this.req('GET', u);
+  post = (u: string, b?: unknown, h?: Record<string, string>) => this.req('POST', u, b ?? {}, h);
+  put = (u: string, b?: unknown) => this.req('PUT', u, b ?? {});
+  del = (u: string) => this.req('DELETE', u);
+}
+async function setupAdmin() {
+  const admin = new Client();
+  expect((await admin.get('/api/setup')).data).toEqual({ needsSetup: true });
+  const r = await admin.post('/api/setup', { username: 'admin', password: 'admin password 123' });
+  expect(r.status).toBe(200);
+  return admin;
+}
+async function userVia(admin: Client, username: string) {
+  await admin.post('/api/admin/users', { username, password: `${username} password 123`, role: 'user' });
+  const c = new Client();
+  expect((await c.post('/api/auth/login', { username, password: `${username} password 123` })).status).toBe(200);
+  return c;
+}
+
+describe('部署与账号', () => {
+  it('首次打开进入创建管理员；创建后不能再创建；没有公开注册入口', async () => {
+    const admin = await setupAdmin();
+    expect((await admin.get('/api/me')).data.user).toMatchObject({ username: 'admin', role: 'admin' });
+    expect((await new Client().get('/api/setup')).data).toEqual({ needsSetup: false });
+    expect((await new Client().post('/api/setup', { username: 'x', password: 'another password 1' })).status).toBe(403);
+    expect((await admin.post('/api/auth/register', { username: 'x', password: 'another password 1' })).status).toBe(404);
+  });
+  it('邀请链接有时效；用过或过期都不能再用', async () => {
+    const admin = await setupAdmin();
+    const inv = await admin.post('/api/admin/invites', { hours: 24 });
+    const token = inv.data.token as string;
+    expect((await new Client().get(`/api/invites/${token}`)).data).toEqual({ valid: true });
+    const u = new Client();
+    expect((await u.post(`/api/invites/${token}/accept`, { username: 'mom', password: 'mom password 123' })).status).toBe(200);
+    expect((await u.get('/api/me')).data.user.username).toBe('mom');
+    expect((await new Client().post(`/api/invites/${token}/accept`, { username: 'x2', password: 'x2 password 123' })).status).toBe(410);
+    const inv2 = await admin.post('/api/admin/invites', { hours: 1 });
+    nowMs += 2 * 3600 * 1000;
+    expect((await new Client().get(`/api/invites/${inv2.data.token}`)).data).toEqual({ valid: false });
+    expect((await new Client().post(`/api/invites/${inv2.data.token}/accept`, { username: 'x3', password: 'x3 password 123' })).status).toBe(410);
+  });
+  it('停用账号后无法登录，已有会话失效', async () => {
+    const admin = await setupAdmin();
+    const bob = await userVia(admin, 'bob');
+    const id = (await admin.get('/api/admin/users')).data.items.find((x: any) => x.username === 'bob').id;
+    expect((await admin.put(`/api/admin/users/${id}`, { status: 'disabled' })).status).toBe(200);
+    expect((await bob.get('/api/me')).status).toBe(401);
+    expect((await new Client().post('/api/auth/login', { username: 'bob', password: 'bob password 123' })).status).toBe(401);
+  });
+  it('开启 TOTP 后登录必须输入验证码', async () => {
+    const admin = await setupAdmin();
+    const bob = await userVia(admin, 'bob');
+    const { secret } = (await bob.post('/api/me/totp/setup')).data;
+    const step = Math.floor(nowMs / 30000);
+    expect((await bob.post('/api/me/totp/enable', { code: totpAt(secret, step) })).status).toBe(200);
+    const c = new Client();
+    const noCode = await c.post('/api/auth/login', { username: 'bob', password: 'bob password 123' });
+    expect([noCode.status, noCode.data.totpRequired]).toEqual([401, true]);
+    expect((await c.post('/api/auth/login', { username: 'bob', password: 'bob password 123', code: '000000' })).status).toBe(401);
+    nowMs += 30000;
+    expect((await c.post('/api/auth/login', { username: 'bob', password: 'bob password 123', code: totpAt(secret, step + 1) })).status).toBe(200);
+  });
+  it('连续登录失败会被限流', async () => {
+    const admin = await setupAdmin();
+    await userVia(admin, 'bob');
+    const c = new Client();
+    for (let i = 0; i < 5; i++) expect((await c.post('/api/auth/login', { username: 'bob', password: 'wrong password!' })).status).toBe(401);
+    expect((await c.post('/api/auth/login', { username: 'bob', password: 'bob password 123' })).status).toBe(429);
+  });
+  it('同一 IP 换着用户名猜密码也会被限流（经反向代理按 X-Forwarded-For 计）', async () => {
+    const admin = await setupAdmin();
+    await userVia(admin, 'bob');
+    app = createApp({ ...deps, config: { ...deps.config, trustProxy: true } });
+    const h = { 'x-forwarded-for': '203.0.113.9', 'x-forwarded-proto': 'http', origin: ORIGIN };
+    for (let i = 0; i < 5; i++) expect((await new Client().req('POST', '/api/auth/login', { username: `nobody${i}`, password: 'wrong password!' }, h)).status).toBe(401);
+    expect((await new Client().req('POST', '/api/auth/login', { username: 'bob', password: 'bob password 123' }, h)).status).toBe(429);
+    expect((await new Client().req('POST', '/api/auth/login', { username: 'bob', password: 'bob password 123' }, { ...h, 'x-forwarded-for': '198.51.100.7' })).status).toBe(200);
+  });
+  it('删除账号时一并删除它的原始账单文件', async () => {
+    const admin = await setupAdmin();
+    const bob = await userVia(admin, 'bob');
+    const f = new FormData();
+    f.append('file', new Blob([new Uint8Array(iconv.encode(['交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,', '2026-12-04 19:42:10,餐饮美食,美团外卖,x,饭,支出,36.80,余额,交易成功,T9\t,M9\t,,'].join('\r\n'), 'gb18030'))]), 'a.csv');
+    expect((await bob.post('/api/imports', f)).status).toBe(200);
+    const id = (await admin.get('/api/admin/users')).data.items.find((x: any) => x.username === 'bob').id;
+    const importsDir = path.join(dir, 'imports');
+    const before = readdirSync(importsDir);
+    expect(before).toHaveLength(1);
+    expect((await admin.del(`/api/admin/users/${id}`)).status).toBe(200);
+    expect(readdirSync(importsDir)).toEqual([]);
+  });
+  it('响应带 CSP 等安全头', async () => {
+    const r = await new Client().get('/api/setup');
+    expect(r.headers.get('content-security-policy')).toMatch(/default-src 'self'/);
+    expect(r.headers.get('x-frame-options')).toBe('DENY');
+  });
+  it('会话 Cookie 为 HttpOnly、SameSite；经 HTTPS 反向代理时带 Secure', async () => {
+    const admin = await setupAdmin();
+    void admin;
+    const plain = await new Client().post('/api/auth/login', { username: 'admin', password: 'admin password 123' });
+    const cookie = plain.headers.get('set-cookie')!;
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/SameSite=Lax/i);
+    expect(cookie).not.toMatch(/Secure/i);
+    app = createApp({ ...deps, config: { ...deps.config, trustProxy: true } });
+    const viaProxy = await new Client().req('POST', '/api/auth/login', { username: 'admin', password: 'admin password 123' }, { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'bills.example.com', origin: 'https://bills.example.com' });
+    expect(viaProxy.status).toBe(200);
+    expect(viaProxy.headers.get('set-cookie')).toMatch(/Secure/);
+  });
+  it('跨站来源的写请求被拒绝（CSRF）', async () => {
+    const admin = await setupAdmin();
+    const r = await admin.req('POST', '/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 }, { origin: 'https://evil.example' });
+    expect(r.status).toBe(403);
+  });
+});
+
+describe('用户隔离', () => {
+  it('A 的数据 B 拿不到；管理员接口只有账号信息，看不到账本内容', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const b = await userVia(admin, 'bob');
+    const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 10000 })).data.data;
+    const tx = (await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '午饭' })).data.data;
+    const sub = (await a.post('/api/subscriptions', { name: 'iCloud', amount: 2100, currency: 'CNY', accountId: acc.id, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 } })).data.data;
+    expect((await b.get('/api/accounts')).data.items).toEqual([]);
+    expect((await b.get('/api/transactions')).data.items).toEqual([]);
+    expect((await b.get(`/api/transactions/${tx.id}`)).status).toBe(404);
+    expect((await b.put(`/api/transactions/${tx.id}`, { changes: { note: 'x' }, version: 1 })).status).toBe(404);
+    expect((await b.del(`/api/transactions/${tx.id}?version=1`)).status).toBe(404);
+    expect((await b.get(`/api/subscriptions/${sub.id}`)).status).toBe(404);
+    expect((await b.post(`/api/accounts/${acc.id}/archive`)).status).toBe(404);
+    expect((await b.post('/api/transactions', { kind: 'expense', amount: 100, accountId: acc.id, merchantName: 'x' })).status).toBe(422);
+    expect((await b.get('/api/export/json')).data.data.transactions).toEqual([]);
+    // 管理员：账号列表只有账号字段；账本接口只作用于管理员自己的账本
+    const users = (await admin.get('/api/admin/users')).data.items;
+    expect(Object.keys(users[0]).sort()).toEqual(['createdAt', 'id', 'lastLoginAt', 'role', 'status', 'totpEnabled', 'username']);
+    expect((await admin.get('/api/transactions')).data.items).toEqual([]);
+    expect((await admin.get(`/api/transactions/${tx.id}`)).status).toBe(404);
+    expect(JSON.stringify(await admin.get('/api/admin/users'))).not.toContain('午饭');
+  });
+  it('未登录访问账本接口返回 401', async () => {
+    await setupAdmin();
+    expect((await new Client().get('/api/accounts')).status).toBe(401);
+  });
+});
+
+describe('乐观并发', () => {
+  it('带旧版本号修改交易返回 409', async () => {
+    const admin = await setupAdmin();
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const tx = (await admin.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '午饭' })).data.data;
+    expect((await admin.put(`/api/transactions/${tx.id}`, { changes: { note: 'a' }, version: 1 })).status).toBe(200);
+    const stale = await admin.put(`/api/transactions/${tx.id}`, { changes: { note: 'b' }, version: 1 });
+    expect(stale.status).toBe(409);
+    expect(stale.data.error.message).toBe('这条记录刚被别处改过，请刷新后再改');
+  });
+  it('修改接口必须带版本号', async () => {
+    const admin = await setupAdmin();
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const tx = (await admin.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '午饭' })).data.data;
+    const r = await admin.put(`/api/transactions/${tx.id}`, { changes: { note: 'a' } });
+    expect([r.status, r.data.error.field]).toEqual([422, 'version']);
+    expect((await admin.del(`/api/transactions/${tx.id}`)).status).toBe(422);
+    expect((await admin.put(`/api/accounts/${acc.id}`, { changes: { name: 'x' } })).status).toBe(422);
+  });
+  it('规则错误带字段名', async () => {
+    const admin = await setupAdmin();
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const r = await admin.post('/api/transactions', { kind: 'expense', amount: 0, accountId: acc.id });
+    expect([r.status, r.data.error]).toEqual([422, { message: '金额要大于 0', field: 'amount' }]);
+  });
+});
+
+describe('账单上传', () => {
+  const csv = iconv.encode([
+    '------------------------支付宝（中国）网络技术有限公司  电子客户回单------------------------',
+    '交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,',
+    '2026-12-04 19:42:10,餐饮美食,美团外卖,x,黄焖鸡米饭,支出,36.80,余额,交易成功,2026120422001400001\t,T1\t,,',
+    '2026-12-02 10:00:00,充值缴费,一卡通充值,/,一卡通,支出,50.00,余额,交易关闭,2026120222001500009\t,\t,,',
+  ].join('\r\n'), 'gb18030');
+  const form = (bytes: Uint8Array, name = '支付宝交易明细.csv') => {
+    const f = new FormData();
+    f.append('file', new Blob([new Uint8Array(bytes)]), name);
+    return f;
+  };
+  it('预览 → 导入 → 原始文件只能自己下载 → 撤销后删除原始文件', async () => {
+    const admin = await setupAdmin();
+    const bob = await userVia(admin, 'bob');
+    const preview = await admin.post('/api/imports/preview', form(csv));
+    expect(preview.data).toMatchObject({ platform: 'alipay', format: 'alipay-app-csv', rowCount: 2, toDrafts: 1, skippedClosed: 1, skippedDuplicate: 0 });
+    const imp = await admin.post('/api/imports', form(csv));
+    expect(imp.status).toBe(200);
+    const again = await admin.post('/api/imports', form(csv));
+    expect(again.data.data).toMatchObject({ draftCount: 0, skippedDuplicate: 1 });
+    const batchId = imp.data.data.batchId;
+    const file = await admin.get(`/api/imports/${batchId}/file`);
+    expect(file.status).toBe(200);
+    expect((await bob.get(`/api/imports/${batchId}/file`)).status).toBe(404);
+    expect((await admin.post(`/api/imports/${batchId}/undo`)).data.message).toMatch(/^已撤销/);
+    expect((await admin.get(`/api/imports/${batchId}/file`)).status).toBe(404);
+  });
+  it('超过大小上限或无法识别的文件被拒绝', async () => {
+    const admin = await setupAdmin();
+    expect((await admin.post('/api/imports', form(new Uint8Array(2 * 1024 * 1024)))).status).toBe(413);
+    const bad = await admin.post('/api/imports', form(new TextEncoder().encode('hello'), 'x.csv'));
+    expect([bad.status, bad.data.error.message]).toEqual([422, '无法识别的账单文件：请上传支付宝 App/网页 CSV 或微信 CSV/XLSX']);
+  });
+});

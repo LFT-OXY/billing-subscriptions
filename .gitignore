@@ -1,0 +1,13 @@
+node_modules/
+dist-web/
+dist-server/
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+data-demo/
+.e2e-data/
+test-results/
+playwright-report/

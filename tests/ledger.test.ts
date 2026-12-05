@@ -1,0 +1,382 @@
+// P1 验收标准中原型场景之外的服务层行为（内存 SQLite）。
+import { describe, expect, it } from 'vitest';
+import { toMinor } from '../shared/money.ts';
+import { RuleError } from '../server/services/errors.ts';
+import { LedgerService } from '../server/services/ledger.ts';
+import { createUserWithLedger } from '../server/services/users.ts';
+import type { StandardRow } from '../server/domain/types.ts';
+import { createTestEnv, type TestEnv } from './fixtures/env.ts';
+import { createSeedEnv } from './fixtures/prototype-seed.ts';
+
+function ruleOf(fn: () => unknown): { message: string; field?: string } {
+  try {
+    fn();
+  } catch (e) {
+    if (e instanceof RuleError) return { message: e.message, field: e.field };
+    throw e;
+  }
+  throw new Error('expected a RuleError');
+}
+function basicAccounts(env: TestEnv) {
+  const L = env.ledger;
+  const id = (x: { data?: { id: string } }) => x.data!.id;
+  return {
+    cash: id(L.addAccount({ name: '现金', type: 'cash', currency: 'CNY', openingBalance: toMinor(100), openingDate: '2026-12-01' })),
+    card: id(L.addAccount({ name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: toMinor(-500), openingDate: '2026-12-01', repaymentDay: 10, last4: '0123' })),
+    usd: id(L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD', openingBalance: toMinor(100, 'USD'), openingDate: '2026-12-01' })),
+    alipay: id(L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0, openingDate: '2026-12-01' })),
+  };
+}
+let seq = 0;
+function row(o: Partial<StandardRow> & { amount: number; counterparty: string }): StandardRow {
+  seq += 1;
+  return { line: seq, time: '2026-12-03 10:00:00', direction: '支出', goods: '', payMethod: '余额', status: '交易成功', platformTxId: `T${seq}`, merchantOrderId: `M${seq}`, txType: '', note: '', raw: { 原文: `第 ${seq} 行` }, ...o };
+}
+
+describe('账户与记账', () => {
+  it('各类账户可设币种、期初余额与日期；信用卡可设还款日，负余额如实显示', () => {
+    const env = createTestEnv();
+    const a = basicAccounts(env);
+    const card = env.ledger.listAccounts().find((x) => x.id === a.card)!;
+    expect(card).toMatchObject({ type: 'credit', repaymentDay: 10, balance: -50000, currency: 'CNY' });
+    expect(ruleOf(() => env.ledger.addAccount({ name: '花呗', type: 'credit_line', currency: 'CNY', openingBalance: 0, openingDate: '2026-12-01', repaymentDay: 31 }))).toMatchObject({ field: 'repaymentDay' });
+  });
+  it('记一笔：金额为 0、同一账户转账、跨币种缺到账金额被拒绝，并指出字段', () => {
+    const env = createTestEnv();
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    expect(ruleOf(() => L.addTransaction({ kind: 'expense', amount: 0, accountId: a.cash, merchantName: '午饭' }))).toEqual({ message: '金额要大于 0', field: 'amount' });
+    expect(ruleOf(() => L.addTransaction({ kind: 'transfer', amount: 100, accountId: a.cash, toAccountId: a.cash }))).toEqual({ message: '转出和转入不能是同一个账户', field: 'toAccountId' });
+    expect(ruleOf(() => L.addTransaction({ kind: 'transfer', amount: 100, accountId: a.cash, toAccountId: a.usd }))).toEqual({ message: '跨币种转账要填写到账金额（美元）', field: 'toAmount' });
+  });
+  it('转账不计入本月收支；跨币种转账两边按转出金额与到账金额变化', () => {
+    const env = createTestEnv();
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    L.addTransaction({ kind: 'transfer', amount: toMinor(71.3), accountId: a.cash, toAccountId: a.usd, toAmount: toMinor(10, 'USD'), date: '2026-12-02' });
+    const bal = Object.fromEntries(L.listAccounts().map((x) => [x.id, x.balance]));
+    expect(bal[a.cash]).toBe(toMinor(28.7));
+    expect(bal[a.usd]).toBe(toMinor(110, 'USD'));
+    expect(L.monthSummary('2026-12')).toMatchObject({ expense: 0, income: 0 });
+  });
+  it('外币消费同时有原币金额与折合人民币金额', () => {
+    const env = createTestEnv();
+    env.setRate('USD', '2026-12-05', 7.2);
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    L.addTransaction({ kind: 'expense', amount: toMinor(144), accountId: a.card, merchantName: 'Steam', original: { amount: toMinor(20, 'USD'), currency: 'USD' } });
+    L.addTransaction({ kind: 'expense', amount: toMinor(10, 'USD'), accountId: a.usd, merchantName: 'GitHub' });
+    const [x, y] = L.listTransactions({});
+    expect([x, y].map((t) => [t.merchantName, t.amountCNY, t.originalAmount ?? t.amount, t.originalCurrency ?? t.currency])).toEqual(
+      expect.arrayContaining([['Steam', 14400, 2000, 'USD'], ['GitHub', 7200, 1000, 'USD']]),
+    );
+  });
+  it('修改与删除交易；带版本号改账时版本不符被拒绝', () => {
+    const env = createTestEnv();
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    const t = L.addTransaction({ kind: 'expense', amount: 1000, accountId: a.cash, merchantName: '午饭' }).data!;
+    L.editTransaction(t.id, { note: '和同事' }, 1);
+    expect(ruleOf(() => L.editTransaction(t.id, { note: '又改' }, 1)).message).toBe('这条记录刚被别处改过，请刷新后再改');
+    expect(L.deleteTransaction(t.id).ok).toBe(true);
+    expect(L.listTransactions({})).toEqual([]);
+  });
+  it('交易可按关键词、日期、账户、分类（含一级）、商户、金额范围组合筛选；无结果为空', () => {
+    const env = createTestEnv();
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    const coffee = L.categoryIdByKey('food-coffee')!;
+    L.addTransaction({ kind: 'expense', amount: 3600, accountId: a.cash, merchantName: '瑞幸咖啡', categoryId: coffee, date: '2026-12-01', note: '拿铁' });
+    L.addTransaction({ kind: 'expense', amount: 12900, accountId: a.card, merchantName: '京东', categoryId: L.categoryIdByKey('shopping-online')!, date: '2026-12-03' });
+    L.addTransaction({ kind: 'expense', amount: 1500, accountId: a.cash, merchantName: '瑞幸咖啡', categoryId: coffee, date: '2026-12-04' });
+    const names = (q: Parameters<typeof L.listTransactions>[0]) => L.listTransactions(q).map((t) => `${t.merchantName}${t.amount}`);
+    expect(names({ keyword: '拿铁' })).toEqual(['瑞幸咖啡3600']);
+    expect(names({ from: '2026-12-02', to: '2026-12-03' })).toEqual(['京东12900']);
+    expect(names({ accountId: a.card })).toEqual(['京东12900']);
+    expect(names({ categoryId: L.categoryIdByKey('food')! })).toEqual(['瑞幸咖啡1500', '瑞幸咖啡3600']);
+    const m = L.merchantFor('瑞幸咖啡')!;
+    expect(names({ merchantId: m.id, min: 2000 })).toEqual(['瑞幸咖啡3600']);
+    expect(names({ min: 1000, max: 2000 })).toEqual(['瑞幸咖啡1500']);
+    expect(names({ keyword: '不存在' })).toEqual([]);
+  });
+  it('余额校准：显示差额，确认后记一笔余额调整，余额等于输入值，收支不变', () => {
+    const env = createTestEnv();
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    expect(L.previewCalibration(a.cash, toMinor(80))).toEqual({ current: toMinor(100), diff: toMinor(-20) });
+    L.calibrateBalance(a.cash, toMinor(80));
+    expect(L.listAccounts().find((x) => x.id === a.cash)!.balance).toBe(toMinor(80));
+    expect(L.monthSummary('2026-12')).toMatchObject({ expense: 0, income: 0, adjustment: toMinor(-20) });
+    expect(L.listTransactions({})[0]).toMatchObject({ kind: 'adjustment', merchantName: '余额调整' });
+  });
+  it('账户可归档与恢复；有待确认草稿用到时归档被拒绝并说明原因', () => {
+    const env = createSeedEnv();
+    const L = env.ledger;
+    expect(ruleOf(() => L.archiveAccount(env.acc.alipay)).message).toMatch(/^还有 \d+ 条草稿用到「支付宝余额」，先处理完再归档$/);
+    expect(L.archiveAccount(env.acc.cash).message).toBe('已归档「现金」，历史记录保留（当前余额 ¥300.00，建议先校准为 0）');
+    expect(L.listAccounts().some((x) => x.id === env.acc.cash)).toBe(false);
+    expect(L.listAccounts({ includeArchived: true }).find((x) => x.id === env.acc.cash)!.archived).toBe(true);
+    expect(ruleOf(() => L.addTransaction({ kind: 'expense', amount: 100, accountId: env.acc.cash, merchantName: 'x' })).message).toBe('「现金」已归档，不能再记账');
+    L.unarchiveAccount(env.acc.cash);
+    expect(L.listAccounts().some((x) => x.id === env.acc.cash)).toBe(true);
+  });
+});
+
+describe('账单导入', () => {
+  it('同一份账单导入两次：第二次 0 条进草稿箱，全部计为已导入过', () => {
+    const env = createTestEnv();
+    basicAccounts(env);
+    const rows = [row({ amount: 1000, counterparty: '美团外卖' }), row({ amount: 2000, counterparty: '盒马' }), row({ amount: 500, counterparty: '一卡通', status: '交易关闭' })];
+    const first = env.ledger.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows });
+    expect(first.data).toMatchObject({ draftCount: 2, skippedClosed: 1, skippedDuplicate: 0 });
+    const second = env.ledger.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows });
+    expect(second.data).toMatchObject({ draftCount: 0, skippedClosed: 1, skippedDuplicate: 2 });
+    // 预览只试算，不写入
+    expect(env.ledger.previewRows('alipay', rows)).toMatchObject({ rowCount: 3, toDrafts: 0, skippedClosed: 1, skippedDuplicate: 2, needsManual: 0 });
+  });
+  it('入账后保留平台交易单号、商户单号、交易对方、付款方式原文、状态原文和原始行', () => {
+    const env = createTestEnv();
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    L.addMerchant({ name: '美团外卖', categoryId: L.categoryIdByKey('food-delivery') });
+    L.mapPayMethod('alipay', '余额', a.alipay);
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row({ amount: 1000, counterparty: '美团外卖', platformTxId: 'P-1', merchantOrderId: 'MO-1' })] });
+    L.confirmAllClean();
+    const t = L.getTransaction(L.listTransactions({})[0].id)!;
+    expect(t).toMatchObject({ platform: 'alipay', platformTxId: 'P-1', merchantOrderId: 'MO-1', counterparty: '美团外卖', payMethodRaw: '余额', statusRaw: '交易成功', source: 'alipay' });
+    expect(t.rawRow).toMatchObject({ 原文: expect.any(String) });
+  });
+  it('未对应的付款方式选择账户后，同批与以后导入的同名付款方式自动对上', () => {
+    const env = createTestEnv();
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row({ amount: 1000, counterparty: '美团外卖', payMethod: '花呗' }), row({ amount: 2000, counterparty: '美团外卖', payMethod: '花呗' })] });
+    expect(L.unmappedPayMethods()).toEqual([{ platform: 'alipay', raw: '花呗', count: 2 }]);
+    expect(L.mapPayMethod('alipay', '花呗', a.card).message).toBe('已记住：支付宝「花呗」→ 招行信用卡，2 条草稿已更新');
+    expect(L.draftSummary().unmapped).toBe(0);
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'b.csv', rows: [row({ amount: 3000, counterparty: '美团外卖', payMethod: '花呗' })] });
+    expect(L.draftSummary()).toMatchObject({ total: 3, unmapped: 0 });
+  });
+  it('余额宝转入、信用卡还款识别为转账草稿，另一端也按映射对应账户', () => {
+    const env = createTestEnv();
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    const yeb = L.addAccount({ name: '余额宝', type: 'platform', currency: 'CNY', openingBalance: 0, openingDate: '2026-12-01' }).data!.id;
+    L.mapPayMethod('alipay', '余额', a.alipay);
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row({ amount: 5000, counterparty: '余额宝', direction: '不计收支', goods: '余额宝-单次转入' })] });
+    const d = L.listDrafts('all')[0];
+    expect(d.payload).toMatchObject({ kind: 'transfer', accountId: a.alipay });
+    expect(d.blockers.map((b) => b.message)).toEqual(['付款方式「余额宝」还没对应到账户']);
+    L.mapPayMethod('alipay', '余额宝', yeb);
+    expect(L.confirmDraft(d.id).ok).toBe(true);
+    const bal = Object.fromEntries(L.listAccounts().map((x) => [x.id, x.balance]));
+    expect([bal[a.alipay], bal[yeb]]).toEqual([-5000, 5000]);
+    expect(L.monthSummary('2026-12')).toMatchObject({ expense: 0, income: 0 });
+  });
+  it('未知交易状态只让该行标「需人工处理」，其余行正常导入；选定类型后可确认', () => {
+    const env = createTestEnv();
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    L.addMerchant({ name: '美团外卖', categoryId: L.categoryIdByKey('food-delivery') });
+    L.mapPayMethod('alipay', '余额', a.alipay);
+    const res = L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row({ amount: 1000, counterparty: '美团外卖' }), row({ amount: 2000, counterparty: '美团外卖', status: '神秘状态' })] });
+    expect(res.data).toMatchObject({ draftCount: 2, needsManual: 1 });
+    const manual = L.listDrafts('problems').find((d) => d.flags.needsManual)!;
+    expect(manual.blockers[0].message).toBe('需人工处理：交易状态「神秘状态」无法自动判断，先确认类型');
+    expect(L.confirmAllClean().message).toBe('批量确认 1 条；1 条有问题要单独处理，仍在草稿箱');
+    L.updateDraft(manual.id, { kind: 'expense' });
+    expect(L.confirmDraft(manual.id).ok).toBe(true);
+  });
+});
+
+describe('草稿箱', () => {
+  it('按全部 / 有问题 / 账单导入 / AI 助手筛选，并给出数量', () => {
+    const env = createSeedEnv();
+    expect(env.ledger.draftCounts()).toEqual({ all: 23, problems: 9, import: 18, ai: 5 });
+    expect(env.ledger.listDrafts('ai')).toHaveLength(5);
+  });
+  it('确认前改分类后记住「商户 → 分类」，之后同商户的新草稿自动用这个分类', () => {
+    const env = createSeedEnv();
+    const L = env.ledger;
+    const d = L.listDrafts('all').find((x) => x.payload.merchantName === '星巴克')!;
+    const res = L.confirmDraft(d.id, { categoryId: env.cat('food-dining') });
+    expect(res.message).toBe('已入账：星巴克 −¥38.00，并记住「星巴克」以后归为「餐饮 / 正餐」');
+    L.submitTransactionDraft('ai', { kind: 'expense', date: '2026-12-05', amount: 3000, accountId: env.acc.cmb, merchantName: '星巴克' });
+    const next = L.listDrafts('ai').find((x) => x.payload.merchantName === '星巴克')!;
+    expect(next.payload.categoryId).toBe(env.cat('food-dining'));
+  });
+  it('未知商户选了分类即可确认，确认后新建该商户', () => {
+    const env = createSeedEnv();
+    const L = env.ledger;
+    const d = L.listDrafts('all').find((x) => x.payload.merchantName === '叮咚买菜')!;
+    expect(d.blockers.map((b) => b.code)).toEqual(['unknownMerchant']);
+    expect(L.confirmDraft(d.id, { categoryId: env.cat('food-grocery') }).message).toBe('已入账：叮咚买菜 −¥68.30，已新建商户「叮咚买菜」');
+    expect(L.merchantFor('叮咚买菜')).toMatchObject({ name: '叮咚买菜' });
+  });
+  it('丢弃草稿；已处理的草稿不能再处理', () => {
+    const env = createSeedEnv();
+    const L = env.ledger;
+    const d = L.listDrafts('all')[0];
+    expect(L.discardDraft(d.id).message).toMatch(/^已丢弃：/);
+    expect(ruleOf(() => L.discardDraft(d.id)).message).toBe('这条草稿已经处理过了');
+  });
+  it('删除提议显示前内容，确认后删除原记录；原记录先被删则提议冲突', () => {
+    const env = createSeedEnv();
+    const L = env.ledger;
+    const t = L.listTransactions({ keyword: '盒马' })[0];
+    L.proposeDelete('ai', t.id, '重复记录');
+    const d = L.listDrafts('all').find((x) => x.kind === 'delete')!;
+    expect(d.payload.before).toMatchObject({ merchantName: '盒马', amount: 26800 });
+    expect(L.confirmDraft(d.id).message).toBe('已按提议删除：盒马 11月28日');
+    const t2 = L.listTransactions({ keyword: '美团外卖' })[0];
+    L.proposeModify('ai', t2.id, { note: '午饭' }, '');
+    L.deleteTransaction(t2.id);
+    const p = L.listDrafts('all').find((x) => x.kind === 'modify' && x.payload.targetId === t2.id)!;
+    expect(L.confirmDraft(p.id)).toEqual({ ok: false, message: '原记录已被删除，这条提议无法执行，只能丢弃' });
+  });
+  it('批量确认不处理订阅草稿与修改提议；订阅草稿单独确认后成为正式订阅', () => {
+    const env = createSeedEnv();
+    const L = env.ledger;
+    L.confirmAllClean();
+    expect(L.listDrafts('all').filter((d) => d.kind !== 'transaction').map((d) => d.kind).sort()).toEqual(['modify', 'subscription']);
+    const sd = L.listDrafts('all').find((d) => d.kind === 'subscription')!;
+    expect(L.confirmDraft(sd.id).message).toBe('已添加订阅：Claude Pro，下次扣费 12月5日');
+    expect(L.listSubscriptions().some((s) => s.name === 'Claude Pro')).toBe(true);
+  });
+});
+
+describe('订阅与核对', () => {
+  it('表单错误指出字段', () => {
+    const env = createTestEnv();
+    const a = basicAccounts(env);
+    const base = { name: 'iCloud', amount: 2100, currency: 'CNY' as const, accountId: a.card, startDate: '2026-12-06', cycle: { unit: 'month' as const, every: 1 } };
+    expect(ruleOf(() => env.ledger.addSubscription({ ...base, name: ' ' })).field).toBe('name');
+    expect(ruleOf(() => env.ledger.addSubscription({ ...base, amount: 0 })).field).toBe('amount');
+    expect(ruleOf(() => env.ledger.addSubscription({ ...base, cycle: { unit: 'month', every: 0 } })).field).toBe('cycleEvery');
+    expect(ruleOf(() => env.ledger.addSubscription({ ...base, accountId: 'nope' })).field).toBe('accountId');
+  });
+  it('列表显示周期、价格、扣款账户、下次扣费、月均年均；顶部合计只算扣费中的', () => {
+    const env = createSeedEnv();
+    const L = env.ledger;
+    const nso = L.listSubscriptions().find((s) => s.name === 'Nintendo Switch Online')!;
+    expect(nso).toMatchObject({ cycleLabel: '每年', priceLabel: 'JP¥2,400', accountName: '招商银行信用卡', statusLabel: '扣费中' });
+    expect(nso.next).toMatchObject({ due: '2026-12-20', label: '15 天后' });
+    expect(nso.monthlyCNY).toBe(986); // 2400 × 0.0493 ÷ 12
+    const costs = L.subscriptionCosts();
+    expect(costs.count).toBe(13);
+    expect(costs.yearlyCNY).toBe(costs.monthlyCNY * 12);
+  });
+  it('总览未来 30 天按扣费日排序（下一笔在最上面）并给出合计', () => {
+    const env = createSeedEnv();
+    const up = env.ledger.upcoming(30);
+    expect(up.slice(0, 3).map((v) => [v.name, v.due])).toEqual([['iCloud+ 200GB', '2026-12-06'], ['腾讯视频 VIP', '2026-12-08'], ['ChatGPT Plus', '2026-12-09']]);
+    expect(up.every((v) => v.due >= '2026-12-05' && v.due <= '2027-01-04')).toBe(true);
+    expect(env.ledger.upcomingTotal(30)).toBe(up.reduce((n, v) => n + v.expectedCNY, 0));
+    expect(up.length).toBeGreaterThan(6);
+  });
+  it('手动关联：候选为该账户扣费日前后 20 天的未关联支出；关联后已手动关联', () => {
+    const env = createSeedEnv();
+    const L = env.ledger;
+    const baidu = env.subs.find((s) => s.name.startsWith('百度网盘'))!;
+    const p = L.subscriptionDetail(baidu.id)!.periods.find((x) => x.due === '2026-12-03')!;
+    L.addTransaction({ kind: 'expense', amount: 3000, accountId: env.acc.alipay, merchantName: '网盘会员', date: '2026-12-04' });
+    const cands = L.linkCandidates(p.id);
+    expect(cands.some((t) => t.merchantName === '网盘会员')).toBe(true);
+    expect(cands.every((t) => t.accountId === env.acc.alipay && t.kind === 'expense')).toBe(true);
+    const t = cands.find((x) => x.merchantName === '网盘会员')!;
+    expect(L.linkPeriod(p.id, t.id).message).toBe('已手动关联：百度网盘 SVIP 12月3日 ↔ 网盘会员 ¥30.00');
+    expect(L.subscriptionDetail(baidu.id)!.periods.find((x) => x.due === '2026-12-03')!.label).toBe('已手动关联');
+  });
+  it('无账单导入账户：到期当天自动记账并提醒一次；撤销后该期恢复为未对上，不再自动记账', () => {
+    const env = createSeedEnv();
+    const L = env.ledger;
+    env.clock.set('2026-12-18');
+    L.runDaily();
+    const rent = env.subs.find((s) => s.name === '房租')!;
+    const p = L.subscriptionDetail(rent.id)!.periods.find((x) => x.due === '2026-12-18')!;
+    expect(p.label).toBe('已自动记账');
+    expect(L.listReminders().filter((r) => r.kind === 'auto-posted').map((r) => r.title)).toContain('房租 已自动记账 ¥3,200.00');
+    expect(L.undoAutoPost(p.matchedTxId!).message).toBe('已撤销自动记账，这一期恢复为未对上');
+    L.runDaily();
+    expect(L.subscriptionDetail(rent.id)!.periods.find((x) => x.due === '2026-12-18')!.label).toBe('今天扣费');
+  });
+  it('试用转正前 7 天内出现在需要处理', () => {
+    const env = createSeedEnv();
+    env.clock.set('2026-12-21');
+    env.ledger.runDaily();
+    expect(env.ledger.attention().some((v) => v.name === 'Notion Plus' && v.due === '2026-12-28' && v.label === '7 天后试用转正')).toBe(true);
+  });
+  it('不续费后服务到期日之后不再生成扣费期；退订删除未来未对上的期，恢复后重新生成', () => {
+    const env = createSeedEnv();
+    const L = env.ledger;
+    const icloud = env.subs[0];
+    expect(L.setSubscriptionStatus(icloud.id, 'no-renew').message).toBe('iCloud+ 200GB：已标记不续费');
+    expect(L.subscriptionDetail(icloud.id)!).toMatchObject({ endsOn: '2026-12-06' });
+    expect(L.subscriptionDetail(icloud.id)!.periods.filter((p) => p.due >= '2026-12-06')).toEqual([]);
+    L.setSubscriptionStatus(icloud.id, 'cancelled');
+    expect(L.listSubscriptions().some((s) => s.id === icloud.id)).toBe(false);
+    L.setSubscriptionStatus(icloud.id, 'active');
+    expect(L.subscriptionDetail(icloud.id)!.periods.find((p) => p.due === '2026-12-06')!.label).toBe('明天扣费');
+  });
+  it('详情里能看到价格变化历史', () => {
+    const env = createSeedEnv();
+    const bili = env.subs.find((s) => s.name.startsWith('哔哩哔哩'))!;
+    expect(env.ledger.subscriptionDetail(bili.id)!.priceChanges).toEqual([expect.objectContaining({ fromAmount: 1500, toAmount: 2500, applied: false })]);
+  });
+});
+
+describe('汇率', () => {
+  it('当天无汇率时用最近一天并标为替代日期；手动覆盖优先', () => {
+    const env = createTestEnv();
+    env.setRate('USD', '2026-12-01', 7.1);
+    const L = env.ledger;
+    expect(L.convertToCNY(1000, 'USD', '2026-12-03')).toEqual({ value: 7100, rate: 7.1, rateDate: '2026-12-01', fallback: true });
+    L.setManualRate('2026-12-03', 'USD', 7.3);
+    expect(L.convertToCNY(1000, 'USD', '2026-12-03')).toEqual({ value: 7300, rate: 7.3, rateDate: '2026-12-03', fallback: false });
+    expect(ruleOf(() => L.setManualRate('2026-12-03', 'USD', 0)).field).toBe('rate');
+  });
+});
+
+describe('提醒中心', () => {
+  it('包含明天扣费、试用转正、金额变化、宽限期/可能漏扣、还款日、每月校准；每条有链接，可标为已读', () => {
+    const env = createSeedEnv();
+    const L = env.ledger;
+    L.runDaily(); // 12-05：明天扣费、宽限期、可能漏扣、金额变化、本月校准
+    env.clock.set('2026-12-08');
+    L.runDaily(); // 花呗 12-10 还款日前 3 天内
+    env.clock.set('2026-12-22');
+    L.runDaily(); // Notion 12-28 试用转正前 7 天内
+    const kinds = new Set(L.listReminders().map((r) => r.kind));
+    for (const k of ['due-tomorrow', 'trial', 'price-change', 'grace', 'missed', 'repayment', 'calibrate']) expect(kinds).toContain(k);
+    const r = L.listReminders()[0];
+    expect(r.link).toMatch(/^\//);
+    L.markReminderRead(r.id);
+    expect(L.listReminders().find((x) => x.id === r.id)!.readAt).not.toBeNull();
+    const again = L.listReminders().length;
+    L.runDaily();
+    expect(L.listReminders().length).toBe(again); // 同一件事不重复提醒
+  });
+});
+
+describe('备份与导出', () => {
+  it('全量 JSON 导出后能在空账号中原样恢复', () => {
+    const env = createSeedEnv();
+    const dump = env.ledger.exportAll();
+    // 同一数据库里另建一个空账号来恢复，顺带验证 ID 重映射不与原账本冲突
+    const { user, ledger } = createUserWithLedger(env.db, { username: 'bob', password: 'another long password', role: 'user' });
+    const target = new LedgerService(env.db, { ledgerId: ledger.id, userId: user.id, today: env.clock.today });
+    expect(ruleOf(() => env.ledger.restoreAll(dump)).message).toBe('只能在空账本里恢复：请先确认这个账号里没有账户、交易和订阅');
+    target.restoreAll(dump);
+    const strip = (d: ReturnType<typeof target.exportAll>) => target.normalizeExport(d);
+    expect(strip(target.exportAll())).toEqual(strip(dump));
+    expect(target.draftSummary()).toEqual(env.ledger.draftSummary());
+    expect(target.monthSummary('2026-12')).toEqual(env.ledger.monthSummary('2026-12'));
+  });
+  it('交易导出 CSV 含原币金额与折合人民币金额', () => {
+    const env = createSeedEnv();
+    const csv = env.ledger.exportCsv();
+    const lines = csv.replace(/^﻿/, '').split('\r\n');
+    expect(lines[0]).toBe('日期,时间,类型,账户,转入账户,金额,币种,原币金额,原币币种,折合人民币,商户,分类,备注,来源,平台交易单号');
+    expect(lines.find((l) => l.includes('ChatGPT Plus'))).toMatch(/,20\.00,USD,14[0-9.]+,/);
+  });
+});

@@ -1,0 +1,392 @@
+// HTTP 接口：/api 下全部为 JSON。会话 Cookie（HttpOnly、SameSite=Lax，HTTPS 时 Secure）；写请求校验来源（CSRF）。
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { eq } from 'drizzle-orm';
+import { todayIn } from '../../shared/dates.ts';
+import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
+import type { DB } from '../db/index.ts';
+import { users } from '../db/schema.ts';
+import { verifyPassword } from '../auth/password.ts';
+import { LoginLimiter } from '../auth/ratelimit.ts';
+import { createSession, destroySession, lookupSession, SESSION_COOKIE, SESSION_DAYS } from '../auth/sessions.ts';
+import { verifyTotp } from '../auth/totp.ts';
+import {
+  acceptInvite, changePassword, createAccount, createInvite, deleteAccount, disableTotp, enableTotp, getSettings, inviteValid, ledgerOf, listAccounts,
+  listInvites, needsSetup, revokeInvite, setAccountStatus, startTotpSetup, updateSettings,
+} from '../services/accounts-admin.ts';
+import { getBackupSettings, listBackups, runBackup, saveBackupSettings } from '../services/backup.ts';
+import { RuleError } from '../services/errors.ts';
+import { importFile, previewFile, readBatchFile, reparseBatch, undoBatchWithFile } from '../services/imports.ts';
+import { LedgerService, type DraftFilter, type TxQuery } from '../services/ledger.ts';
+import { msg } from '../services/messages.ts';
+import { logger } from '../logger.ts';
+
+export interface AppConfig {
+  dataDir: string;
+  trustProxy: boolean;
+  cookieSecure: 'auto' | boolean;
+  maxUploadBytes: number;
+  publicOrigin?: string;
+}
+export interface AppDeps {
+  db: DB;
+  config: AppConfig;
+  now: () => Date;
+}
+type User = typeof users.$inferSelect;
+type Env = { Variables: { user: User; ledger: LedgerService; sessionToken?: string } };
+
+export function createApp(deps: AppDeps) {
+  const { db, config, now } = deps;
+  const limiter = new LoginLimiter();
+  const app = new Hono<Env>();
+
+  const forwarded = (c: Context, h: string) => (config.trustProxy ? c.req.header(h)?.split(',')[0].trim() : undefined);
+  const isHttps = (c: Context) => (forwarded(c, 'x-forwarded-proto') ?? new URL(c.req.url).protocol.replace(':', '')) === 'https';
+  const expectedOrigin = (c: Context) => {
+    if (config.publicOrigin) return config.publicOrigin.replace(/\/$/, '');
+    const host = forwarded(c, 'x-forwarded-host') ?? c.req.header('host') ?? new URL(c.req.url).host;
+    return `${isHttps(c) ? 'https' : 'http'}://${host}`;
+  };
+  const clientIp = (c: Context) => forwarded(c, 'x-forwarded-for') ?? (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress ?? 'local';
+
+  app.onError((err, c) => {
+    if (err instanceof RuleError) return c.json({ error: { message: err.message, ...(err.field ? { field: err.field } : {}) } }, err.status as 422);
+    if (err instanceof SyntaxError) return c.json({ error: { message: msg.badRequest } }, 400);
+    logger.error('request failed', { path: redactPath(c.req.path), error: err instanceof Error ? err.message : String(err) });
+    return c.json({ error: { message: msg.internal } }, 500);
+  });
+  app.notFound((c) => c.json({ error: { message: msg.notFound } }, 404));
+
+  app.use('*', async (c, next) => {
+    const start = Date.now();
+    await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Referrer-Policy', 'same-origin');
+    c.header('X-Frame-Options', 'DENY');
+    c.header('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    if (isHttps(c)) c.header('Strict-Transport-Security', 'max-age=31536000');
+    if (c.req.path.startsWith('/api/')) {
+      c.header('Cache-Control', 'no-store');
+      logger.info('http', { method: c.req.method, path: redactPath(c.req.path), status: c.res.status, ms: Date.now() - start });
+    }
+  });
+  // CSRF：浏览器写请求必须同源
+  app.use('/api/*', async (c, next) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
+      const site = c.req.header('sec-fetch-site');
+      const origin = c.req.header('origin');
+      if ((site && site !== 'same-origin' && site !== 'none') || (origin && origin !== expectedOrigin(c))) {
+        return c.json({ error: { message: msg.auth.csrf } }, 403);
+      }
+    }
+    await next();
+  });
+
+  const body = async <T = Record<string, unknown>>(c: Context): Promise<T> => {
+    try {
+      return (await c.req.json()) as T;
+    } catch {
+      throw new RuleError(msg.badRequest, undefined, 400);
+    }
+  };
+  const startSession = (c: Context, userId: string) => {
+    const token = createSession(db, userId, now());
+    setCookie(c, SESSION_COOKIE, token, {
+      httpOnly: true, sameSite: 'Lax', path: '/', maxAge: SESSION_DAYS * 86400,
+      secure: config.cookieSecure === 'auto' ? isHttps(c) : config.cookieSecure,
+    });
+    db.update(users).set({ lastLoginAt: now().toISOString() }).where(eq(users.id, userId)).run();
+  };
+  const me = (u: User) => ({ id: u.id, username: u.username, role: u.role, totpEnabled: u.totpEnabled, onboarded: !!u.onboardedAt });
+
+  // ───────── 首次部署与登录（无需会话） ─────────
+  app.get('/api/setup', (c) => c.json({ needsSetup: needsSetup(db) }));
+  app.post('/api/setup', async (c) => {
+    const b = await body<{ username: unknown; password: unknown }>(c);
+    // 只在还没有任何账号时可用；事务内再判断一次，避免并发创建两个管理员
+    const user = db.transaction(() => {
+      if (!needsSetup(db)) throw new RuleError(msg.auth.setupDone, undefined, 403);
+      return createAccount(db, { ...b, role: 'admin' }).user;
+    });
+    startSession(c, user.id);
+    return c.json({ ok: true, user: me(user) });
+  });
+  app.post('/api/auth/login', async (c) => {
+    const b = await body<{ username?: string; password?: string; code?: string }>(c);
+    const username = String(b.username ?? '').trim();
+    const keys = [`ip:${clientIp(c)}`, `user:${username.toLowerCase()}`];
+    const ts = now().getTime();
+    if (limiter.blocked(keys, ts)) return c.json({ error: { message: msg.auth.tooManyAttempts } }, 429);
+    const u = db.select().from(users).where(eq(users.username, username)).get();
+    if (!u || u.status !== 'active' || !verifyPassword(String(b.password ?? ''), u.passwordHash)) {
+      limiter.fail(keys, ts);
+      return c.json({ error: { message: msg.auth.wrongCredentials } }, 401);
+    }
+    if (u.totpEnabled && u.totpSecret) {
+      if (!b.code) return c.json({ error: { message: msg.auth.totpRequired }, totpRequired: true }, 401);
+      const step = verifyTotp(u.totpSecret, String(b.code), ts, u.totpLastStep);
+      if (step == null) {
+        limiter.fail(keys, ts);
+        return c.json({ error: { message: msg.auth.totpWrong }, totpRequired: true }, 401);
+      }
+      db.update(users).set({ totpLastStep: step }).where(eq(users.id, u.id)).run();
+    }
+    limiter.reset(keys);
+    startSession(c, u.id);
+    return c.json({ ok: true, user: me(u) });
+  });
+  app.post('/api/auth/logout', (c) => {
+    destroySession(db, getCookie(c, SESSION_COOKIE));
+    deleteCookie(c, SESSION_COOKIE, { path: '/' });
+    return c.json({ ok: true });
+  });
+  app.get('/api/invites/:token', (c) => c.json({ valid: inviteValid(db, c.req.param('token'), now()) }));
+  app.post('/api/invites/:token/accept', async (c) => {
+    const user = acceptInvite(db, c.req.param('token'), await body(c), now());
+    startSession(c, user.id);
+    return c.json({ ok: true, user: me(user) });
+  });
+
+  // ───────── 需要登录 ─────────
+  const authed = new Hono<Env>();
+  authed.use('*', async (c, next) => {
+    const token = getCookie(c, SESSION_COOKIE);
+    const user = lookupSession(db, token, now());
+    if (!user) return c.json({ error: { message: msg.auth.notLoggedIn } }, 401);
+    const settings = getSettings(db, user.id);
+    const ledger = ledgerOf(db, user.id);
+    c.set('user', user);
+    c.set('sessionToken', token);
+    c.set('ledger', new LedgerService(db, { ledgerId: ledger.id, userId: user.id, today: () => todayIn(settings.timezone, now()) }));
+    await next();
+  });
+  const L = (c: Context<Env>) => c.get('ledger');
+  /** 修改类接口必须带版本号（乐观并发） */
+  const versioned = async (c: Context<Env>) => {
+    const b = await body<{ changes?: Record<string, unknown>; version?: unknown }>(c);
+    if (!Number.isInteger(b.version)) throw new RuleError(msg.versionRequired, 'version');
+    return { changes: b.changes ?? {}, version: b.version as number };
+  };
+
+  authed.get('/me', (c) => {
+    const u = c.get('user');
+    return c.json({ user: me(u), settings: getSettings(db, u.id), insecure: !isHttps(c), today: L(c).today, unreadReminders: L(c).unreadReminders() });
+  });
+  authed.put('/me/settings', async (c) => c.json({ ok: true, message: t.result.settingsSaved, settings: updateSettings(db, c.get('user').id, await body(c)) }));
+  authed.put('/me/password', async (c) => {
+    const b = await body<{ current: unknown; next: unknown }>(c);
+    changePassword(db, c.get('user').id, b.current, b.next, c.get('sessionToken'));
+    return c.json({ ok: true, message: msg.auth.passwordChanged });
+  });
+  authed.post('/me/totp/setup', (c) => c.json(startTotpSetup(db, c.get('user').id)));
+  authed.post('/me/totp/enable', async (c) => {
+    enableTotp(db, c.get('user').id, (await body<{ code: unknown }>(c)).code, now());
+    return c.json({ ok: true, message: msg.auth.totpEnabled });
+  });
+  authed.post('/me/totp/disable', async (c) => {
+    disableTotp(db, c.get('user').id, (await body<{ code: unknown }>(c)).code, now());
+    return c.json({ ok: true, message: msg.auth.totpDisabled });
+  });
+  authed.post('/me/onboarded', (c) => {
+    db.update(users).set({ onboardedAt: now().toISOString() }).where(eq(users.id, c.get('user').id)).run();
+    return c.json({ ok: true });
+  });
+
+  // ───────── 管理员：只有账号信息与备份，没有任何账本内容 ─────────
+  const admin = new Hono<Env>();
+  admin.use('*', async (c, next) => {
+    if (c.get('user').role !== 'admin') return c.json({ error: { message: msg.auth.forbidden } }, 403);
+    await next();
+  });
+  admin.get('/users', (c) => c.json({ items: listAccounts(db) }));
+  admin.post('/users', async (c) => {
+    const b = await body<{ username: unknown; password: unknown; role?: 'admin' | 'user' }>(c);
+    const { user } = createAccount(db, { username: b.username, password: b.password, role: b.role === 'admin' ? 'admin' : 'user' });
+    return c.json({ ok: true, message: msg.auth.userCreated(user.username) });
+  });
+  admin.put('/users/:id', async (c) => {
+    setAccountStatus(db, c.get('user').id, c.req.param('id'), (await body<{ status: 'active' | 'disabled' }>(c)).status);
+    return c.json({ ok: true, message: msg.auth.userUpdated });
+  });
+  admin.delete('/users/:id', (c) => {
+    deleteAccount(db, c.get('user').id, c.req.param('id'), config.dataDir);
+    return c.json({ ok: true, message: msg.auth.userDeleted });
+  });
+  admin.get('/invites', (c) => c.json({ items: listInvites(db, now()) }));
+  admin.post('/invites', async (c) => c.json(createInvite(db, c.get('user').id, Number((await body<{ hours: unknown }>(c)).hours), now())));
+  admin.delete('/invites/:id', (c) => {
+    revokeInvite(db, c.req.param('id'));
+    return c.json({ ok: true });
+  });
+  admin.get('/backup', (c) => c.json({ settings: getBackupSettings(db), items: listBackups(db) }));
+  admin.put('/backup', async (c) => c.json({ ok: true, message: msg.settings.backupSaved, settings: saveBackupSettings(db, await body(c)) }));
+  admin.post('/backup/run', async (c) => {
+    const r = await runBackup(db, config.dataDir, now());
+    if (!r.ok) throw new RuleError(t.reminder.backupFailed(r.error), undefined, 500);
+    return c.json({ ok: true, message: msg.settings.backupDone(r.fileName) });
+  });
+  authed.route('/admin', admin);
+
+  // ───────── 账本（只作用于当前用户自己的账本） ─────────
+  authed.get('/overview', (c) => {
+    const l = L(c);
+    const upcoming = l.upcoming(30);
+    return c.json({
+      today: l.today, upcoming, upcomingTotal: upcoming.reduce((n, v) => n + v.expectedCNY, 0), attention: l.attention(), recentChecks: l.recentChecks(40).slice(0, 8),
+      drafts: { summary: l.draftSummary(), counts: l.draftCounts() }, month: l.monthSummary(), accounts: l.listAccounts(), netWorth: l.netWorth(),
+      subscriptionCount: l.listSubscriptions().length, costs: l.subscriptionCosts(), unreadReminders: l.unreadReminders(), empty: l.isEmpty(),
+    });
+  });
+
+  authed.get('/accounts', (c) => c.json({ items: L(c).listAccounts({ includeArchived: c.req.query('archived') === '1' }), netWorth: L(c).netWorth() }));
+  authed.post('/accounts', async (c) => c.json(L(c).addAccount(await body(c))));
+  authed.put('/accounts/:id', async (c) => {
+    const b = await versioned(c);
+    return c.json(L(c).updateAccount(c.req.param('id'), b.changes as never, b.version));
+  });
+  authed.post('/accounts/:id/archive', (c) => c.json(L(c).archiveAccount(c.req.param('id'))));
+  authed.post('/accounts/:id/unarchive', (c) => c.json(L(c).unarchiveAccount(c.req.param('id'))));
+  authed.get('/accounts/:id/calibrate', (c) => c.json(L(c).previewCalibration(c.req.param('id'), Number(c.req.query('actual') ?? 0))));
+  authed.post('/accounts/:id/calibrate', async (c) => c.json(L(c).calibrateBalance(c.req.param('id'), Number((await body<{ actual: unknown }>(c)).actual))));
+
+  const num = (v: string | undefined) => (v === undefined || v === '' ? undefined : Number(v));
+  authed.get('/transactions', (c) => {
+    const q = c.req.query();
+    const query: TxQuery = {
+      keyword: q.keyword || undefined, from: q.from || undefined, to: q.to || undefined, accountId: q.accountId || undefined, categoryId: q.categoryId || undefined,
+      merchantId: q.merchantId || undefined, min: num(q.min), max: num(q.max), kind: (q.kind as TxQuery['kind']) || undefined, limit: Math.min(num(q.limit) ?? 200, 1000), offset: num(q.offset) ?? 0,
+    };
+    const items = L(c).listTransactions(query);
+    return c.json({ items, hasMore: items.length === query.limit });
+  });
+  authed.get('/transactions/:id', (c) => {
+    const tx = L(c).getTransaction(c.req.param('id'));
+    if (!tx) return c.json({ error: { message: t.rule.txNotFound } }, 404);
+    return c.json(tx);
+  });
+  authed.post('/transactions', async (c) => c.json(L(c).addTransaction(await body(c))));
+  authed.put('/transactions/:id', async (c) => {
+    const b = await versioned(c);
+    return c.json(L(c).editTransaction(c.req.param('id'), b.changes as never, b.version));
+  });
+  authed.delete('/transactions/:id', (c) => {
+    const v = num(c.req.query('version'));
+    if (!Number.isInteger(v)) throw new RuleError(msg.versionRequired, 'version');
+    return c.json(L(c).deleteTransaction(c.req.param('id'), v));
+  });
+  authed.post('/transactions/:id/undo-auto-post', (c) => c.json(L(c).undoAutoPost(c.req.param('id'))));
+
+  authed.get('/categories', (c) => c.json({ items: L(c).listCategories() }));
+  authed.post('/categories', async (c) => c.json(L(c).addCategory(await body(c))));
+  authed.put('/categories/:id', async (c) => c.json(L(c).renameCategory(c.req.param('id'), String((await body<{ name: unknown }>(c)).name ?? ''))));
+  authed.delete('/categories/:id', (c) => c.json(L(c).deleteCategory(c.req.param('id'))));
+  authed.get('/merchants', (c) => c.json({ items: L(c).listMerchants() }));
+
+  const uploadLimit = bodyLimit({ maxSize: config.maxUploadBytes, onError: (c) => c.json({ error: { message: t.rule.uploadTooLarge } }, 413) });
+  const fileOf = async (c: Context<Env>) => {
+    const form = await c.req.parseBody();
+    const f = form.file;
+    if (!(f instanceof File)) throw new RuleError(t.rule.unsupportedFile, 'file');
+    if (f.size > config.maxUploadBytes) throw new RuleError(t.rule.uploadTooLarge, 'file', 413);
+    return { name: f.name || 'bill', bytes: new Uint8Array(await f.arrayBuffer()) };
+  };
+  authed.post('/imports/preview', uploadLimit, async (c) => c.json(previewFile(L(c), (await fileOf(c)).bytes)));
+  authed.post('/imports', uploadLimit, async (c) => {
+    const f = await fileOf(c);
+    return c.json(importFile(L(c), config.dataDir, f.name, f.bytes));
+  });
+  authed.get('/imports', (c) => c.json({ items: L(c).listBatches().map(({ filePath, ...b }) => ({ ...b, hasFile: !!filePath })) }));
+  authed.get('/imports/:id/file', (c) => {
+    const { batch, bytes } = readBatchFile(L(c), config.dataDir, c.req.param('id'));
+    c.header('Content-Type', 'application/octet-stream');
+    c.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(batch.fileName)}`);
+    return c.body(new Uint8Array(bytes));
+  });
+  authed.post('/imports/:id/reparse', (c) => c.json(reparseBatch(L(c), config.dataDir, c.req.param('id'))));
+  authed.post('/imports/:id/undo', (c) => c.json(undoBatchWithFile(L(c), config.dataDir, c.req.param('id'))));
+
+  authed.get('/drafts', (c) => {
+    const filter = (['all', 'problems', 'import', 'ai'].includes(c.req.query('filter') ?? '') ? c.req.query('filter') : 'all') as DraftFilter;
+    const l = L(c);
+    return c.json({ items: l.listDrafts(filter), counts: l.draftCounts(), summary: l.draftSummary(), unmapped: l.unmappedPayMethods() });
+  });
+  authed.put('/drafts/:id', async (c) => c.json(L(c).updateDraft(c.req.param('id'), await body(c))));
+  authed.post('/drafts/confirm-all', (c) => c.json(L(c).confirmAllClean()));
+  authed.post('/drafts/:id/confirm', async (c) => {
+    const r = L(c).confirmDraft(c.req.param('id'), ((await body<{ edits?: Record<string, unknown> }>(c)).edits ?? {}) as never);
+    return c.json(r, r.ok ? 200 : 409);
+  });
+  authed.post('/drafts/:id/discard', (c) => c.json(L(c).discardDraft(c.req.param('id'))));
+  authed.post('/drafts/:id/duplicate', async (c) => c.json(L(c).resolveDuplicate(c.req.param('id'), (await body<{ decision: 'keep' | 'discard' }>(c)).decision === 'discard' ? 'discard' : 'keep')));
+  authed.post('/drafts/:id/refresh', (c) => c.json(L(c).refreshProposal(c.req.param('id'))));
+  authed.get('/pay-methods', (c) => c.json({ items: L(c).listPayMethodMaps() }));
+  authed.post('/pay-methods', async (c) => {
+    const b = await body<{ platform: 'alipay' | 'wechat'; raw: string; accountId: string }>(c);
+    if (b.platform !== 'alipay' && b.platform !== 'wechat') throw new RuleError(msg.badRequest, 'platform');
+    return c.json(L(c).mapPayMethod(b.platform, String(b.raw ?? ''), String(b.accountId ?? '')));
+  });
+
+  authed.get('/subscriptions', (c) => c.json({ items: L(c).listSubscriptions({ includeCancelled: c.req.query('cancelled') === '1' }), costs: L(c).subscriptionCosts() }));
+  authed.post('/subscriptions', async (c) => c.json(L(c).addSubscription(await body(c))));
+  authed.get('/subscriptions/:id', (c) => {
+    const d = L(c).subscriptionDetail(c.req.param('id'));
+    if (!d) return c.json({ error: { message: t.rule.subscriptionNotFound } }, 404);
+    return c.json(d);
+  });
+  authed.put('/subscriptions/:id', async (c) => {
+    const b = await versioned(c);
+    return c.json(L(c).updateSubscription(c.req.param('id'), b.changes as never, b.version));
+  });
+  authed.post('/subscriptions/:id/status', async (c) => {
+    const s = (await body<{ status: string }>(c)).status;
+    if (!['active', 'no-renew', 'cancelled'].includes(s)) throw new RuleError(msg.badRequest, 'status');
+    return c.json(L(c).setSubscriptionStatus(c.req.param('id'), s as 'active'));
+  });
+  authed.post('/subscriptions/:id/update-price', (c) => c.json(L(c).updatePriceFromActual(c.req.param('id'))));
+  authed.post('/periods/:id/skip', (c) => c.json(L(c).skipPeriod(c.req.param('id'))));
+  authed.post('/periods/:id/unskip', (c) => c.json(L(c).unskipPeriod(c.req.param('id'))));
+  authed.get('/periods/:id/candidates', (c) => c.json({ items: L(c).linkCandidates(c.req.param('id')) }));
+  authed.post('/periods/:id/link', async (c) => c.json(L(c).linkPeriod(c.req.param('id'), String((await body<{ txId: unknown }>(c)).txId ?? ''))));
+  authed.post('/periods/:id/unlink', (c) => c.json(L(c).unlinkPeriod(c.req.param('id'))));
+
+  authed.get('/stats/month', (c) => c.json(L(c).monthSummary(c.req.query('ym') || undefined)));
+  authed.get('/fx', (c) => {
+    const l = L(c);
+    const date = c.req.query('date') || l.today;
+    return c.json({ date, rates: (['USD', 'JPY'] as const).map((cur) => ({ currency: cur, ...l.convertToCNY(100, cur, date), value: undefined })), overrides: l.listManualRates() });
+  });
+  authed.put('/fx', async (c) => {
+    const b = await body<{ date: string; currency: 'USD' | 'JPY'; rate: number }>(c);
+    return c.json(L(c).setManualRate(b.date, b.currency, Number(b.rate)));
+  });
+  authed.delete('/fx/:currency/:date', (c) => c.json(L(c).deleteManualRate(c.req.param('date'), c.req.param('currency') as 'USD')));
+
+  authed.get('/reminders', (c) => c.json({ items: L(c).listReminders(), unread: L(c).unreadReminders() }));
+  authed.post('/reminders/read-all', (c) => {
+    L(c).markReminderRead('all');
+    return c.json({ ok: true });
+  });
+  authed.post('/reminders/:id/read', (c) => {
+    L(c).markReminderRead(c.req.param('id'));
+    return c.json({ ok: true });
+  });
+
+  authed.get('/export/json', (c) => {
+    c.header('Content-Disposition', `attachment; filename="billing-export-${L(c).today}.json"`);
+    return c.json(L(c).exportAll());
+  });
+  authed.post('/export/restore', bodyLimit({ maxSize: 50 * 1024 * 1024 }), async (c) => c.json(L(c).restoreAll(await body(c))));
+  authed.get('/export/transactions.csv', (c) => {
+    c.header('Content-Type', 'text/csv; charset=utf-8');
+    c.header('Content-Disposition', `attachment; filename="transactions-${L(c).today}.csv"`);
+    return c.body(L(c).exportCsv());
+  });
+
+  app.route('/api', authed);
+  return app;
+}
+
+/** 日志里不记录邀请令牌等敏感路径片段 */
+export const redactPath = (p: string) => p.replace(/(\/invites\/)[^/]+/, '$1***');

@@ -14,12 +14,12 @@ This directory contains guidelines for frontend development. Fill in each file w
 
 | Guide | Description | Status |
 |-------|-------------|--------|
-| [Directory Structure](./directory-structure.md) | Module organization and file layout | To fill |
-| [Component Guidelines](./component-guidelines.md) | Component patterns, props, composition | To fill |
-| [Design System](./design-system.md) | Color roles, type scale, spacing, key component looks | To fill |
+| [Directory Structure](./directory-structure.md) | Module organization and file layout | Filled (P1) |
+| [Component Guidelines](./component-guidelines.md) | Component patterns, props, composition | Filled (P1) |
+| [Design System](./design-system.md) | Color roles, type scale, spacing, key component looks | Filled (P1) |
 | [Hook Guidelines](./hook-guidelines.md) | Custom hooks, data fetching patterns | To fill |
-| [State Management](./state-management.md) | Local state, global state, server state | To fill |
-| [Quality Guidelines](./quality-guidelines.md) | Code standards, forbidden patterns | To fill |
+| [State Management](./state-management.md) | Local state, global state, server state | Filled (P1) |
+| [Quality Guidelines](./quality-guidelines.md) | Code standards, forbidden patterns | Filled (P1) |
 | [Type Safety](./type-safety.md) | Type patterns, validation | To fill |
 
 ---
@@ -37,4 +37,4 @@ The goal is to help AI assistants and new team members understand how YOUR proje
 
 ---
 
-**Language**: All documentation should be written in **English**.
+**Language**: 本项目规范用简体中文书写（用户全局规则）。

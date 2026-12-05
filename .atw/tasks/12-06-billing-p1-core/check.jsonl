@@ -1,0 +1,11 @@
+{"file": ".atw/tasks/12-05-billing-subscriptions/prd.md", "reason": "父任务需求规格：P1 用户故事、实现决策、关键业务规则与 P1 验收标准的唯一来源"}
+{"file": ".atw/spec/backend/index.md", "reason": "后端分层规范入口（API、数据库、错误处理等）"}
+{"file": ".atw/spec/frontend/index.md", "reason": "前端分层规范入口"}
+{"file": ".atw/spec/frontend/design-system.md", "reason": "已确认原型得出的设计规范：颜色用途、字号、圆角、动效、顶部胶囊导航"}
+{"file": ".atw/spec/guides/index.md", "reason": "跨层思考指南入口"}
+{"file": ".atw/tasks/12-05-billing-subscriptions/ui-direction.md", "reason": "选定视觉方向、修订记录与视觉基线表，界面验收对照"}
+{"file": "PRODUCT.md", "reason": "产品事实、用户、定位与产品原则"}
+{"file": ".atw/tasks/12-05-billing-subscriptions/research/ezbookkeeping-parsers.md", "reason": "支付宝/微信账单格式、字段与解析规则调研"}
+{"file": ".atw/tasks/12-05-billing-subscriptions/research/competitors.md", "reason": "同类产品的数据模型与订阅核对设计参考"}
+{"file": ".atw/tasks/12-05-billing-subscriptions/research/ui-component-libraries.md", "reason": "shadcn/ui、Animate UI、beUI 的依赖、组合方式与风险"}
+{"file": ".atw/tasks/12-05-billing-subscriptions/references/prototype/src/billing-logic.prototype.js", "reason": "原型中验证过的业务规则参考实现与 6 个验收场景"}

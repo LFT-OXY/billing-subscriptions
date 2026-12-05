@@ -1,59 +1,25 @@
-# Component Guidelines
+# 组件约定
 
-> How components are built in this project.
+## Convention: 先用共用组件
 
----
+| 要做的 | 用 |
+|---|---|
+| 页面大标题 + 副标题 + 右侧主操作 | `PageHeader` |
+| 白色大圆角卡片 | `Card`（`.card`），卡片里不再套卡片；分组用细分隔线 `border-t border-sep` |
+| 状态（扣费期、订阅、批次） | `StatusTag` / `PeriodTag`：图标 + 文字 + 对应 `*-soft` 底色；状态不只靠颜色 |
+| 金额 | `Money`（tabular-nums；`rolling` 只用于值真实变化时的滚动） |
+| 订阅图标 | `SubIcon`（接近品牌的底色 + 首字，不用 logo；`layoutId` 用于钱包卡片 → 详情的共享元素） |
+| 取数区域的四种状态 | `SkeletonRows`（加载）、`EmptyState`（一句说明 + 一个操作）、`ErrorState`（原因 + 重试）、正常 |
+| 表单字段 | `Field`（label、必填标记、`error` 显示在字段下方、`hint`），下拉用 `Select`（原生下拉，手机走系统选择器） |
+| 危险操作二次确认 | `ConfirmDialog`（删除、退订、撤销导入、删除分类、删除手动汇率） |
+| 分段切换 | `Segmented` |
 
-## Overview
+## Convention: 表单错误显示在字段旁
 
-<!--
-Document your project's component conventions here.
+接口返回 `{ error: { message, field } }` 时，页面把 `field` 映射到对应 `Field` 的 `error`；没有 field 的错误走轻提示。字段名与接口一致（`amount`、`toAccountId`、`toAmount`、`cycleEvery`…）。
 
-Questions to answer:
-- What component patterns do you use?
-- How are props defined?
-- How do you handle composition?
-- What accessibility standards apply?
--->
+## Convention: 动效
 
-(To be filled by the team)
-
----
-
-## Component Structure
-
-<!-- Standard structure of a component file -->
-
-(To be filled by the team)
-
----
-
-## Props Conventions
-
-<!-- How props should be defined and typed -->
-
-(To be filled by the team)
-
----
-
-## Styling Patterns
-
-<!-- How styles are applied (CSS modules, styled-components, Tailwind, etc.) -->
-
-(To be filled by the team)
-
----
-
-## Accessibility
-
-<!-- A11y requirements and patterns -->
-
-(To be filled by the team)
-
----
-
-## Common Mistakes
-
-<!-- Component-related mistakes your team has made -->
-
-(To be filled by the team)
+- 时长 160 / 240 / 320ms，曲线 `--ease-out`；只改 transform / opacity；不阻塞点击。
+- 已有：导航高亮滑动（layoutId）、页面切换轻微淡入、弹出层弹性进入（Animate UI）、钱包扇形展开、数字滚动（`useRolling`）、确认草稿后飞向「交易」并轻跳（`lib/fly.ts`）、首次进入总览的一次出场。
+- 「减少动态效果」：`html.rm`（应用内开关）或系统设置时，CSS 动效降为 1ms，motion 用 `MotionConfig reducedMotion="always"`；`fly.ts` 与 `useRolling` 自己检查并直接到位。

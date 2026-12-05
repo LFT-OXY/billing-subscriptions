@@ -19,7 +19,7 @@ Questions to answer:
 
 - 视觉方向：**Apple 原生质感**（2026-12-05 经 impeccable 决策页选定）；数值来源：用户 2026-12-06 点头的完整原型（ATW 任务 `12-05-billing-subscriptions`，视觉基线见该任务 `ui-direction.md` 第 5 节，原型源码副本在 `references/prototype/src/index.html`）。
 - 组件底座：shadcn/ui（Base UI 底层）+ Tailwind v4；动效层 Animate UI（motion 锁 `^14`）；beUI 只挑展示型组件（数字滚动、迷你趋势线等），弹层类一律用 shadcn + Animate UI。
-- 令牌落地：下面的颜色、圆角、阴影、时长以 CSS 变量定义，作为 shadcn 主题变量的唯一来源；浅色写在 `:root`，深色写在 `[data-theme="dark"]`（或 `.dark`），「跟随系统」按 `prefers-color-scheme` 切换。正式代码中的变量与共用组件由切工单时排在最前的打地基工单（design-foundation）建立，本文件只记规则。
+- 令牌落地：`src/index.css`。浅色写在 `:root`，深色写在 `.dark`（「跟随系统」时由 `useApplyTheme()` 按 `prefers-color-scheme` 加上 `.dark`）；shadcn 主题变量（`--primary`、`--border`…）映射到这些令牌，Tailwind 颜色名为 `bg-card`、`text-text-2`、`bg-warn-soft`、`text-accent-text` 等。共用组件见 `component-guidelines.md`。
 - 主题三种都要：浅色、深色、跟随系统。
 
 ---
@@ -40,12 +40,15 @@ Questions to answer:
 | `--fill` | rgba(118,118,128,.12) | rgba(118,118,128,.24) | 次级按钮底、分段控件底 |
 | `--glass` | rgba(244,244,249,.72) | rgba(28,28,30,.74) | 毛玻璃（顶部胶囊、底部标签栏、弹出层）；不支持 `backdrop-filter` 时用 `--glass-solid`（#F4F4F9 / #1C1C1E） |
 | `--accent` | #0A84FF | #0A84FF | 唯一操作色：主按钮、选中、链接、当前导航高亮、草稿箱角标 |
-| `--accent-text` | #0062CC | #4DA3FF | 蓝色用作正文文字时（保证对比度） |
+| `--accent-text` | #0062CC | #8CC6FF | 蓝色用作正文文字时（保证对比度） |
 | `--warn` / `--warn-text` | #FF9F0A / #9A5600 | #FF9F0A / #FFB340 | 宽限期、金额变化、试用转正、疑似重复等「需要看一下」 |
-| `--danger` / `--danger-text` | #FF453A / #C4251A | #FF453A / #FF6961 | **只用于**可能漏扣与危险操作（删除、退订） |
+| `--danger` / `--danger-text` | #FF453A / #C4251A | #FF453A / #FF8A80 | **只用于**可能漏扣与危险操作（删除、退订） |
 | `--ok` / `--ok-text` | #30D158 / #1B7A38 | #30D158 / #30D158 | **只用于**已对上、已入账等成功状态 |
 
 - 状态色各配一个 `*-soft` 底色（12–22% 透明度）做标签和横幅底。
+- `--accent-strong` #0071E3（浅深相同）：**只用于小号白字压在蓝底上**的地方（草稿箱角标、提醒角标、引导步骤圆点），因为 #0A84FF 上的 12px 白字只有 3.65:1；白字压 #0071E3 为 4.6:1。2026-12-06 P1 取证时加。
+- 深色下用作文字的两个颜色比原表提亮一档：`--accent-text` #8CC6FF（原 #4DA3FF）、`--danger-text` #FF8A80（原 #FF6961）。原值在 `*-soft` 底叠在 `--wcard` 上时，13px 标签只有 3.5–4.2:1；提亮后达到 4.5:1。填充与图标仍用 `--accent` / `--danger` 原值。
+- 错误与失败：**表单字段报错、操作被拒、加载失败、备份失败都用 `--warn`（橙）**，必填星号用 `--text-2`；红色只留给「可能漏扣」状态与危险操作按钮（删除、退订、丢弃、撤销导入）。由 `tests/conventions.test.ts` 检查。
 - 支出金额用 `--text`，不用红色；收入、退款可用 `+` 号区分，不靠红绿。不得出现炒股式满屏红绿。
 - 状态不能只靠颜色表达，必须同时有文字或图标。
 
@@ -116,5 +119,6 @@ Questions to answer:
 
 - 用左侧侧栏做主导航：用户明确认为像后台管理系统（2026-12-05），已改为顶部悬浮胶囊。
 - 把红色用于支出或草稿角标：红色只留给可能漏扣和危险操作。
-- 到处使用毛玻璃：只用于顶部胶囊、底部标签栏和弹出层。
+- 到处使用毛玻璃：只用于顶部胶囊、底部标签栏和弹出层（含对话框、下拉菜单、轻提示）；手机顶栏滚动后变毛玻璃，来自已点头的原型说明（PROTOTYPE-NOTES「手机」一节）。
+- 把表单报错、失败提示做成红色（P1 评审）：改用 `--warn`。
 - 动效阻塞操作或忽略「减少动态效果」。

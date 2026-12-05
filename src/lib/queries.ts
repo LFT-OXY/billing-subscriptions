@@ -1,0 +1,35 @@
+import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { api, ApiError, type Result } from './api';
+import { toast } from './toast';
+import type { Account, Batch, Category, Draft, DraftCounts, DraftSummary, Me, Merchant, Overview, Reminder, Subscription, SubscriptionDetail, Tx } from './types';
+
+export const useMe = () => useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/api/me'), retry: false, staleTime: 30_000 });
+export const useOverview = () => useQuery({ queryKey: ['ledger', 'overview'], queryFn: () => api.get<Overview>('/api/overview') });
+export const useAccounts = (archived = false) => useQuery({ queryKey: ['ledger', 'accounts', archived], queryFn: () => api.get<{ items: Account[]; netWorth: number }>(`/api/accounts${archived ? '?archived=1' : ''}`) });
+export const useCategories = () => useQuery({ queryKey: ['ledger', 'categories'], queryFn: () => api.get<{ items: Category[] }>('/api/categories'), staleTime: 60_000 });
+export const useMerchants = () => useQuery({ queryKey: ['ledger', 'merchants'], queryFn: () => api.get<{ items: Merchant[] }>('/api/merchants'), staleTime: 60_000 });
+export const useSubscriptions = (cancelled = false) => useQuery({ queryKey: ['ledger', 'subs', cancelled], queryFn: () => api.get<{ items: Subscription[]; costs: { count: number; monthlyCNY: number; yearlyCNY: number } }>(`/api/subscriptions${cancelled ? '?cancelled=1' : ''}`) });
+export const useSubscription = (id: string) => useQuery({ queryKey: ['ledger', 'sub', id], queryFn: () => api.get<SubscriptionDetail>(`/api/subscriptions/${id}`), retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 2 });
+export const useDrafts = (filter: string) => useQuery({ queryKey: ['ledger', 'drafts', filter], queryFn: () => api.get<{ items: Draft[]; counts: DraftCounts; summary: DraftSummary; unmapped: { platform: string; raw: string; count: number }[] }>(`/api/drafts?filter=${filter}`) });
+export const useTransactions = (qs: string) => useQuery({ queryKey: ['ledger', 'tx', qs], queryFn: () => api.get<{ items: Tx[]; hasMore: boolean }>(`/api/transactions?${qs}`) });
+export const useBatches = () => useQuery({ queryKey: ['ledger', 'batches'], queryFn: () => api.get<{ items: Batch[] }>('/api/imports') });
+export const useReminders = () => useQuery({ queryKey: ['ledger', 'reminders'], queryFn: () => api.get<{ items: Reminder[]; unread: number }>('/api/reminders'), refetchInterval: 5 * 60_000 });
+
+/** 账本写操作：成功提示 message，并刷新账本相关数据；被拒绝的显示原因 */
+export function useLedgerAction<V>(fn: (v: V) => Promise<Result<unknown> | { ok?: boolean; message?: string }>, opts: { invalidate?: QueryKey[]; silent?: boolean; onDone?: (r: Result<unknown>) => void } = {}) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (r) => {
+      const res = r as Result<unknown>;
+      if (!opts.silent && res?.message) toast(res.message, res.ok === false ? 'warning' : 'success');
+      void qc.invalidateQueries({ queryKey: ['ledger'] });
+      for (const k of opts.invalidate ?? []) void qc.invalidateQueries({ queryKey: k });
+      opts.onDone?.(res);
+    },
+    onError: (e) => {
+      toast(e instanceof Error ? e.message : String(e), 'warning');
+      if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: ['ledger'] });
+    },
+  });
+}

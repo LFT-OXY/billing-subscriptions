@@ -3,7 +3,7 @@
   "name": "billing-subscriptions",
   "title": "账单订阅（billing-subscriptions）产品规划",
   "description": "自部署多用户个人记账与订阅管理：调研、方向、分阶段规划",
-  "status": "discover",
+  "status": "specify",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -18,7 +18,11 @@
   "commit": null,
   "pr_url": null,
   "subtasks": [],
-  "children": [],
+  "children": [
+    "12-06-billing-p1-core",
+    "12-06-billing-p2-reports",
+    "12-06-billing-p3-mcp-notify"
+  ],
   "parent": null,
   "relatedFiles": [],
   "notes": "",

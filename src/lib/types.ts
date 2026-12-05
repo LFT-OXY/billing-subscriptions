@@ -1,0 +1,66 @@
+import type { Currency } from './i18n';
+
+export type Tone = 'neutral' | 'accent' | 'warning' | 'danger' | 'success';
+export interface Me {
+  user: { id: string; username: string; role: 'admin' | 'user'; totpEnabled: boolean; onboarded: boolean };
+  settings: { timezone: string; theme: 'light' | 'dark' | 'system'; reduceMotion: boolean };
+  insecure: boolean;
+  today: string;
+  unreadReminders: number;
+}
+export interface Account {
+  id: string; name: string; type: 'cash' | 'debit' | 'credit' | 'credit_line' | 'platform'; currency: Currency; openingBalance: number; openingDate: string;
+  last4: string | null; repaymentDay: number | null; noBillImport: boolean; archived: boolean; balance: number; balanceCNY: number; typeLabel: string; version: number; lastCalibratedOn: string | null;
+}
+export interface PeriodView {
+  id: string; subscriptionId: string; name: string; icon: string; due: string; expected: number; currency: Currency; expectedCNY: number; fxFallback: boolean; accountName: string;
+  state: 'scheduled' | 'paid' | 'skipped' | 'trial'; matchedTxId: string | null; actual: number | null; matchedBy: 'auto' | 'manual' | 'auto-post' | null;
+  status: 'trial' | 'skipped' | 'changed' | 'matched' | 'upcoming' | 'due' | 'grace' | 'missed'; label: string; tone: Tone; daysUntil?: number; daysLate?: number; convertsFromTrial?: boolean;
+  priceChange: { id: string; fromAmount: number; toAmount: number; applied: boolean } | null;
+}
+export interface Subscription {
+  id: string; name: string; icon: string; amount: number; currency: Currency; accountId: string; accountName: string; cycle: { unit: 'day' | 'week' | 'month' | 'year'; every: number };
+  startDate: string; trialEnd: string | null; trialAmount: number; status: 'active' | 'no-renew' | 'cancelled'; endsOn: string | null; keywords: string[]; categoryId: string | null;
+  tolerancePct: number; earlyDays: number; lateDays: number; graceDays: number; remindDays: number; note: string; version: number;
+  cycleLabel: string; priceLabel: string; monthlyCNY: number; yearlyCNY: number; next: PeriodView | null; statusLabel: string;
+}
+export interface SubscriptionDetail extends Subscription {
+  periods: PeriodView[];
+  priceChanges: { id: string; fromAmount: number; toAmount: number; onDate: string; applied: boolean; kind: 'detected' | 'manual' }[];
+}
+export interface Tx {
+  id: string; kind: 'expense' | 'income' | 'transfer' | 'refund' | 'adjustment'; date: string; time: string | null; amount: number; currency: Currency; accountId: string;
+  toAccountId: string | null; toAmount: number | null; toCurrency: Currency | null; originalAmount: number | null; originalCurrency: Currency | null; merchantId: string | null; merchantName: string;
+  categoryId: string | null; note: string; source: string; platform: string | null; platformTxId: string | null; merchantOrderId: string | null; counterparty: string | null; payMethodRaw: string | null;
+  statusRaw: string | null; version: number; kindLabel: string; sourceLabel: string; accountName: string; toAccountName: string | null; categoryLabel: string; amountCNY: number; fxFallback: boolean;
+  subscriptionName: string | null; subscriptionId: string | null; refundOfTx: { id: string; date: string; merchantName: string; amount: number } | null;
+}
+export interface Blocker { code: string; message: string }
+export interface Draft {
+  id: string; kind: 'transaction' | 'subscription' | 'modify' | 'delete'; source: 'alipay' | 'wechat' | 'ai' | 'manual'; batchId: string | null; createdAt: string;
+  flags: { unmappedPayMethod?: string; unmappedCounterpart?: string; suspectedDuplicateOf?: string; duplicateResolved?: boolean; unknownMerchant?: string; refundCandidate?: string; refundUnlinked?: boolean; conflict?: { currentVersion?: number; deleted?: boolean }; needsManual?: string };
+  payload: {
+    kind: Tx['kind']; date: string; time: string | null; amount: number; currency: Currency; accountId: string | null; toAccountId?: string | null; merchantId: string | null; merchantName: string;
+    categoryId: string | null; note: string; platform?: string | null; payMethodRaw?: string | null; counterpartRaw?: string | null;
+    targetId?: string; targetVersion?: number; before?: Record<string, unknown>; after?: Record<string, unknown>; reason?: string; name?: string; cycle?: { unit: string; every: number }; startDate?: string;
+  };
+  title: string; sourceLabel: string; blockers: Blocker[]; accountName: string | null; toAccountName: string | null; categoryLabel: string | null; target: Tx | null;
+  refundTarget: { id: string; date: string; merchantName: string; amount: number } | null;
+  duplicateOf: { id: string; date: string; merchantName: string; amount: number; currency: Currency; source: string; sourceLabel: string } | null;
+}
+export interface DraftSummary {
+  total: number; alipay: number; wechat: number; ai: number; suspectedDuplicate: number; refund: number; unknownMerchant: number; unmapped: number; proposals: number; conflicts: number; clean: number;
+}
+export interface DraftCounts { all: number; problems: number; import: number; ai: number }
+export interface MonthSummary { month: string; expense: number; grossExpense: number; refund: number; income: number; adjustment: number; subscription: number; fxFallback: boolean; byCategory: { name: string; value: number }[] }
+export interface Overview {
+  today: string; upcoming: PeriodView[]; upcomingTotal: number; attention: PeriodView[]; recentChecks: PeriodView[]; drafts: { summary: DraftSummary; counts: DraftCounts };
+  month: MonthSummary; accounts: Account[]; netWorth: number; subscriptionCount: number; costs: { count: number; monthlyCNY: number; yearlyCNY: number }; unreadReminders: number; empty: boolean;
+}
+export interface Category { id: string; name: string; parentId: string | null; kind: 'expense' | 'income'; sort: number; builtinKey: string | null }
+export interface Merchant { id: string; name: string; categoryId: string | null; aliases: string[] }
+export interface Batch {
+  id: string; platform: string; format: string; fileName: string; rowCount: number; draftCount: number; skippedClosed: number; skippedDuplicate: number; needsManual: number;
+  status: 'active' | 'undone'; importedAt: string; undoneAt: string | null; platformLabel: string; formatLabel: string; confirmed: number; pending: number; hasFile: boolean;
+}
+export interface Reminder { id: string; kind: string; title: string; link: string | null; tone: Tone; createdAt: string; readAt: string | null }

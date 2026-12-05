@@ -1,0 +1,16 @@
+# 示例：放在反向代理（Caddy、Nginx、Traefik）后面，以 HTTPS 对外。
+services:
+  billing:
+    image: billing-subscriptions:latest
+    build: .
+    restart: unless-stopped
+    environment:
+      TRUST_PROXY: "true"            # 信任反向代理的 X-Forwarded-*（只在确实有代理时打开）
+      # PUBLIC_ORIGIN: "https://bills.example.com"   # 对外地址；不填则按请求推断
+      TZ: Asia/Shanghai
+    volumes:
+      - billing-data:/data
+    ports:
+      - "127.0.0.1:8787:8787"        # 只给本机的反向代理访问
+volumes:
+  billing-data:

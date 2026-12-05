@@ -1,0 +1,153 @@
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏
+import iconv from 'iconv-lite';
+import { expect, test, type Page } from '@playwright/test';
+
+test.describe.configure({ mode: 'serial' });
+const ADMIN = { username: 'admin', password: 'admin password 123' };
+
+async function login(page: Page) {
+  await page.goto('/login');
+  await page.getByLabel('用户名').fill(ADMIN.username);
+  await page.getByLabel('密码', { exact: true }).fill(ADMIN.password);
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page.getByRole('heading', { name: '总览' })).toBeVisible();
+}
+
+test('首次部署：创建管理员，看到首次使用引导，跳过后各区块是空状态', async ({ page }) => {
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/setup$/);
+  await page.getByLabel('用户名').fill(ADMIN.username);
+  await page.getByLabel('密码', { exact: true }).fill(ADMIN.password);
+  await page.getByRole('button', { name: '创建管理员并进入' }).click();
+  await expect(page.getByRole('heading', { name: '欢迎使用账单订阅' })).toBeVisible();
+  await page.getByRole('button', { name: '先随便看看' }).click();
+  await expect(page.getByText('还没有订阅')).toBeVisible();
+  await expect(page.getByText('草稿箱是空的，导入的账单会先放在这里')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '欢迎使用账单订阅' })).toHaveCount(0);
+});
+
+test('记一笔：金额为 0 被拒绝并在字段旁提示；保存后出现在交易里', async ({ page }) => {
+  await login(page);
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: '添加账户' }).first().click();
+  await page.getByLabel('名称').fill('支付宝余额');
+  await page.getByLabel('类型').selectOption('platform');
+  await page.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByText('已添加账户：支付宝余额')).toBeVisible();
+
+  await page.getByRole('button', { name: '记一笔' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('金额').fill('0');
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(dialog.getByRole('alert').filter({ hasText: '金额要大于 0' })).toBeVisible();
+  await dialog.getByLabel('金额').fill('32');
+  await dialog.getByLabel('商户').fill('美团外卖');
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByText('已记一笔支出：美团外卖 ¥32.00')).toBeVisible();
+  await page.goto('/transactions');
+  await expect(page.getByRole('button', { name: /美团外卖/ })).toBeVisible();
+});
+
+test('导入账单：预览 → 导入 → 对应付款方式 → 选分类确认（新建商户）→ 批量确认 → 撤销', async ({ page }) => {
+  await login(page);
+  const csv = iconv.encode([
+    '------------------------支付宝（中国）网络技术有限公司  电子客户回单------------------------',
+    '交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,',
+    '2026-12-04 19:42:10,餐饮美食,盒马,x,晚饭,支出,86.40,余额,交易成功,2026120422001400901\t,T1\t,,',
+    '2026-12-03 12:00:00,餐饮美食,瑞幸咖啡,x,拿铁,支出,13.90,余额,交易成功,2026120322001400902\t,T2\t,,',
+    '2026-12-02 10:00:00,充值缴费,一卡通充值,/,一卡通,支出,50.00,余额,交易关闭,2026120222001400903\t,\t,,',
+  ].join('\r\n'), 'gb18030');
+  await page.goto('/import');
+  await page.locator('input[type=file]').setInputFiles({ name: '支付宝交易明细.csv', mimeType: 'text/csv', buffer: csv });
+  await expect(page.getByText('识别为 支付宝 · 支付宝 App CSV')).toBeVisible();
+  await expect(page.locator('dl').getByText('将进入草稿箱').locator('..')).toContainText('2');
+  await expect(page.locator('dl').getByText('交易关闭，跳过').locator('..')).toContainText('1');
+  await page.getByRole('button', { name: '导入 2 条到草稿箱' }).click();
+  await expect(page.getByText(/已导入「支付宝交易明细.csv」：2 条进入草稿箱，跳过 1 笔交易关闭/)).toBeVisible();
+  await page.getByRole('combobox').first().selectOption({ label: '支付宝余额' });
+  await expect(page.getByText(/已记住：支付宝「余额」→ 支付宝余额/)).toBeVisible();
+
+  await page.goto('/drafts');
+  // 两条都是未知商户：先选分类才能确认
+  await expect(page.getByText('未知商户：先选一个分类').first()).toBeVisible();
+  await page.getByRole('combobox', { name: '分类' }).first().selectOption({ label: '买菜' });
+  await page.getByRole('button', { name: '确认入账' }).first().click();
+  await expect(page.getByText(/已入账：盒马 −¥86.40，已新建商户「盒马」/)).toBeVisible();
+
+  // 第二份账单里的盒马已是已知商户、付款方式已记住：可以批量确认；瑞幸仍要单独处理
+  const csv2 = iconv.encode([
+    '交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,',
+    '2026-12-05 18:00:00,餐饮美食,盒马,x,水果,支出,42.00,余额,交易成功,2026120522001400904\t,T4\t,,',
+  ].join('\r\n'), 'gb18030');
+  await page.goto('/import');
+  await page.locator('input[type=file]').setInputFiles({ name: '支付宝交易明细-2.csv', mimeType: 'text/csv', buffer: csv2 });
+  await page.getByRole('button', { name: '导入 1 条到草稿箱' }).click();
+  await expect(page.getByText(/已导入「支付宝交易明细-2.csv」：1 条进入草稿箱/)).toBeVisible();
+  await page.goto('/drafts');
+  await page.getByRole('button', { name: /批量确认 1 条没问题的/ }).click();
+  await expect(page.getByText('批量确认 1 条；1 条有问题要单独处理，仍在草稿箱')).toBeVisible();
+
+  await page.goto('/import');
+  await page.getByRole('listitem').filter({ hasText: '支付宝交易明细.csv' }).getByRole('button', { name: '撤销' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '撤销' }).click();
+  await expect(page.getByText(/已撤销「支付宝交易明细.csv」：删除 1 笔交易、丢弃 1 条草稿/)).toBeVisible();
+});
+
+test('订阅核对：过了扣费日没对上显示「可能漏扣」，手动关联一笔交易后变为「已手动关联」', async ({ page }) => {
+  await login(page);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const shift = (n: number) => { const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  await page.goto('/subscriptions');
+  await page.getByRole('button', { name: '添加订阅' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('名称').fill('iCloud+ 200GB');
+  await dialog.locator('#sf-amount').fill('21');
+  await dialog.getByLabel('首次扣费日').fill(shift(-10));
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByText('已添加订阅：iCloud+ 200GB')).toBeVisible();
+
+  await page.goto('/');
+  await expect(page.getByText('可能漏扣，已过 10 天').first()).toBeVisible();
+
+  // 记一笔名字对不上关键词的支出，再手动关联
+  await page.getByRole('button', { name: '记一笔' }).click();
+  const qa = page.getByRole('dialog');
+  await qa.getByLabel('金额').fill('21');
+  await qa.getByLabel('商户').fill('苹果服务');
+  await qa.getByLabel('日期').fill(shift(-9));
+  await qa.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByText(/已记一笔支出：苹果服务/)).toBeVisible();
+
+  await page.goto('/subscriptions');
+  await page.getByRole('link', { name: /iCloud\+ 200GB/ }).click();
+  await page.getByRole('button', { name: '关联交易' }).last().click();
+  await page.getByRole('dialog').getByRole('button', { name: /苹果服务/ }).click();
+  await expect(page.getByText(/已手动关联：iCloud\+ 200GB/)).toBeVisible();
+  await expect(page.getByText('已手动关联', { exact: true })).toBeVisible();
+});
+
+test('桌面顶部胶囊：向下滚动后收缩，页面名出现在品牌旁；向上滚回恢复', async ({ page }) => {
+  await login(page);
+  await page.goto('/transactions');
+  await page.evaluate(() => document.body.style.setProperty('min-height', '3000px'));
+  const nav = page.locator('header nav').first();
+  const pageName = page.locator('header a[aria-label="账单订阅"] span').last();
+  await expect(pageName).toHaveText('交易');
+  await expect(pageName).toHaveClass(/opacity-0/);
+  await page.mouse.wheel(0, 400);
+  await expect(nav).toHaveClass(/glass/);
+  await expect(pageName).toHaveClass(/opacity-100/);
+  await page.mouse.wheel(0, -2000);
+  await expect(nav).not.toHaveClass(/glass/);
+  await expect(pageName).toHaveClass(/opacity-0/);
+});
+
+test('手机：底部标签栏中间的「＋」打开记一笔', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  const tabbar = page.locator('nav[aria-label="主导航"]').last();
+  await expect(tabbar).toBeVisible();
+  await tabbar.getByRole('button', { name: '记一笔' }).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: '记一笔' })).toBeVisible();
+});
