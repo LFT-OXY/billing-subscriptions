@@ -19,8 +19,9 @@ export function SubscriptionDetail() {
   const [edit, setEdit] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [linking, setLinking] = useState<PeriodView | null>(null);
-  const act = useLedgerAction((x: { url: string; body?: unknown }) => api.post<Result>(x.url, x.body ?? {}));
-  const setStatus = (status: string, then?: () => void) => act.mutate({ url: `/api/subscriptions/${id}/status`, body: { status } }, { onSuccess: then });
+  const act = useLedgerAction((x: { url: string; body?: unknown }) => api.post<Result<{ version: number }>>(x.url, x.body ?? {}));
+  const setStatus = (status: string, version: number, then?: (r: Result<{ version: number }>) => void) =>
+    act.mutate({ url: `/api/subscriptions/${id}/status`, body: { status, version } }, { onSuccess: (r) => then?.(r as Result<{ version: number }>) });
 
   const back = <Link to="/subscriptions" className="mb-3 inline-flex items-center gap-1 text-[17px] text-accent-text"><ChevronLeft className="size-5" aria-hidden />{d.back}</Link>;
   if (q.isError) {
@@ -51,7 +52,7 @@ export function SubscriptionDetail() {
         {x.status === 'no-renew' && x.endsOn && <p className="mt-4 rounded-inner bg-fill px-3 py-2 text-[14px] text-text-2">{d.endsOn(md(x.endsOn))}</p>}
         <div className="mt-5 flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => setEdit(true)}><Pencil aria-hidden />{d.edit}</Button>
-          {x.status === 'active' ? <Button variant="secondary" onClick={() => setStatus('no-renew')}><Pause aria-hidden />{d.noRenew}</Button> : <Button variant="secondary" onClick={() => setStatus('active')}><Play aria-hidden />{d.resume}</Button>}
+          {x.status === 'active' ? <Button variant="secondary" onClick={() => setStatus('no-renew', x.version)}><Pause aria-hidden />{d.noRenew}</Button> : <Button variant="secondary" onClick={() => setStatus('active', x.version)}><Play aria-hidden />{d.resume}</Button>}
           {x.status !== 'cancelled' && <Button variant="destructive" onClick={() => setConfirmCancel(true)}><Ban aria-hidden />{d.cancel}</Button>}
         </div>
       </Card>
@@ -82,7 +83,7 @@ export function SubscriptionDetail() {
           {pending.map((c) => (
             <p key={c.id} className="mb-3 flex items-start gap-2 rounded-inner bg-warn-soft px-3 py-2.5 text-[14px] text-warn-text"><TrendingUp className="mt-0.5 size-4 shrink-0" aria-hidden />{d.priceNotice(md(c.onDate), formatMoney(c.toAmount), formatMoney(c.fromAmount))}</p>
           ))}
-          {pending.length > 0 && <Button className="mb-4 w-full" onClick={() => act.mutate({ url: `/api/subscriptions/${id}/update-price` })}>{d.updatePrice}</Button>}
+          {pending.length > 0 && <Button className="mb-4 w-full" onClick={() => act.mutate({ url: `/api/subscriptions/${id}/update-price`, body: { version: x.version } })}>{d.updatePrice}</Button>}
           {x.priceChanges.length ? (
             <ul>
               {x.priceChanges.map((c) => (
@@ -98,7 +99,7 @@ export function SubscriptionDetail() {
       </div>
       <SubscriptionFormDialog open={edit} onOpenChange={setEdit} edit={x} />
       <ConfirmDialog open={confirmCancel} onOpenChange={setConfirmCancel} title={d.cancelTitle} body={d.cancelBody} confirmLabel={d.cancel}
-        onConfirm={() => setStatus('cancelled', () => { setConfirmCancel(false); toast(`${x.name}：${t.result.statusSet.cancelled}`, 'success', { label: d.resume, run: () => setStatus('active') }); })} />
+        onConfirm={() => setStatus('cancelled', x.version, (r) => { setConfirmCancel(false); toast(`${x.name}：${t.result.statusSet.cancelled}`, 'success', { label: d.resume, run: () => setStatus('active', r.data!.version) }); })} />
       <LinkDialog period={linking} onClose={() => setLinking(null)} />
     </div>
   );

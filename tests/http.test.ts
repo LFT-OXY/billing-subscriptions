@@ -205,6 +205,55 @@ describe('乐观并发', () => {
     expect((await admin.del(`/api/transactions/${tx.id}`)).status).toBe(422);
     expect((await admin.put(`/api/accounts/${acc.id}`, { changes: { name: 'x' } })).status).toBe(422);
   });
+  // 订阅带一条待确认的金额变化：订阅 ¥15，手动关联一笔 ¥25 的扣费
+  async function subWithPriceChange(admin: Client) {
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const sub = (await admin.post('/api/subscriptions', { name: '哔哩哔哩', amount: 1500, currency: 'CNY', accountId: acc.id, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } })).data.data;
+    const tx = (await admin.post('/api/transactions', { kind: 'expense', amount: 2500, accountId: acc.id, merchantName: '某扣费' })).data.data;
+    const period = (await admin.get(`/api/subscriptions/${sub.id}`)).data.periods.find((p: { due: string }) => p.due === '2026-12-05');
+    expect((await admin.post(`/api/periods/${period.id}/link`, { txId: tx.id })).status).toBe(200);
+    return (await admin.get(`/api/subscriptions/${sub.id}`)).data;
+  }
+  it('订阅的动作接口用旧版本号返回 409，订阅不变', async () => {
+    const admin = await setupAdmin();
+    const sub = await subWithPriceChange(admin);
+    expect((await admin.put(`/api/subscriptions/${sub.id}`, { changes: { note: '改过' }, version: sub.version })).status).toBe(200);
+    const before = (await admin.get(`/api/subscriptions/${sub.id}`)).data;
+    for (const [url, b] of [
+      [`/api/subscriptions/${sub.id}/status`, { status: 'no-renew' }],
+      [`/api/subscriptions/${sub.id}/status`, { status: 'cancelled' }],
+      [`/api/subscriptions/${sub.id}/update-price`, {}],
+    ] as const) {
+      const r = await admin.post(url, { ...b, version: sub.version });
+      expect([url, b, r.status]).toEqual([url, b, 409]);
+    }
+    expect((await admin.post(`/api/subscriptions/${sub.id}/status`, { status: 'no-renew', version: before.version })).status).toBe(200);
+    const paused = (await admin.get(`/api/subscriptions/${sub.id}`)).data;
+    expect((await admin.post(`/api/subscriptions/${sub.id}/status`, { status: 'active', version: before.version })).status).toBe(409);
+    expect((await admin.get(`/api/subscriptions/${sub.id}`)).data).toMatchObject({ status: 'no-renew', amount: 1500, version: paused.version });
+  });
+  it('订阅的动作接口必须带版本号，用当前版本号照常可用', async () => {
+    const admin = await setupAdmin();
+    const sub = await subWithPriceChange(admin);
+    for (const [url, b] of [
+      [`/api/subscriptions/${sub.id}/status`, { status: 'no-renew' }],
+      [`/api/subscriptions/${sub.id}/status`, { status: 'cancelled' }],
+      [`/api/subscriptions/${sub.id}/status`, { status: 'active' }],
+      [`/api/subscriptions/${sub.id}/update-price`, {}],
+    ] as const) {
+      const r = await admin.post(url, b);
+      expect([url, b, r.status, r.data.error?.field]).toEqual([url, b, 422, 'version']);
+    }
+    expect((await admin.get(`/api/subscriptions/${sub.id}`)).data).toMatchObject({ status: 'active', amount: 1500, version: sub.version });
+    expect((await admin.post(`/api/subscriptions/${sub.id}/update-price`, { version: sub.version })).status).toBe(200);
+    const priced = (await admin.get(`/api/subscriptions/${sub.id}`)).data;
+    expect(priced.amount).toBe(2500);
+    // 退订后的「恢复」撤销按钮用退订接口返回的新版本号
+    const cancelled = await admin.post(`/api/subscriptions/${sub.id}/status`, { status: 'cancelled', version: priced.version });
+    expect([cancelled.status, cancelled.data.data.status]).toEqual([200, 'cancelled']);
+    expect((await admin.post(`/api/subscriptions/${sub.id}/status`, { status: 'active', version: cancelled.data.data.version })).status).toBe(200);
+    expect((await admin.get(`/api/subscriptions/${sub.id}`)).data.status).toBe('active');
+  });
   it('规则错误带字段名', async () => {
     const admin = await setupAdmin();
     const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;

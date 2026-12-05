@@ -1084,18 +1084,19 @@ export class LedgerService {
     });
   }
   /** active 恢复 / no-renew 不续费（当前周期后不再扣）/ cancelled 已退订 */
-  setSubscriptionStatus(id: string, status: 'active' | 'no-renew' | 'cancelled'): Result {
+  setSubscriptionStatus(id: string, status: 'active' | 'no-renew' | 'cancelled', expectedVersion?: number): Result<SubRow> {
     return this.atomic(() => {
       const s = this.sub(id) ?? notFound(t.rule.subscriptionNotFound);
+      if (expectedVersion != null && s.version !== expectedVersion) throw new RuleError(t.rule.versionConflict, undefined, 409);
       const endsOn = status === 'active' ? null : status === 'no-renew' ? firstDueFrom(this.subRule(s), this.today) : s.endsOn;
       // 恢复扣费：从今天起重新生成，不补出停用期间已经过去的各期
       const trackFrom = status === 'active' && s.status !== 'active' && s.trackFrom < this.today ? this.today : s.trackFrom;
-      this.db.update(subscriptions).set({ status, endsOn, trackFrom, version: s.version + 1 }).where(eq(subscriptions.id, id)).run();
+      const row = this.db.update(subscriptions).set({ status, endsOn, trackFrom, version: s.version + 1 }).where(eq(subscriptions.id, id)).returning().get();
       if (status !== 'active') {
         this.db.delete(subscriptionPeriods).where(and(eq(subscriptionPeriods.subscriptionId, id), eq(subscriptionPeriods.state, 'scheduled'), gte(subscriptionPeriods.due, this.today))).run();
       }
       this.settle();
-      return { ok: true, message: `${s.name}：${t.result.statusSet[status]}` };
+      return { ok: true, message: `${s.name}：${t.result.statusSet[status]}`, data: row };
     });
   }
   periodsOf(subId: string) {
@@ -1154,9 +1155,10 @@ export class LedgerService {
       return { ok: true, message: t.result.done };
     });
   }
-  updatePriceFromActual(subscriptionId: string): Result {
+  updatePriceFromActual(subscriptionId: string, expectedVersion?: number): Result {
     return this.atomic(() => {
       const s = this.sub(subscriptionId) ?? notFound(t.rule.subscriptionNotFound);
+      if (expectedVersion != null && s.version !== expectedVersion) throw new RuleError(t.rule.versionConflict, undefined, 409);
       const pc = this.db.select().from(priceChanges).where(and(eq(priceChanges.subscriptionId, s.id), eq(priceChanges.applied, false))).orderBy(desc(priceChanges.onDate)).get() ?? rule(t.rule.noPriceChange);
       if (s.currency !== 'CNY') rule(t.rule.foreignPriceManual);
       this.db.update(subscriptions).set({ amount: pc.toAmount, version: s.version + 1 }).where(eq(subscriptions.id, s.id)).run();

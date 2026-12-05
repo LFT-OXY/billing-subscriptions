@@ -177,10 +177,10 @@ export function createApp(deps: AppDeps) {
   });
   const L = (c: Context<Env>) => c.get('ledger');
   /** 修改类接口必须带版本号（乐观并发） */
-  const versioned = async (c: Context<Env>) => {
-    const b = await body<{ changes?: Record<string, unknown>; version?: unknown }>(c);
+  const versioned = async <T = unknown>(c: Context<Env>) => {
+    const b = await body<{ changes?: Record<string, unknown>; version?: unknown } & T>(c);
     if (!Number.isInteger(b.version)) throw new RuleError(msg.versionRequired, 'version');
-    return { changes: b.changes ?? {}, version: b.version as number };
+    return { ...b, changes: b.changes ?? {}, version: b.version as number };
   };
 
   authed.get('/me', (c) => {
@@ -365,11 +365,12 @@ export function createApp(deps: AppDeps) {
     return c.json(L(c).updateSubscription(c.req.param('id'), b.changes as never, b.version));
   });
   authed.post('/subscriptions/:id/status', async (c) => {
-    const s = (await body<{ status: string }>(c)).status;
+    const b = await versioned<{ status?: unknown }>(c);
+    const s = String(b.status);
     if (!['active', 'no-renew', 'cancelled'].includes(s)) throw new RuleError(msg.badRequest, 'status');
-    return c.json(L(c).setSubscriptionStatus(c.req.param('id'), s as 'active'));
+    return c.json(L(c).setSubscriptionStatus(c.req.param('id'), s as 'active', b.version));
   });
-  authed.post('/subscriptions/:id/update-price', (c) => c.json(L(c).updatePriceFromActual(c.req.param('id'))));
+  authed.post('/subscriptions/:id/update-price', async (c) => c.json(L(c).updatePriceFromActual(c.req.param('id'), (await versioned(c)).version)));
   authed.post('/periods/:id/skip', (c) => c.json(L(c).skipPeriod(c.req.param('id'))));
   authed.post('/periods/:id/unskip', (c) => c.json(L(c).unskipPeriod(c.req.param('id'))));
   authed.get('/periods/:id/candidates', (c) => c.json({ items: L(c).linkCandidates(c.req.param('id')) }));
