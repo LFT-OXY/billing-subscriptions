@@ -287,3 +287,61 @@ describe('请求体大小上限', () => {
     expect(r.status).not.toBe(413);
   });
 });
+
+describe('关闭两步验证', () => {
+  const PW = 'bob password 123';
+  const codeNow = (secret: string) => totpAt(secret, Math.floor(nowMs / 30000));
+  async function bobWithTotp() {
+    const admin = await setupAdmin();
+    const bob = await userVia(admin, 'bob');
+    const { secret } = (await bob.post('/api/me/totp/setup')).data;
+    expect((await bob.post('/api/me/totp/enable', { code: codeNow(secret) })).status).toBe(200);
+    nowMs += 30000;
+    return { bob, secret };
+  }
+  it('连续输错验证码 5 次后被限流，正确的验证码也要等锁定结束', async () => {
+    const { bob, secret } = await bobWithTotp();
+    for (let i = 0; i < 5; i++) expect((await bob.post('/api/me/totp/disable', { password: PW, code: '000000' })).status).toBe(422);
+    expect((await bob.post('/api/me/totp/disable', { password: PW, code: codeNow(secret) })).status).toBe(429);
+    expect((await bob.get('/api/me')).data.user.totpEnabled).toBe(true);
+    nowMs += 15 * 60e3;
+    expect((await bob.post('/api/me/totp/disable', { password: PW, code: codeNow(secret) })).status).toBe(200);
+    expect((await bob.get('/api/me')).data.user.totpEnabled).toBe(false);
+  });
+  it('不带当前密码或密码错误被拒绝', async () => {
+    const { bob, secret } = await bobWithTotp();
+    const none = await bob.post('/api/me/totp/disable', { code: codeNow(secret) });
+    expect([none.status, none.data.error.field]).toEqual([422, 'password']);
+    const wrong = await bob.post('/api/me/totp/disable', { password: 'not my password', code: codeNow(secret) });
+    expect([wrong.status, wrong.data.error.field]).toEqual([422, 'password']);
+    expect((await bob.get('/api/me')).data.user.totpEnabled).toBe(true);
+  });
+  it('关闭成功后同账号的其他会话失效，当前会话仍有效', async () => {
+    const { bob, secret } = await bobWithTotp();
+    const other = new Client();
+    expect((await other.post('/api/auth/login', { username: 'bob', password: PW, code: codeNow(secret) })).status).toBe(200);
+    nowMs += 30000;
+    expect((await bob.post('/api/me/totp/disable', { password: PW, code: codeNow(secret) })).status).toBe(200);
+    expect((await other.get('/api/me')).status).toBe(401);
+    expect((await bob.get('/api/me')).status).toBe(200);
+  });
+});
+
+describe('会话续期', () => {
+  it('续期的那次请求响应里带新的 Cookie，有效期从这次请求起算', async () => {
+    const admin = await setupAdmin();
+    const token = admin.cookie;
+    // 一小时内不续期，不重发 Cookie
+    nowMs += 10 * 60e3;
+    expect((await admin.get('/api/me')).headers.get('set-cookie')).toBeNull();
+    nowMs += 29 * 86400e3;
+    const renewed = await admin.get('/api/me');
+    const cookie = renewed.headers.get('set-cookie')!;
+    expect(cookie.split(';')[0]).toBe(token);
+    expect(cookie).toMatch(/Max-Age=2592000/);
+    expect(cookie).toMatch(/HttpOnly/i);
+    // 登录满 30 天后仍然有效（数据库里的过期时间也从续期那次起算）
+    nowMs += 2 * 86400e3;
+    expect((await admin.get('/api/me')).status).toBe(200);
+  });
+});

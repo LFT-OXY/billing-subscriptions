@@ -14,7 +14,7 @@ export function createSession(db: DB, userId: string, now: Date) {
   db.insert(sessions).values({ id: sha256(token), userId, createdAt: now.toISOString(), lastSeenAt: now.toISOString(), expiresAt: new Date(now.getTime() + SESSION_DAYS * 86400e3).toISOString() }).run();
   return token;
 }
-/** 查会话并续期；会话过期或账号停用返回 null */
+/** 查会话并续期；会话过期或账号停用返回 null。renewed 表示这次续了期，调用方要同时刷新 Cookie 有效期 */
 export function lookupSession(db: DB, token: string | undefined, now: Date) {
   if (!token) return null;
   const id = sha256(token);
@@ -24,10 +24,11 @@ export function lookupSession(db: DB, token: string | undefined, now: Date) {
     db.delete(sessions).where(eq(sessions.id, id)).run();
     return null;
   }
-  if (now.getTime() - Date.parse(row.s.lastSeenAt) > 3600e3) {
+  const renewed = now.getTime() - Date.parse(row.s.lastSeenAt) > 3600e3;
+  if (renewed) {
     db.update(sessions).set({ lastSeenAt: now.toISOString(), expiresAt: new Date(now.getTime() + SESSION_DAYS * 86400e3).toISOString() }).where(eq(sessions.id, id)).run();
   }
-  return row.u;
+  return { user: row.u, renewed };
 }
 export function destroySession(db: DB, token: string | undefined) {
   if (token) db.delete(sessions).where(eq(sessions.id, sha256(token))).run();

@@ -98,11 +98,14 @@ export function enableTotp(db: DB, userId: string, code: unknown, now: Date) {
   if (step == null) rule(msg.auth.totpWrong, 'code');
   db.update(users).set({ totpEnabled: true, totpLastStep: step }).where(eq(users.id, userId)).run();
 }
-export function disableTotp(db: DB, userId: string, code: unknown, now: Date) {
+/** 关闭两步验证：要当前密码和验证码；成功后注销该账号除当前会话外的所有会话 */
+export function disableTotp(db: DB, userId: string, input: { password: unknown; code: unknown }, now: Date, keepToken?: string) {
   const u = db.select().from(users).where(eq(users.id, userId)).get()!;
   if (!u.totpEnabled || !u.totpSecret) return;
-  if (verifyTotp(u.totpSecret, String(code ?? ''), now.getTime(), null) == null) rule(msg.auth.totpWrong, 'code');
+  if (typeof input.password !== 'string' || !verifyPassword(input.password, u.passwordHash)) rule(msg.auth.wrongPassword, 'password');
+  if (verifyTotp(u.totpSecret, String(input.code ?? ''), now.getTime(), null) == null) rule(msg.auth.totpWrong, 'code');
   db.update(users).set({ totpEnabled: false, totpSecret: null, totpLastStep: null }).where(eq(users.id, userId)).run();
+  destroyUserSessions(db, userId, keepToken);
 }
 
 export function getSettings(db: DB, userId: string) {

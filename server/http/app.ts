@@ -97,12 +97,13 @@ export function createApp(deps: AppDeps) {
       throw new RuleError(msg.badRequest, undefined, 400);
     }
   };
-  const startSession = (c: Context, userId: string) => {
-    const token = createSession(db, userId, now());
+  const writeSessionCookie = (c: Context, token: string) =>
     setCookie(c, SESSION_COOKIE, token, {
       httpOnly: true, sameSite: 'Lax', path: '/', maxAge: SESSION_DAYS * 86400,
       secure: config.cookieSecure === 'auto' ? isHttps(c) : config.cookieSecure,
     });
+  const startSession = (c: Context, userId: string) => {
+    writeSessionCookie(c, createSession(db, userId, now()));
     db.update(users).set({ lastLoginAt: now().toISOString() }).where(eq(users.id, userId)).run();
   };
   const me = (u: User) => ({ id: u.id, username: u.username, role: u.role, totpEnabled: u.totpEnabled, onboarded: !!u.onboardedAt });
@@ -162,8 +163,11 @@ export function createApp(deps: AppDeps) {
   const authed = new Hono<Env>();
   authed.use('*', async (c, next) => {
     const token = getCookie(c, SESSION_COOKIE);
-    const user = lookupSession(db, token, now());
-    if (!user) return c.json({ error: { message: msg.auth.notLoggedIn } }, 401);
+    const found = lookupSession(db, token, now());
+    if (!found) return c.json({ error: { message: msg.auth.notLoggedIn } }, 401);
+    const { user } = found;
+    // 数据库里续了期，浏览器里的 Cookie 有效期也从这次请求重新起算
+    if (found.renewed) writeSessionCookie(c, token!);
     const settings = getSettings(db, user.id);
     const ledger = ledgerOf(db, user.id);
     c.set('user', user);
@@ -195,7 +199,19 @@ export function createApp(deps: AppDeps) {
     return c.json({ ok: true, message: msg.auth.totpEnabled });
   });
   authed.post('/me/totp/disable', async (c) => {
-    disableTotp(db, c.get('user').id, (await body<{ code: unknown }>(c)).code, now());
+    const u = c.get('user');
+    const ts = now().getTime();
+    // 按账号计失败次数，与登录共用同一个限流器但键不同
+    const keys = [`totp-off:${u.id}`];
+    if (limiter.blocked(keys, ts)) return c.json({ error: { message: msg.auth.tooManyTotpAttempts } }, 429);
+    const b = await body<{ password: unknown; code: unknown }>(c);
+    try {
+      disableTotp(db, u.id, b, now(), c.get('sessionToken'));
+    } catch (err) {
+      if (err instanceof RuleError) limiter.fail(keys, ts);
+      throw err;
+    }
+    limiter.reset(keys);
     return c.json({ ok: true, message: msg.auth.totpDisabled });
   });
   authed.post('/me/onboarded', (c) => {

@@ -88,7 +88,9 @@ function Security({ me }: { me: Me }) {
   const change = useApiMutation(() => api.put('/api/me/password', pw), () => setPw({ current: '', next: '' }));
   const start = useApiMutation(() => api.post<{ secret: string; uri: string }>('/api/me/totp/setup').then((r) => { setSetup(r); return r; }));
   const enable = useApiMutation(() => api.post('/api/me/totp/enable', { code }), () => { setSetup(null); setCode(''); });
-  const disable = useApiMutation(() => api.post('/api/me/totp/disable', { code }), () => setCode(''));
+  const [off, setOff] = useState({ password: '', code: '' });
+  const [offErr, setOffErr] = useState<Record<string, string>>({});
+  const disable = useApiMutation(() => api.post('/api/me/totp/disable', off), () => setOff({ password: '', code: '' }));
   return (
     <Card>
       <CardTitle>{st.security}</CardTitle>
@@ -116,10 +118,13 @@ function Security({ me }: { me: Me }) {
           </div>
         )}
         {me.user.totpEnabled && (
-          <div className="flex flex-wrap items-end gap-2">
-            <Field label={st.totpCode} htmlFor="totp-off"><Input id="totp-off" inputMode="numeric" maxLength={6} className="num w-40" value={code} onChange={(e) => setCode(e.target.value)} /></Field>
-            <Button variant="destructive" disabled={code.length !== 6} onClick={() => disable.mutate(undefined)}>{st.totpDisable}</Button>
-          </div>
+          <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); setOffErr({}); disable.mutate(undefined, { onError: (err) => err instanceof ApiError && err.field && setOffErr({ [err.field]: err.message }) }); }}>
+            <div className="grid items-start gap-3 sm:grid-cols-2">
+              <Field label={st.currentPassword} error={offErr.password} htmlFor="totp-off-pw"><Input id="totp-off-pw" type="password" autoComplete="current-password" value={off.password} onChange={(e) => setOff({ ...off, password: e.target.value })} /></Field>
+              <Field label={st.totpCode} error={offErr.code} htmlFor="totp-off"><Input id="totp-off" inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="num" value={off.code} onChange={(e) => setOff({ ...off, code: e.target.value })} /></Field>
+            </div>
+            <Button type="submit" variant="destructive" className="justify-self-start" disabled={!off.password || off.code.length !== 6}>{st.totpDisable}</Button>
+          </form>
         )}
       </div>
     </Card>

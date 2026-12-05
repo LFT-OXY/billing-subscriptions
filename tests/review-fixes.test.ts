@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { toMinor } from '../shared/money.ts';
 import { accounts } from '../server/db/schema.ts';
 import { RuleError } from '../server/services/errors.ts';
+import { LoginLimiter } from '../server/auth/ratelimit.ts';
 import { removeUnder } from '../server/services/files.ts';
 import { createTestEnv } from './fixtures/env.ts';
 
@@ -340,5 +341,26 @@ describe('未知交易状态一律需人工处理', () => {
     expect(r.message).toMatch(/^需人工处理：交易状态「[^」]+」/);
     expect(L.listTransactions({})).toEqual([]);
     expect(L.listDrafts('all').map((x) => x.id)).toEqual([d.id]);
+  });
+});
+
+describe('登录失败记录清理', () => {
+  const WINDOW = 15 * 60e3;
+  it('窗口过期后的失败记录被清掉，判断是否限流不会留下空记录', () => {
+    const lim = new LoginLimiter();
+    lim.fail(['user:a', 'ip:1'], 0);
+    expect(lim.size).toBe(2);
+    expect(lim.blocked(['user:nobody'], 0)).toBe(false);
+    expect(lim.size).toBe(2);
+    lim.fail(['user:b'], WINDOW + 1);
+    expect(lim.size).toBe(1);
+  });
+  it('1 万个不同用户名各失败一次后，保存的键数不超过上限', () => {
+    const lim = new LoginLimiter();
+    for (let i = 0; i < 10_000; i++) lim.fail(['ip:9', `user:u${i}`], i);
+    expect(lim.size).toBeLessThanOrEqual(lim.maxKeys);
+    expect(lim.maxKeys).toBeLessThan(10_000);
+    // 仍在窗口内的同一 IP 记录不受影响，照样限流
+    expect(lim.blocked(['ip:9'], 10_000)).toBe(true);
   });
 });
