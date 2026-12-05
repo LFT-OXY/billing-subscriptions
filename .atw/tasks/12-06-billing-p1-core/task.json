@@ -23,8 +23,8 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "implementation_base_sha": "9a086b16d794fe736c20183cc5a9894a2fb6a59b",
+    "implementation_base_sha": "498af4ad1e1e07222d8bcab511aa5f83194ffe40",
     "whole_task_base_sha": "3749d9c863e1009c8a52ae898f09b18dd9f35e57",
-    "unreviewed_tickets": "01,02,03,04,05"
+    "unreviewed_tickets": "01,02,03,04,05,06"
   }
 }
