@@ -1,0 +1,66 @@
+# Developer identity (local only)
+.developer
+
+# Current task pointer (each dev works on different task)
+.current-task
+
+# Session/window scoped runtime state
+.runtime/
+
+# Ralph Loop state file
+.ralph-state.json
+
+# Agent runtime files
+.agents/
+.agent-log
+.session-id
+
+# Task directory runtime files
+.plan-log
+
+# Atomic update temp files
+*.tmp
+
+# Update backup directories
+.backup-*
+
+# Conflict resolution temp files
+*.new
+
+# Verify skill evidence (each app's evidence/ under verify/)
+verify/*/evidence/
+
+# Verify skill evidence saved in task folders (including archived tasks)
+tasks/*/verify-evidence/
+tasks/archive/*/*/verify-evidence/
+
+# Screenshots in task folders (including archived tasks)
+tasks/*/screenshots/
+tasks/archive/*/*/screenshots/
+
+# Design reference images and videos in task folders (including archived tasks);
+# notes in references/ stay tracked
+tasks/*/references/**/*.[pP][nN][gG]
+tasks/*/references/**/*.[jJ][pP][gG]
+tasks/*/references/**/*.[jJ][pP][eE][gG]
+tasks/*/references/**/*.[wW][eE][bB][pP]
+tasks/*/references/**/*.[gG][iI][fF]
+tasks/*/references/**/*.[sS][vV][gG]
+tasks/*/references/**/*.[aA][vV][iI][fF]
+tasks/*/references/**/*.[wW][eE][bB][mM]
+tasks/*/references/**/*.[mM][pP]4
+tasks/*/references/**/*.[mM][oO][vV]
+tasks/archive/*/*/references/**/*.[pP][nN][gG]
+tasks/archive/*/*/references/**/*.[jJ][pP][gG]
+tasks/archive/*/*/references/**/*.[jJ][pP][eE][gG]
+tasks/archive/*/*/references/**/*.[wW][eE][bB][pP]
+tasks/archive/*/*/references/**/*.[gG][iI][fF]
+tasks/archive/*/*/references/**/*.[sS][vV][gG]
+tasks/archive/*/*/references/**/*.[aA][vV][iI][fF]
+tasks/archive/*/*/references/**/*.[wW][eE][bB][mM]
+tasks/archive/*/*/references/**/*.[mM][pP]4
+tasks/archive/*/*/references/**/*.[mM][oO][vV]
+
+# Python cache
+**/__pycache__/
+**/*.pyc

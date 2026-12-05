@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "skills": {
+    "pr": {
+      "version": "1.0.0",
+      "roots": [
+        ".agents/skills",
+        ".claude/skills"
+      ]
+    },
+    "retro": {
+      "version": "1.0.0",
+      "roots": [
+        ".agents/skills",
+        ".claude/skills"
+      ]
+    },
+    "writing-for-agents": {
+      "version": "1.0.0",
+      "roots": [
+        ".agents/skills",
+        ".claude/skills"
+      ]
+    }
+  }
+}
