@@ -75,6 +75,15 @@ describe('场景：撤销导入（改过的保留）', () => {
     expect(balances()).toMatchObject({ wechat: 43010 });
     expect(periodLabel('爱奇艺', '2026-11-26')).toBe('可能漏扣，已过 9 天');
   });
+  it('撤销后再导入同一份文件：没改过的行重新进草稿箱，改过保留的美团外卖算已导入过', () => {
+    expect(importSample(env, 'wechatDec').data).toMatchObject({ draftCount: 5, skippedClosed: 1, skippedDuplicate: 0 });
+    L().confirmAllClean();
+    const meituan = L().listTransactions({ keyword: '美团外卖', from: '2026-12-05', to: '2026-12-05' })[0];
+    L().editTransaction(meituan.id, { amount: toMinor(35) });
+    L().undoBatch(L().listBatches()[0].id);
+    expect(importSample(env, 'wechatDec').data).toMatchObject({ draftCount: 4, skippedClosed: 1, skippedDuplicate: 1 });
+    expect(L().draftSummary()).toMatchObject({ wechat: 4 });
+  });
 });
 
 describe('场景：AI 修改提议与冲突', () => {

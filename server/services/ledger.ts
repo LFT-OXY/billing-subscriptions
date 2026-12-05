@@ -528,7 +528,9 @@ export class LedgerService {
     if (!txId) return false;
     const inTx = this.db.select({ id: transactions.id }).from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.platform, platform), eq(transactions.platformTxId, txId))).get();
     if (inTx) return true;
-    return !!this.db.select({ id: drafts.id }).from(drafts).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.platform, platform), eq(drafts.platformTxId, txId), ne(drafts.status, 'discarded'))).get();
+    // 已撤销批次的草稿不算导入过：撤销时保留下来的交易已由上面的交易表判定
+    return !!this.db.select({ id: drafts.id }).from(drafts).leftJoin(importBatches, eq(importBatches.id, drafts.batchId))
+      .where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.platform, platform), eq(drafts.platformTxId, txId), ne(drafts.status, 'discarded'), or(isNull(importBatches.id), ne(importBatches.status, 'undone')))).get();
   }
   /** 标准行 → 草稿负载；跳过的返回 skip */
   private rowToPayload(platform: Platform, row: StandardRow, map: Map<string, string>): { skip: 'closed' } | { payload: TxPayload; needsManual?: string } {

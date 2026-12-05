@@ -240,3 +240,45 @@ describe('修改已对上的交易后重新核对', () => {
     expect(L.subscriptionDetail(sub.id)!.priceChanges).toEqual([]);
   });
 });
+
+describe('撤销导入后重新导入同一份账单', () => {
+  const setup = () => {
+    const env = createTestEnv('2026-12-05');
+    const L = env.ledger;
+    const acc = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0 }).data!.id;
+    L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') });
+    L.mapPayMethod('alipay', '余额', acc);
+    const rows = [
+      row({ line: 1, time: '2026-12-01 10:00', amount: 1000, counterparty: '京东', platformTxId: 'U1' }),
+      row({ line: 2, time: '2026-12-02 10:00', amount: 2000, counterparty: '京东', platformTxId: 'U2' }),
+      row({ line: 3, time: '2026-12-03 10:00', amount: 3000, counterparty: '京东', platformTxId: 'U3' }),
+    ];
+    const importIt = () => L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows });
+    return { L, rows, importIt };
+  };
+  it('导入 → 确认 → 撤销后再导入，没改过的行重新进草稿箱，数量与第一次相同', () => {
+    const { L, rows, importIt } = setup();
+    const first = importIt().data!;
+    expect(first.draftCount).toBe(3);
+    const [d1, d2] = L.listDrafts('all');
+    L.confirmDraft(d1.id);
+    L.confirmDraft(d2.id);
+    L.undoBatch(L.listBatches()[0].id);
+    expect(L.previewRows('alipay', rows)).toMatchObject({ toDrafts: 3, skippedDuplicate: 0 });
+    expect(importIt().data).toMatchObject({ draftCount: 3, skippedDuplicate: 0 });
+    expect(L.listDrafts('all').map((d) => d.payload.platformTxId).sort()).toEqual(['U1', 'U2', 'U3']);
+  });
+  it('撤销时因为改过而保留的交易，再导入时计为已导入过', () => {
+    const { L, rows, importIt } = setup();
+    importIt();
+    const [d1, d2] = L.listDrafts('all');
+    L.confirmDraft(d1.id);
+    L.confirmDraft(d2.id);
+    const kept = L.listTransactions({}).find((x) => x.platformTxId === 'U1')!;
+    L.editTransaction(kept.id, { note: '改过' });
+    expect(L.undoBatch(L.listBatches()[0].id).data).toMatchObject({ deleted: 1, kept: 1, dropped: 1 });
+    expect(L.previewRows('alipay', rows)).toMatchObject({ toDrafts: 2, skippedDuplicate: 1 });
+    expect(importIt().data).toMatchObject({ draftCount: 2, skippedDuplicate: 1 });
+    expect(L.listDrafts('all').map((d) => d.payload.platformTxId).sort()).toEqual(['U2', 'U3']);
+  });
+});
