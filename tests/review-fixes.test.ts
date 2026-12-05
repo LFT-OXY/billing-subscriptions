@@ -324,3 +324,21 @@ describe('备份恢复：自己导出的文件一定能恢复，恢复时逐行�
     expect(target.listCategories()).toEqual(categoriesBefore);
   });
 });
+
+describe('未知交易状态一律需人工处理', () => {
+  it('状态为空的支出行进草稿后，直接确认被拒绝，阻止项是需人工处理，不入账', () => {
+    const L = createTestEnv().ledger;
+    const acc = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0 }).data!.id;
+    L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') });
+    L.mapPayMethod('alipay', '余额', acc);
+    const res = L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row({ line: 1, time: '2026-12-03 10:00', amount: 12900, counterparty: '京东', status: '', platformTxId: 'EMPTY1' })] });
+    expect(res.data).toMatchObject({ draftCount: 1, needsManual: 1 });
+    const [d] = L.listDrafts('all');
+    expect(d.blockers.map((b) => b.code)).toEqual(['needsManual']);
+    const r = L.confirmDraft(d.id);
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/^需人工处理：交易状态「[^」]+」/);
+    expect(L.listTransactions({})).toEqual([]);
+    expect(L.listDrafts('all').map((x) => x.id)).toEqual([d.id]);
+  });
+});

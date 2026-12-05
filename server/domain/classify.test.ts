@@ -31,4 +31,19 @@ describe('导入行分类', () => {
     expect(classifyRow('alipay', row({ status: '等待对方发货中' }))).toEqual({ kind: 'expense', needsManual: '等待对方发货中' });
     expect(classifyRow('alipay', row({ direction: '不计收支', goods: '神秘交易' }))).toMatchObject({ needsManual: '交易成功' });
   });
+  it('状态为「退款中」的退款行标「需人工处理」，仍识别为退款', () => {
+    expect(classifyRow('alipay', row({ status: '退款中', direction: '收入' }))).toEqual({ kind: 'refund', needsManual: '退款中' });
+    expect(classifyRow('wechat', row({ status: '退款处理中', direction: '收入', txType: '美团-退款' }))).toEqual({ kind: 'refund', needsManual: '退款处理中' });
+  });
+  it('收益发放行状态未知时标「需人工处理」，已知状态时照常是收入', () => {
+    expect(classifyRow('alipay', row({ status: '神秘状态', direction: '不计收支', goods: '余额宝-2026.12.05-收益发放' }))).toEqual({ kind: 'income', needsManual: '神秘状态' });
+    expect(classifyRow('alipay', row({ status: '交易成功', direction: '不计收支', goods: '余额宝-2026.12.05-收益发放' }))).toEqual({ kind: 'income' });
+  });
+  it('状态为空也算未知，「需人工处理」的提示文字不为空', () => {
+    for (const r of [row({ status: '' }), row({ status: '  ', direction: '收入' }), row({ status: '', direction: '收入', txType: '退款' }), row({ status: '', direction: '/', txType: '零钱通转入' })]) {
+      const cls = classifyRow('wechat', r);
+      expect(cls).toHaveProperty('needsManual');
+      expect((cls as { needsManual?: string }).needsManual?.trim()).toBeTruthy();
+    }
+  });
 });

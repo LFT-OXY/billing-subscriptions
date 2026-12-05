@@ -1,3 +1,4 @@
+import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import type { Platform, RowClass, StandardRow } from './types.ts';
 
 // 已知的交易状态；不在表里的状态只让该行标「需人工处理」
@@ -15,14 +16,19 @@ export function classifyRow(platform: Platform, row: Pick<StandardRow, 'status' 
   const dir = row.direction.trim();
   const known = KNOWN_STATUS[platform].some((s) => status.startsWith(s));
   const text = `${row.txType} ${row.goods}`;
-  if ((/退款|退税/.test(status) || /退款/.test(row.txType)) && dir !== '支出') return { kind: 'refund' };
-  if (dir === '支出') return known ? { kind: 'expense' } : { kind: 'expense', needsManual: status };
-  if (dir === '收入') return known ? { kind: 'income' } : { kind: 'income', needsManual: status };
+  const cls = kindOf(dir, status, text, row.txType);
+  if (cls.needsManual !== undefined || known) return cls;
+  // 除「交易关闭」外，状态不在已知表里（含为空）一律标需人工处理；空状态用非空文字，确保阻止确认
+  return { ...cls, needsManual: status || t.blocker.emptyStatus };
+}
+
+function kindOf(dir: string, status: string, text: string, txType: string): Exclude<RowClass, { skip: 'closed' }> {
+  if ((/退款|退税/.test(status) || /退款/.test(txType)) && dir !== '支出') return { kind: 'refund' };
+  if (dir === '支出') return { kind: 'expense' };
+  if (dir === '收入') return { kind: 'income' };
   // 不计收支（支付宝）或「/」（微信）：按关键词识别转账
   if (/收益发放/.test(text)) return { kind: 'income' };
-  if (TRANSFER_WORDS.test(text)) {
-    const cls: RowClass = { kind: 'transfer', transferDirection: INWARD_WORDS.test(text) ? 'in' : 'out' };
-    return known ? cls : { ...cls, needsManual: status };
-  }
-  return { kind: 'transfer', needsManual: status || dir };
+  if (TRANSFER_WORDS.test(text)) return { kind: 'transfer', transferDirection: INWARD_WORDS.test(text) ? 'in' : 'out' };
+  // 认不出类型：无论状态是否已知都需人工处理
+  return { kind: 'transfer', needsManual: status || dir || t.blocker.emptyStatus };
 }

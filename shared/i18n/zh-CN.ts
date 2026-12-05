@@ -60,6 +60,7 @@ export const zhCN = {
     unknownMerchant: '未知商户：先选一个分类',
     conflict: '原记录已变化：先按最新内容重新生成对比',
     needsManual: (status: string) => `需人工处理：交易状态「${status}」无法自动判断，先确认类型`,
+    emptyStatus: '空',
   },
 
   rule: {
