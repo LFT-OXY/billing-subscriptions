@@ -9,7 +9,7 @@ import { CURRENCIES, convertToBase, formatMoney, isCurrency, toMajor, type Curre
 import type { DB } from '../db/index.ts';
 import {
   accounts, categories, categoryRules, drafts, fxOverrides, importBatches, ledgers, merchantAliases, merchants, payMethodMaps,
-  priceChanges, reminders, subscriptionPeriods, subscriptions, transactions, userSettings,
+  priceChanges, reminders, subscriptionPeriods, subscriptions, transactions, userSettings, isTheme, type Theme,
 } from '../db/schema.ts';
 import { classifyRow } from '../domain/classify.ts';
 import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cycle.ts';
@@ -32,6 +32,10 @@ type DraftRow = typeof drafts.$inferSelect;
 type SubRow = typeof subscriptions.$inferSelect;
 type PeriodRow = typeof subscriptionPeriods.$inferSelect;
 type AccountType = AccountRow['type'];
+/** 乐观锁：调用方带了版本号且与当前不一致时报 409 */
+function assertVersion(current: number, expected: number | undefined) {
+  if (expected != null && current !== expected) throw new RuleError(t.rule.versionConflict, undefined, 409);
+}
 
 /** 交易草稿的负载（导入标准行或 AI 提交的内容） */
 export interface TxPayload {
@@ -338,7 +342,7 @@ export class LedgerService {
   updateAccount(id: string, changes: Partial<{ name: string; type: AccountType; currency: Currency; openingBalance: number; openingDate: string; last4: string | null; repaymentDay: number | null; noBillImport: boolean }>, expectedVersion?: number): Result<AccountRow> {
     return this.atomic(() => {
       const a = this.account(id) ?? notFound(t.rule.accountNotFound);
-      if (expectedVersion != null && a.version !== expectedVersion) throw new RuleError(t.rule.versionConflict, undefined, 409);
+      assertVersion(a.version, expectedVersion);
       this.validateAccountInput(changes, true);
       // 只接受可编辑字段，其余（如 ledgerId、余额相关的派生值）一律忽略
       const set: Partial<AccountRow> = {};
@@ -430,7 +434,7 @@ export class LedgerService {
   editTransaction(id: string, changes: Partial<Pick<TxRow, (typeof EDITABLE_TX)[number]>>, expectedVersion?: number): Result<TxRow> {
     return this.atomic(() => {
       const tx = this.getTransaction(id) ?? notFound(t.rule.txNotFound);
-      if (expectedVersion != null && tx.version !== expectedVersion) throw new RuleError(t.rule.versionConflict, undefined, 409);
+      assertVersion(tx.version, expectedVersion);
       const set: Partial<TxRow> = {};
       for (const k of EDITABLE_TX) if (changes[k] !== undefined) (set as Record<string, unknown>)[k] = changes[k];
       if (set.amount !== undefined && !(Number.isInteger(set.amount) && (tx.kind === 'adjustment' ? set.amount !== 0 : set.amount > 0))) rule(t.rule.amountPositive, 'amount');
@@ -468,7 +472,7 @@ export class LedgerService {
   deleteTransaction(id: string, expectedVersion?: number): Result {
     return this.atomic(() => {
       const tx = this.getTransaction(id) ?? notFound(t.rule.txNotFound);
-      if (expectedVersion != null && tx.version !== expectedVersion) throw new RuleError(t.rule.versionConflict, undefined, 409);
+      assertVersion(tx.version, expectedVersion);
       this.removeTx(tx.id);
       this.settle();
       return { ok: true, message: t.result.deleted(tx.merchantName || t.kind[tx.kind], formatMoney(tx.amount, tx.currency)) };
@@ -483,11 +487,15 @@ export class LedgerService {
       return { ok: true, message: t.result.autoPostUndone };
     });
   }
+  /** 扣费期恢复为未对上，并丢弃由这次对上产生、尚未应用的价格变化 */
+  private unmatchPeriod(p: PeriodRow, extra: Partial<PeriodRow> = {}) {
+    this.db.update(subscriptionPeriods).set({ state: 'scheduled', matchedTxId: null, actual: null, matchedBy: null, ...extra }).where(eq(subscriptionPeriods.id, p.id)).run();
+    this.db.delete(priceChanges).where(and(eq(priceChanges.periodId, p.id), eq(priceChanges.applied, false))).run();
+  }
   /** 删除交易：关联的扣费期恢复为未对上；自动记账被撤销的期不再自动记账 */
   private removeTx(id: string) {
     for (const p of this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.matchedTxId, id))).all()) {
-      this.db.update(subscriptionPeriods).set({ state: 'scheduled', matchedTxId: null, actual: null, matchedBy: null, autoPostDismissed: p.matchedBy === 'auto-post' || p.autoPostDismissed }).where(eq(subscriptionPeriods.id, p.id)).run();
-      this.db.delete(priceChanges).where(and(eq(priceChanges.periodId, p.id), eq(priceChanges.applied, false))).run();
+      this.unmatchPeriod(p, { autoPostDismissed: p.matchedBy === 'auto-post' || p.autoPostDismissed });
     }
     this.db.update(transactions).set({ refundOf: null }).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.refundOf, id))).run();
     this.db.delete(transactions).where(and(eq(transactions.id, id), eq(transactions.ledgerId, this.ledgerId))).run();
@@ -1064,7 +1072,7 @@ export class LedgerService {
   updateSubscription(id: string, x: Partial<SubscriptionInput>, expectedVersion?: number): Result<SubRow> {
     return this.atomic(() => {
       const s = this.sub(id) ?? notFound(t.rule.subscriptionNotFound);
-      if (expectedVersion != null && s.version !== expectedVersion) throw new RuleError(t.rule.versionConflict, undefined, 409);
+      assertVersion(s.version, expectedVersion);
       this.validateSub(x, true);
       const set: Partial<SubRow> = {};
       for (const k of ['name', 'icon', 'amount', 'currency', 'accountId', 'startDate', 'trialEnd', 'trialAmount', 'categoryId', 'tolerancePct', 'earlyDays', 'lateDays', 'graceDays', 'remindDays', 'note'] as const) {
@@ -1089,7 +1097,7 @@ export class LedgerService {
   setSubscriptionStatus(id: string, status: 'active' | 'no-renew' | 'cancelled', expectedVersion?: number): Result<SubRow> {
     return this.atomic(() => {
       const s = this.sub(id) ?? notFound(t.rule.subscriptionNotFound);
-      if (expectedVersion != null && s.version !== expectedVersion) throw new RuleError(t.rule.versionConflict, undefined, 409);
+      assertVersion(s.version, expectedVersion);
       const endsOn = status === 'active' ? null : status === 'no-renew' ? firstDueFrom(this.subRule(s), this.today) : s.endsOn;
       // 恢复扣费：从今天起重新生成，不补出停用期间已经过去的各期
       const trackFrom = status === 'active' && s.status !== 'active' && s.trackFrom < this.today ? this.today : s.trackFrom;
@@ -1151,8 +1159,7 @@ export class LedgerService {
       if (p.matchedBy === 'auto-post' && p.matchedTxId) {
         this.removeTx(p.matchedTxId);
       } else {
-        this.db.update(subscriptionPeriods).set({ state: 'scheduled', matchedTxId: null, actual: null, matchedBy: null }).where(eq(subscriptionPeriods.id, p.id)).run();
-        this.db.delete(priceChanges).where(and(eq(priceChanges.periodId, p.id), eq(priceChanges.applied, false))).run();
+        this.unmatchPeriod(p);
       }
       return { ok: true, message: t.result.done };
     });
@@ -1160,7 +1167,7 @@ export class LedgerService {
   updatePriceFromActual(subscriptionId: string, expectedVersion?: number): Result {
     return this.atomic(() => {
       const s = this.sub(subscriptionId) ?? notFound(t.rule.subscriptionNotFound);
-      if (expectedVersion != null && s.version !== expectedVersion) throw new RuleError(t.rule.versionConflict, undefined, 409);
+      assertVersion(s.version, expectedVersion);
       const pc = this.db.select().from(priceChanges).where(and(eq(priceChanges.subscriptionId, s.id), eq(priceChanges.applied, false))).orderBy(desc(priceChanges.onDate)).get() ?? rule(t.rule.noPriceChange);
       if (s.currency !== 'CNY') rule(t.rule.foreignPriceManual);
       this.db.update(subscriptions).set({ amount: pc.toAmount, version: s.version + 1 }).where(eq(subscriptions.id, s.id)).run();
@@ -1190,7 +1197,7 @@ export class LedgerService {
       const w = matchWindow(p.due, s);
       const stillFits = tx.kind === 'expense' && tx.accountId === s.accountId && tx.date >= w.from && tx.date <= w.to && keywordHit(s.keywords, `${tx.merchantName} ${tx.note ?? ''}`);
       if (p.matchedBy === 'auto' && !stillFits) {
-        this.db.update(subscriptionPeriods).set({ state: 'scheduled', matchedTxId: null, actual: null, matchedBy: null }).where(eq(subscriptionPeriods.id, p.id)).run();
+        this.unmatchPeriod(p);
         continue;
       }
       // 已应用过的金额变化（订阅价格已按它更新）保留，不再重复生成提议
@@ -1426,8 +1433,8 @@ export class LedgerService {
       }
       if (d.settings) {
         const { timezone, theme, reduceMotion } = d.settings as { timezone?: unknown; theme?: unknown; reduceMotion?: unknown };
-        if (typeof timezone !== 'string' || !isValidTimeZone(timezone) || !['light', 'dark', 'system'].includes(theme as string)) rule(t.rule.restoreInvalid);
-        this.db.update(userSettings).set({ timezone: timezone as string, theme: theme as 'light' | 'dark' | 'system', reduceMotion: !!reduceMotion }).where(eq(userSettings.userId, this.scope.userId)).run();
+        if (typeof timezone !== 'string' || !isValidTimeZone(timezone) || !isTheme(theme)) rule(t.rule.restoreInvalid);
+        this.db.update(userSettings).set({ timezone: timezone as string, theme: theme as Theme, reduceMotion: !!reduceMotion }).where(eq(userSettings.userId, this.scope.userId)).run();
       }
       return { ok: true, message: t.result.restored };
     });

@@ -1,4 +1,4 @@
-import { parseAmount } from '../../shared/money.ts';
+import { parseAmount, toMinor } from '../../shared/money.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import type { Platform, StandardRow } from '../domain/types.ts';
 import { RuleError } from '../services/errors.ts';
@@ -66,7 +66,7 @@ function toRows(table: (string | number)[][], format: BillFormat, headerIdx: num
     const time = typeof rawTime === 'number' ? excelSerialToDateTime(rawTime) : clean(rawTime);
     if (!/^\d{4}-\d{2}-\d{2}/.test(time)) { skippedMalformed++; continue; }
     const rawAmount = get('amount');
-    const amount = typeof rawAmount === 'number' ? Math.round(rawAmount * 100) : parseAmount(clean(rawAmount));
+    const amount = typeof rawAmount === 'number' ? toMinor(rawAmount) : parseAmount(clean(rawAmount));
     if (amount == null) { skippedMalformed++; continue; }
     const raw: Record<string, string> = {};
     header.forEach((h, j) => { if (h) raw[h] = typeof r[j] === 'number' ? String(r[j]) : clean(r[j]); });

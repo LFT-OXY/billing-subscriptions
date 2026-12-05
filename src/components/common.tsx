@@ -7,7 +7,7 @@ import { formatMoney, t, type Currency } from '@/lib/i18n';
 import { motion } from 'motion/react';
 import { EASE_OUT, useRolling } from '@/lib/motion';
 import { weekdayIndex } from '@shared/dates.ts';
-import type { PeriodView, Tone } from '@/lib/types';
+import type { Category, PeriodView, Tone } from '@/lib/types';
 
 export function PageHeader({ title, subtitle, actions, back }: { title: string; subtitle?: ReactNode; actions?: ReactNode; back?: ReactNode }) {
   return (
@@ -136,6 +136,19 @@ export function Field({ label, error, children, required, hint, className, htmlF
     </div>
   );
 }
+/** 分类下拉的选项：一级分类作分组标题，组内先列一级自身，再列它的二级 */
+export function CategoryOptions({ cats }: { cats: Category[] }) {
+  return (
+    <>
+      {cats.filter((c) => !c.parentId).map((p) => (
+        <optgroup key={p.id} label={p.name}>
+          <option value={p.id}>{p.name}</option>
+          {cats.filter((c) => c.parentId === p.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </optgroup>
+      ))}
+    </>
+  );
+}
 export function Select({ className, invalid, ...props }: React.ComponentProps<'select'> & { invalid?: boolean }) {
   return (
     <select aria-invalid={invalid || undefined} className={cn('h-11 w-full min-w-0 rounded-ctl border border-input bg-card px-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 aria-invalid:border-warn', className)} {...props} />
@@ -175,3 +188,5 @@ export function ConfirmDialog({ open, onOpenChange, title, body, confirmLabel, o
 export const md = (d: string) => t.date.md(d);
 const weekday = (d: string) => t.date.weekday(weekdayIndex(d));
 export const mdw = (d: string) => `${md(d)} ${weekday(d)}`;
+/** 时间戳按本地时区显示到分钟 */
+export const dateTime = (iso: string) => new Date(iso).toLocaleString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });

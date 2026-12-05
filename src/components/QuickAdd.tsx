@@ -4,7 +4,7 @@ import { Check } from 'lucide-react';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Field, Segmented, Select } from '@/components/common';
+import { CategoryOptions, Field, Segmented, Select } from '@/components/common';
 import { api, ApiError, type Result } from '@/lib/api';
 import { CURRENCIES, t, toMinor, type Currency } from '@/lib/i18n';
 import { useAccounts, useCategories, useLedgerAction, useMe } from '@/lib/queries';
@@ -57,7 +57,6 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
   const cur = acc?.currency ?? 'CNY';
   const crossCurrency = kind === 'transfer' && acc && toAcc && acc.currency !== toAcc.currency;
   const catOptions = (cats.data?.items ?? []).filter((c) => c.kind === (kind === 'income' ? 'income' : 'expense'));
-  const parents = catOptions.filter((c) => !c.parentId);
 
   const save = useLedgerAction(
     () => api.post<Result>('/api/transactions', {
@@ -127,12 +126,7 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
         <Field label={q.category} htmlFor="qa-cat">
           <Select id="qa-cat" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
             <option value="">{q.autoCategory}</option>
-            {parents.map((p) => (
-              <optgroup key={p.id} label={p.name}>
-                <option value={p.id}>{p.name}</option>
-                {catOptions.filter((c) => c.parentId === p.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </optgroup>
-            ))}
+            <CategoryOptions cats={catOptions} />
           </Select>
         </Field>
       )}

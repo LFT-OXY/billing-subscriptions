@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, ArrowRight, Bot, Check, CheckCircle2, Copy, CreditCard, Download, FileText, RefreshCw, RotateCcw } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Card, ErrorState, Money, PageHeader, Segmented, Select, SkeletonRows, SubIcon, md, mdw } from '@/components/common';
+import { Card, CategoryOptions, ErrorState, Money, PageHeader, Segmented, Select, SkeletonRows, SubIcon, md, mdw } from '@/components/common';
 import { api, type Result } from '@/lib/api';
 import { flyToTransactions } from '@/lib/fly';
 import { formatMoney, t } from '@/lib/i18n';
@@ -87,12 +87,7 @@ function CategorySelect({ value, onChange, cats, kind, invalid }: { value: strin
   return (
     <Select aria-label={dr.category} className="h-9 w-auto min-w-[150px] text-base md:text-[15px]" value={value} onChange={(e) => onChange(e.target.value)} invalid={invalid}>
       <option value="">{dr.pickCategory}</option>
-      {list.filter((c) => !c.parentId).map((p) => (
-        <optgroup key={p.id} label={p.name}>
-          <option value={p.id}>{p.name}</option>
-          {list.filter((c) => c.parentId === p.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </optgroup>
-      ))}
+      <CategoryOptions cats={list} />
     </Select>
   );
 }

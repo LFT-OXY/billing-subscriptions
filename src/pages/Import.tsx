@@ -4,7 +4,7 @@ import { ArrowRight, Download, FileSpreadsheet, FileText, RefreshCw, Undo2, Uplo
 import { useQueryClient } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Card, CardTitle, ConfirmDialog, EmptyState, ErrorState, PageHeader, Select, SkeletonRows, StatusTag } from '@/components/common';
+import { Card, CardTitle, ConfirmDialog, EmptyState, ErrorState, PageHeader, Select, SkeletonRows, StatusTag, dateTime } from '@/components/common';
 import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
@@ -168,7 +168,7 @@ function Batches() {
               <FileSpreadsheet className="size-5 shrink-0 text-text-2" aria-hidden />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[15px] font-medium">{b.fileName}</p>
-                <p className="num text-[13px] text-text-2">{b.platformLabel} · {b.formatLabel} · {new Date(b.importedAt).toLocaleString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
+                <p className="num text-[13px] text-text-2">{b.platformLabel} · {b.formatLabel} · {dateTime(b.importedAt)}</p>
                 <p className="num text-[13px] text-text-2">{im.batchMeta(b.confirmed, b.pending)} · {im.skippedMeta(b.skippedClosed, b.skippedDuplicate)}</p>
               </div>
               {b.status === 'undone' ? <StatusTag tone="neutral" label={im.undone} /> : (

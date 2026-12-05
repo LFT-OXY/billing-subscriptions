@@ -60,10 +60,15 @@ export const apiTokens = sqliteTable('api_tokens', {
   revokedAt: text('revoked_at'),
 });
 
+/** 可选主题：数据库枚举、设置接口与恢复备份的校验共用 */
+export const THEMES = ['light', 'dark', 'system'] as const;
+export type Theme = (typeof THEMES)[number];
+export const isTheme = (x: unknown): x is Theme => THEMES.includes(x as Theme);
+
 export const userSettings = sqliteTable('user_settings', {
   userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
   timezone: text('timezone').notNull().default('Asia/Shanghai'),
-  theme: text('theme', { enum: ['light', 'dark', 'system'] }).notNull().default('system'),
+  theme: text('theme', { enum: THEMES }).notNull().default('system'),
   reduceMotion: integer('reduce_motion', { mode: 'boolean' }).notNull().default(false),
 });
 

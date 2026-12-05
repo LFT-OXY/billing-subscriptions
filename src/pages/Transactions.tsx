@@ -4,7 +4,7 @@ import { ArrowDown, ArrowLeftRight, ArrowUp, Download, FileText, Info, PenLine, 
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
-import { Card, ConfirmDialog, EmptyState, ErrorState, Field, Money, PageHeader, Select, SkeletonRows, StatusTag, mdw } from '@/components/common';
+import { Card, CategoryOptions, ConfirmDialog, EmptyState, ErrorState, Field, Money, PageHeader, Select, SkeletonRows, StatusTag, mdw } from '@/components/common';
 import { useQuickAdd } from '@/components/QuickAdd';
 import { api, ApiError, type Result } from '@/lib/api';
 import { formatMoney, t, toMajor, toMinor } from '@/lib/i18n';
@@ -76,9 +76,7 @@ export function Transactions() {
           <Field label={x.category} htmlFor="f-cat">
             <Select id="f-cat" value={params.get('categoryId') ?? ''} onChange={(e) => set('categoryId', e.target.value)}>
               <option value="">{x.allCategories}</option>
-              {catList.filter((c) => !c.parentId).map((p) => (
-                <optgroup key={p.id} label={p.name}><option value={p.id}>{p.name}</option>{catList.filter((c) => c.parentId === p.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</optgroup>
-              ))}
+              <CategoryOptions cats={catList} />
             </Select>
           </Field>
           <Field label={x.merchant} htmlFor="f-m">
@@ -184,7 +182,7 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
           <Field label={x.category} htmlFor="te-c">
             <Select id="te-c" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
               <option value="">{t.uncategorized}</option>
-              {catList.filter((c) => !c.parentId).map((p) => <optgroup key={p.id} label={p.name}><option value={p.id}>{p.name}</option>{catList.filter((c) => c.parentId === p.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</optgroup>)}
+              <CategoryOptions cats={catList} />
             </Select>
           </Field>
         </div>

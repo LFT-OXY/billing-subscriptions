@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, count, eq, gt, isNull } from 'drizzle-orm';
 import { isValidTimeZone } from '../../shared/dates.ts';
 import type { DB } from '../db/index.ts';
-import { appSettings, invites, ledgers, userSettings, users } from '../db/schema.ts';
+import { appSettings, invites, isTheme, ledgers, userSettings, users, type Theme } from '../db/schema.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
 import { destroyUserSessions, hashToken, newToken } from '../auth/sessions.ts';
 import { generateTotpSecret, otpauthUri, verifyTotp } from '../auth/totp.ts';
@@ -118,8 +118,8 @@ export function updateSettings(db: DB, userId: string, x: { timezone?: unknown; 
     set.timezone = x.timezone as string;
   }
   if (x.theme !== undefined) {
-    if (!['light', 'dark', 'system'].includes(x.theme as string)) rule(msg.settings.themeInvalid, 'theme');
-    set.theme = x.theme as 'light' | 'dark' | 'system';
+    if (!isTheme(x.theme)) rule(msg.settings.themeInvalid, 'theme');
+    set.theme = x.theme as Theme;
   }
   if (x.reduceMotion !== undefined) set.reduceMotion = !!x.reduceMotion;
   if (Object.keys(set).length) db.update(userSettings).set(set).where(eq(userSettings.userId, userId)).run();

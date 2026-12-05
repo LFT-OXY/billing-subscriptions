@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Field, Select } from '@/components/common';
+import { CategoryOptions, Field, Select } from '@/components/common';
 import { api, ApiError, type Result } from '@/lib/api';
 import { CURRENCIES, CURRENCY_CODES, t, toMajor, toMinor, type Currency } from '@/lib/i18n';
 import { useAccounts, useCategories, useLedgerAction, useMe } from '@/lib/queries';
@@ -108,12 +108,7 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
         <Field label={f.category} htmlFor="sf-cat">
           <Select id="sf-cat" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
             <option value="">{f.noCategory}</option>
-            {expenseCats.filter((c) => !c.parentId).map((p) => (
-              <optgroup key={p.id} label={p.name}>
-                <option value={p.id}>{p.name}</option>
-                {expenseCats.filter((c) => c.parentId === p.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </optgroup>
-            ))}
+            <CategoryOptions cats={expenseCats} />
           </Select>
         </Field>
       </div>

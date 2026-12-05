@@ -4,7 +4,7 @@ import { Copy, Download, KeyRound, Pencil, Plus, ShieldCheck, Trash2, Upload } f
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import { Card, CardTitle, ConfirmDialog, Field, PageHeader, Segmented, Select, StatusTag } from '@/components/common';
+import { Card, CardTitle, ConfirmDialog, Field, PageHeader, Segmented, Select, StatusTag, dateTime } from '@/components/common';
 import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
@@ -280,7 +280,7 @@ function Admin({ me }: { me: Me }) {
   const b = bk ?? (backup.data ? { enabled: backup.data.settings.enabled, intervalHours: String(backup.data.settings.intervalHours), keep: String(backup.data.settings.keep) } : null);
   const saveBackup = useApiMutation(() => api.put('/api/admin/backup', { enabled: b!.enabled, intervalHours: Number(b!.intervalHours), keep: Number(b!.keep) }), () => setBk(null));
   const runBackup = useApiMutation(() => api.post('/api/admin/backup/run'));
-  const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : st.never);
+  const fmt = (iso: string | null) => (iso ? dateTime(iso) : st.never);
   return (
     <section className="mt-8">
       <h2 className="mb-3 px-1 text-[22px] font-bold">{st.admin}</h2>
