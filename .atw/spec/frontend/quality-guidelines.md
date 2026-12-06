@@ -13,4 +13,5 @@
 | 顶栏（桌面滚动后）与底部标签栏（手机）背后有渐隐底衬，内容不与导航控件叠在一起；页面最底的内容能滚出标签栏 | test | `e2e/flows.spec.ts:155`「桌面顶部胶囊」、`e2e/flows.spec.ts:176`「手机：底部标签栏」（每次检查前重新滚到底，避免异步加载变长导致不稳定）、`e2e/flows.spec.ts:231` 统计页手机明细滚出标签栏；实现 `src/components/Shell.tsx:161`、`src/components/Shell.tsx:201` | 12-06-billing-p1-ui-polish | — |
 | 状态不能只靠颜色：导入步骤条已完成步骤有对勾与读屏「已完成」 | test（部分：只覆盖导入步骤条） | `e2e/flows.spec.ts:75`；实现 `src/pages/Import.tsx:76` | design-system.md、12-06-billing-p1-ui-polish | — |
 | 图表系列色（`--chart-expense` / `--chart-income`，`bg-chart-*`）只用于图形，文字与数值用文字色令牌 | test | `tests/conventions.test.ts`「图表系列色只用于图形…」（盲区：JSX 行内 `style={{ color: 'var(--chart-…)' }}` 带引号的写法匹配不上） | design-system.md「数据图表」、12-06-billing-p2-reports 工单 01 | — |
+| 手机上小控件点击区 ≥44px（「…」、勾选框、别名「×」、规则删除），视觉大小不变、只在手机放大 | test（部分：分类与商户页、规则删除、订阅成本勾选框） | `e2e/flows.spec.ts` 手机用例（规则删除 :722，其余见「手机：头像菜单进入分类与商户」用例）；写法见 design-system.md「手机点击区」 | 12-06-billing-p2-reports 工单 09、11 | — |
 | 1440 与 390 视口对照视觉基线 | Docs only | 取证用 atw-ui 截图工具 `--compare`，尚未做成自动化测试 | PRD 测试决策、P1 评审复核遗留 | — |
