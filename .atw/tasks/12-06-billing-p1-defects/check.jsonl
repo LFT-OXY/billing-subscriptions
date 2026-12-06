@@ -1,0 +1,8 @@
+{"file": ".atw/spec/backend/index.md", "reason": "后端分层与总览"}
+{"file": ".atw/spec/backend/quality-guidelines.md", "reason": "规则表：新增拒绝条件须配界面、写操作须有往返测试、恢复引用白名单"}
+{"file": ".atw/spec/backend/database-guidelines.md", "reason": "恢复导出数据的引用字段约定"}
+{"file": ".atw/spec/backend/error-handling.md", "reason": "RuleError 422 与字段错误"}
+{"file": ".atw/spec/frontend/index.md", "reason": "前端总览"}
+{"file": ".atw/spec/frontend/design-system.md", "reason": "编辑表单输入框与错误提示样式"}
+{"file": ".atw/spec/frontend/quality-guidelines.md", "reason": "端到端跑整套、截图取证"}
+{"file": ".atw/spec/guides/cross-layer-thinking-guide.md", "reason": "后端新增前提时检查界面调用方"}
