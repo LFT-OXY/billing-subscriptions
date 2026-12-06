@@ -3,7 +3,7 @@
   "name": "billing-p2-reports",
   "title": "账单订阅 P2：统计报表与分类商户管理",
   "description": "第二阶段：统计报表、分类与商户管理、规则管理、汇率管理界面",
-  "status": "accept",
+  "status": "implement",
   "dev_type": null,
   "scope": null,
   "package": null,
