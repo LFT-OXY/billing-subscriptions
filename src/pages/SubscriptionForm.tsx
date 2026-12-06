@@ -105,8 +105,8 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
             {accs.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </Select>
         </Field>
-        <Field label={f.category} htmlFor="sf-cat">
-          <Select id="sf-cat" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+        <Field label={f.category} error={err('categoryId')} htmlFor="sf-cat">
+          <Select id="sf-cat" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} invalid={!!err('categoryId')}>
             <option value="">{f.noCategory}</option>
             <CategoryOptions cats={expenseCats} />
           </Select>

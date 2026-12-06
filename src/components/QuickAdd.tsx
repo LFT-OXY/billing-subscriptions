@@ -123,8 +123,8 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
         </Field>
       )}
       {kind !== 'transfer' && (
-        <Field label={q.category} htmlFor="qa-cat">
-          <Select id="qa-cat" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+        <Field label={q.category} error={err('categoryId')} htmlFor="qa-cat">
+          <Select id="qa-cat" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} invalid={!!err('categoryId')}>
             <option value="">{q.autoCategory}</option>
             <CategoryOptions cats={catOptions} />
           </Select>

@@ -187,8 +187,8 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
       {tx.kind !== 'transfer' && tx.kind !== 'adjustment' && (
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={x.merchant} htmlFor="te-m"><Input id="te-m" value={merchant} onChange={(e) => setMerchant(e.target.value)} /></Field>
-          <Field label={x.category} htmlFor="te-c">
-            <Select id="te-c" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+          <Field label={x.category} error={errors.categoryId} htmlFor="te-c">
+            <Select id="te-c" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} invalid={!!errors.categoryId}>
               <option value="">{t.uncategorized}</option>
               <CategoryOptions cats={catList} />
             </Select>

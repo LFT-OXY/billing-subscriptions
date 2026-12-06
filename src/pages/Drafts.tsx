@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, ArrowRight, Bot, Check, CheckCircle2, Copy, CreditCard, Download, FileText, RefreshCw, RotateCcw } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CategoryOptions, ErrorState, Money, PageHeader, Segmented, Select, SkeletonRows, SubIcon, md, mdw } from '@/components/common';
-import { api, type Result } from '@/lib/api';
+import { api, ApiError, type Result } from '@/lib/api';
 import { flyToTransactions } from '@/lib/fly';
 import { formatMoney, t } from '@/lib/i18n';
 import { EASE_OUT } from '@/lib/motion';
@@ -115,6 +115,7 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
   const p = d.payload;
   const rowRef = useRef<HTMLDivElement>(null);
   const [categoryId, setCategoryId] = useState(p.categoryId ?? '');
+  const [categoryError, setCategoryError] = useState('');
   const update = useLedgerAction((edits: Record<string, unknown>) => api.put<Result>(`/api/drafts/${d.id}`, edits), { silent: true });
   // 付款方式还没对应时，行内选账户等同于记住对应：同批与以后导入的同名付款方式都会对上
   const map = useLedgerAction((x: { raw: string; accountId: string }) => api.post<Result>('/api/pay-methods', { platform: p.platform, ...x }));
@@ -126,6 +127,8 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
   const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, { edits: categoryId !== (p.categoryId ?? '') ? { categoryId: categoryId || null } : {} }), {
     onDone: (r) => r.ok && flyToTransactions(rowRef.current),
   });
+  // 服务端以 categoryId 拒绝（分类已删除、收支类型对不上）时，原因显示在分类下拉下方
+  const confirmTx = () => confirm.mutate(undefined, { onError: (e) => { if (e instanceof ApiError && e.field === 'categoryId') setCategoryError(e.message); } });
   const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/discard`));
   const dup = useLedgerAction((decision: 'keep' | 'discard') => api.post<Result>(`/api/drafts/${d.id}/duplicate`, { decision }));
   const sign = p.kind === 'expense' ? -p.amount : p.amount;
@@ -159,9 +162,10 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
               </Select>
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1.5">{dr.category}<CategorySelect value={categoryId} onChange={setCategoryId} cats={cats} kind={p.kind === 'income' ? 'income' : 'expense'} invalid={!!d.flags.unknownMerchant && !categoryId} /></span>
+            <span className="inline-flex items-center gap-1.5">{dr.category}<CategorySelect value={categoryId} onChange={(v) => { setCategoryId(v); setCategoryError(''); }} cats={cats} kind={p.kind === 'income' ? 'income' : 'expense'} invalid={!!categoryError || (!!d.flags.unknownMerchant && !categoryId)} /></span>
           )}
         </div>
+        {categoryError && <p className="mt-1.5 text-[13px] font-medium text-warn-text" role="alert">{categoryError}</p>}
         {p.note && <p className="mt-2 text-[14px] text-text-2">{p.note}</p>}
         {d.duplicateOf && <p className="num mt-2 flex items-center gap-1.5 text-[14px] text-text-2"><Copy className="size-4" aria-hidden />{dr.existing(`${mdw(d.duplicateOf.date)} ${d.duplicateOf.merchantName} ${formatMoney(d.duplicateOf.amount, d.duplicateOf.currency)} · ${d.duplicateOf.sourceLabel}`)}</p>}
         {p.kind === 'refund' && <p className="num mt-2 flex items-center gap-1.5 text-[14px] text-text-2"><RotateCcw className="size-4" aria-hidden />{d.refundTarget ? dr.refundOf(`${md(d.refundTarget.date)} ${d.refundTarget.merchantName} ${formatMoney(d.refundTarget.amount)}`) : dr.refundUnlinked}</p>}
@@ -173,11 +177,11 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
           <>
             <Button variant="secondary" size="sm" onClick={() => dup.mutate('keep')}>{dr.keepBoth}</Button>
             <Button variant="destructive" size="sm" onClick={() => dup.mutate('discard')}>{dr.discardThis}</Button>
-            <Button size="sm" disabled={confirm.isPending} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirm}</Button>
+            <Button size="sm" disabled={confirm.isPending} onClick={confirmTx}><Check aria-hidden />{dr.confirm}</Button>
           </>
         ) : (
           <>
-            <Button size="sm" disabled={confirm.isPending} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirm}</Button>
+            <Button size="sm" disabled={confirm.isPending} onClick={confirmTx}><Check aria-hidden />{dr.confirm}</Button>
             <Button variant="secondary" size="sm" onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
           </>
         )}

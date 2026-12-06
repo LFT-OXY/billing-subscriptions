@@ -206,6 +206,16 @@ export class LedgerService {
   private getCategory(id: string) {
     return this.db.select().from(categories).where(and(eq(categories.id, id), eq(categories.ledgerId, this.ledgerId))).get();
   }
+  /**
+   * 写入交易、订阅前校验分类引用：须存在、属于本账本、收支类型对得上（收入配收入分类，其余配支出分类）。
+   * 分类迁移不升版本号，旧表单带回已删分类的 ID 只能靠这里拦住。空值表示未分类，放行
+   */
+  private assertCategoryFor(categoryId: string | null | undefined, kind: TxKind | 'subscription') {
+    if (!categoryId) return;
+    const c = this.getCategory(categoryId) ?? rule(t.rule.categoryGone, 'categoryId');
+    const want = kind === 'income' ? 'income' : 'expense';
+    if (c.kind !== want) rule(t.rule.categoryKindMismatch(t.kind[want]), 'categoryId');
+  }
   /** 同层（同一大类下，或同收支类型的大类之间）排在最后的位置 */
   private nextSort(parentId: string | null, kind: 'expense' | 'income') {
     const max = this.db.select({ m: sql<number | null>`max(${categories.sort})` }).from(categories)
@@ -954,6 +964,7 @@ export class LedgerService {
         if (to.currency !== acc.currency && !(Number.isInteger(input.toAmount) && input.toAmount! > 0)) rule(t.rule.crossCurrencyNeedsToAmount(to.currency), 'toAmount');
         row = { ...base, toAccountId: to.id, toAmount: to.currency === acc.currency ? input.amount : input.toAmount!, toCurrency: to.currency, merchantName: '' };
       } else {
+        this.assertCategoryFor(input.categoryId, input.kind);
         const name = input.merchantName?.trim() ?? '';
         // 手动记账遇到新商户名时直接建商户，之后可按商户筛选与学习分类
         const m = this.merchantFor(name) ?? (name ? this.addMerchant({ name, categoryId: input.categoryId ?? null }) : null);
@@ -981,6 +992,8 @@ export class LedgerService {
       for (const k of EDITABLE_TX) if (changes[k] !== undefined) (set as Record<string, unknown>)[k] = changes[k];
       if (set.amount !== undefined && !(Number.isInteger(set.amount) && (tx.kind === 'adjustment' ? set.amount !== 0 : set.amount > 0))) rule(t.rule.amountPositive, 'amount');
       if (set.date !== undefined && !isIsoDate(set.date)) rule(t.rule.invalidDate, 'date');
+      // 分类没变照常保存（与账户没变同理）；变了才校验
+      if (set.categoryId !== undefined && set.categoryId !== tx.categoryId) this.assertCategoryFor(set.categoryId, tx.kind);
       if (set.accountId !== undefined) {
         const acc = this.account(set.accountId) ?? rule(t.rule.selectAccount, 'accountId');
         // 改到已归档账户与新建转账一样拒绝；账户没变（本来就在已归档账户上）照常保存
@@ -1414,6 +1427,7 @@ export class LedgerService {
     const { payload: p, flags } = this.applyDraftEdits(d, edits);
     const b = blockers({ kind: 'transaction', flags, categoryId: p.categoryId });
     if (b.length) return { ok: false, message: b[0].message };
+    if (p.kind !== 'transfer') this.assertCategoryFor(p.categoryId, p.kind);
     const acc = this.account(p.accountId) ?? rule(t.rule.selectAccount, 'accountId');
     // 先做会被拒绝的折算，再写商户和学习规则：拒绝时返回 ok:false 不回滚事务，之前的写入会留下
     let amount = p.amount;
@@ -1587,7 +1601,8 @@ export class LedgerService {
   private sub(id: string) {
     return this.db.select().from(subscriptions).where(and(eq(subscriptions.id, id), eq(subscriptions.ledgerId, this.ledgerId))).get();
   }
-  private validateSub(x: Partial<SubscriptionInput>, partial: boolean) {
+  private validateSub(x: Partial<SubscriptionInput>, partial: boolean, current?: SubRow) {
+    if (x.categoryId !== undefined && x.categoryId !== current?.categoryId) this.assertCategoryFor(x.categoryId, 'subscription');
     const need = (k: keyof SubscriptionInput) => !partial || x[k] !== undefined;
     if (need('name') && !x.name?.trim()) rule(t.rule.nameRequired, 'name');
     if (need('amount') && !(Number.isInteger(x.amount) && x.amount! > 0)) rule(t.rule.amountPositive, 'amount');
@@ -1624,7 +1639,7 @@ export class LedgerService {
     return this.atomic(() => {
       const s = this.sub(id) ?? notFound(t.rule.subscriptionNotFound);
       assertVersion(s.version, expectedVersion);
-      this.validateSub(x, true);
+      this.validateSub(x, true, s);
       const set: Partial<SubRow> = {};
       for (const k of ['name', 'icon', 'amount', 'currency', 'accountId', 'startDate', 'trialEnd', 'trialAmount', 'categoryId', 'tolerancePct', 'earlyDays', 'lateDays', 'graceDays', 'remindDays', 'note'] as const) {
         if (x[k] !== undefined) (set as Record<string, unknown>)[k] = x[k];

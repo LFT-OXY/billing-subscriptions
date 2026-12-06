@@ -907,3 +907,23 @@ test('手机：头像菜单进入「分类与商户」；分类与商户的「�
   await expect(costPick).toBeVisible();
   expect(await tapSize(costPick.locator('xpath=ancestor::label[1]'))).toBeGreaterThanOrEqual(44);
 });
+
+test('交易：编辑弹窗打开期间分类被迁移删除，只改备注保存被拒，原因显示在分类字段旁，交易分类仍是迁移目标', async ({ page }) => {
+  await login(page);
+  const cash = (await (await page.request.post('/api/accounts', { data: { name: '旧表单账户', type: 'cash', currency: 'CNY', openingBalance: 0 } })).json()).data as { id: string };
+  const newCat = async (name: string) => (await (await page.request.post('/api/categories', { data: { name } })).json()).data.id as string;
+  const [stale, target] = [await newCat('旧表单分类'), await newCat('迁移目标分类')];
+  expect((await page.request.post('/api/transactions', { data: { kind: 'expense', amount: 1800, accountId: cash.id, merchantName: '旧表单咖啡', categoryId: stale } })).ok()).toBe(true);
+  await page.goto('/transactions');
+  await page.getByRole('button', { name: /旧表单咖啡/ }).first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('分类')).toHaveValue(stale);
+  // 弹窗开着时，别处把这个分类迁到目标后删除（迁移不升交易版本号）
+  expect((await page.request.delete(`/api/categories/${stale}?targetId=${target}`)).ok()).toBe(true);
+  await dialog.getByLabel('备注').fill('补备注');
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(dialog.getByLabel('分类')).toHaveAttribute('aria-invalid', 'true');
+  await expect(dialog.getByRole('alert').filter({ hasText: '分类已不存在' })).toBeVisible();
+  const tx = ((await (await page.request.get('/api/transactions')).json()).items as { merchantName: string; categoryId: string; note: string }[]).find((x) => x.merchantName === '旧表单咖啡')!;
+  expect(tx).toMatchObject({ categoryId: target, note: '' });
+});

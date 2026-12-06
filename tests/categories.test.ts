@@ -295,4 +295,100 @@ describe('分类接口：只作用于自己的账本', () => {
       rmSync(s.dir, { recursive: true, force: true });
     }
   });
+  it('写入分类：用别的账本的分类被拒；迁移后旧编辑表单保存返回 422 且字段是 categoryId', async () => {
+    const s = await server();
+    try {
+      const a = await s.user('alice');
+      const b = await s.user('bob');
+      const aCats = (await a.get('/api/categories')).data.items as { id: string; name: string }[];
+      const coffee = aCats.find((c) => c.name === '咖啡茶饮')!;
+      const dining = aCats.find((c) => c.name === '正餐')!;
+      const bAcc = (await b.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+      const cross = await b.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: bAcc.id, merchantName: '咖啡', categoryId: coffee.id });
+      expect(cross.status).toBe(422);
+      expect(cross.data.error.field).toBe('categoryId');
+
+      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+      const tx = (await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '咖啡', categoryId: coffee.id })).data.data;
+      expect((await a.del(`/api/categories/${coffee.id}?targetId=${dining.id}`)).status).toBe(200);
+      const stale = await a.put(`/api/transactions/${tx.id}`, { version: tx.version, changes: { note: '补备注', categoryId: coffee.id } });
+      expect(stale.status).toBe(422);
+      expect(stale.data.error.field).toBe('categoryId');
+      expect((await a.get('/api/transactions')).data.items[0]).toMatchObject({ categoryId: dining.id, note: '' });
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('写入分类时校验分类引用（工单 12-06-billing-p2-reports #12）', () => {
+  // 被拒时带回状态码与字段名，前端按字段名把错误显示在分类旁
+  const refusal = (fn: () => unknown) => {
+    try {
+      fn();
+    } catch (e) {
+      if (e instanceof RuleError) return { status: e.status, field: e.field };
+      throw e;
+    }
+    return null;
+  };
+  const bad = { status: 422, field: 'categoryId' };
+
+  it('复现：分类迁移删除后，打开着的旧编辑表单用迁移前的分类与旧版本号只改备注，被拒绝，交易分类仍是迁移目标', () => {
+    const { L, id, spend } = setup();
+    const cat = id('food-coffee');
+    const target = id('food-dining');
+    const tx = spend(cat);
+    expect(L.deleteCategory(cat, target).ok).toBe(true);
+    expect(refusal(() => L.editTransaction(tx.id, { note: '补备注', categoryId: cat }, tx.version))).toEqual(bad);
+    expect(L.getTransaction(tx.id)).toMatchObject({ categoryId: target, note: '', version: tx.version });
+  });
+  it('编辑交易：改到收支类型对不上的分类被拒；分类没变（含未分类）或改到对得上的分类照常保存', () => {
+    const { L, id, spend } = setup();
+    const tx = spend(id('food-coffee'));
+    expect(refusal(() => L.editTransaction(tx.id, { categoryId: id('income-salary') }, tx.version))).toEqual(bad);
+    expect(L.editTransaction(tx.id, { categoryId: id('food-coffee'), note: '同分类' }, tx.version).data).toMatchObject({ categoryId: id('food-coffee'), note: '同分类' });
+    const v = L.getTransaction(tx.id)!.version;
+    expect(L.editTransaction(tx.id, { categoryId: id('food-dining') }, v).data!.categoryId).toBe(id('food-dining'));
+    expect(L.editTransaction(tx.id, { categoryId: null }, v + 1).data!.categoryId).toBeNull();
+  });
+  it('新增交易（记一笔）：分类不存在、收支类型对不上被拒，什么都不写', () => {
+    const { L, card, id } = setup();
+    const add = (kind: 'expense' | 'income', categoryId: string) => () => L.addTransaction({ kind, amount: toMinor(10), accountId: card, date: '2026-12-02', merchantName: '新商户', categoryId });
+    expect(refusal(add('expense', 'no-such-category'))).toEqual(bad);
+    expect(refusal(add('expense', id('income-salary')))).toEqual(bad);
+    expect(refusal(add('income', id('food-coffee')))).toEqual(bad);
+    expect(L.listTransactions({})).toHaveLength(0);
+    expect(L.listMerchants().map((m) => m.name)).not.toContain('新商户');
+    expect(L.addTransaction({ kind: 'income', amount: toMinor(10), accountId: card, date: '2026-12-02', merchantName: '公司', categoryId: id('income-salary') }).data!.categoryId).toBe(id('income-salary'));
+  });
+  it('确认交易草稿：确认时选的分类或草稿里的分类不存在、收支类型对不上被拒，草稿留在待确认', () => {
+    const { L, card, id } = setup();
+    const draft = (kind: 'expense' | 'income', categoryId?: string) =>
+      L.submitTransactionDraft('ai', { kind, date: '2026-12-03', amount: toMinor(12), accountId: card, merchantName: '面包房', categoryId }).data!.id;
+    const d1 = draft('expense');
+    expect(refusal(() => L.confirmDraft(d1, { categoryId: 'no-such-category' }))).toEqual(bad);
+    expect(refusal(() => L.confirmDraft(d1, { categoryId: id('income-salary') }))).toEqual(bad);
+    const d2 = draft('income', id('food-coffee'));
+    expect(refusal(() => L.confirmDraft(d2))).toEqual(bad);
+    expect(L.listDrafts().map((d) => d.id)).toEqual(expect.arrayContaining([d1, d2]));
+    expect(L.listTransactions({})).toHaveLength(0);
+    expect(L.confirmDraft(d1, { categoryId: id('food-grocery') }).ok).toBe(true);
+  });
+  it('订阅新增、编辑与订阅草稿确认：分类不存在或不是支出分类被拒；编辑时分类没变照常保存', () => {
+    const { L, card, id, subOn } = setup();
+    const input = { name: '视频会员', amount: toMinor(25), currency: 'CNY' as const, accountId: card, startDate: '2026-12-20', cycle: { unit: 'month' as const, every: 1 } };
+    expect(refusal(() => L.addSubscription({ ...input, categoryId: 'no-such-category' }))).toEqual(bad);
+    expect(refusal(() => L.addSubscription({ ...input, categoryId: id('income-salary') }))).toEqual(bad);
+    const coffee = id('food-coffee');
+    const sub = subOn(coffee);
+    expect(L.deleteCategory(coffee, id('food-dining')).ok).toBe(true);
+    expect(refusal(() => L.updateSubscription(sub.id, { categoryId: coffee, note: '旧表单' }, sub.version))).toEqual(bad);
+    expect(refusal(() => L.updateSubscription(sub.id, { categoryId: id('income-gift') }, sub.version))).toEqual(bad);
+    expect(L.listSubscriptions().find((s) => s.id === sub.id)).toMatchObject({ categoryId: id('food-dining'), note: '' });
+    expect(L.updateSubscription(sub.id, { categoryId: id('food-dining'), note: '新备注' }, sub.version).ok).toBe(true);
+    const d = L.submitSubscriptionDraft('ai', { ...input, categoryId: id('income-salary') }).data!.id;
+    expect(refusal(() => L.confirmDraft(d))).toEqual(bad);
+    expect(L.listSubscriptions().map((s) => s.name)).not.toContain('视频会员');
+  });
 });

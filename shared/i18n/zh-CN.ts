@@ -105,6 +105,8 @@ export const zhCN = {
     trialAmountInvalid: '试用价格不能小于 0',
     repaymentDayRange: '还款日要在 1–28 之间',
     categoryNotFound: '分类不存在',
+    categoryGone: '分类已不存在，请重新选择',
+    categoryKindMismatch: (want: string) => `请选${want}分类`,
     categoryInUse: (name: string, usage: { transactions: number; subscriptions: number; rules: number }) => {
       const parts = [
         usage.transactions && `${usage.transactions} 条交易`,
