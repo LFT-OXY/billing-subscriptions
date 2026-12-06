@@ -75,6 +75,16 @@ describe('条形排行组件', () => {
     expect(html).toMatch(/data-rank-bar="food"[^>]*style="width:100%"/);
     expect(html).toMatch(/data-rank-bar="rent"[^>]*style="width:50%"/);
   });
+  it('很小的条最短也有 12px（不短于条高），零值不画条', () => {
+    const items: RankItem[] = [
+      { key: 'big', label: 'Big', value: 1_000_000 },
+      { key: 'tiny', label: 'Tiny', value: 1 },
+      { key: 'zero', label: 'Zero', value: 0 },
+    ];
+    const { html } = doc(render({ items, showPercent: false }));
+    expect(html).toMatch(/data-rank-bar="tiny"[^>]*class="[^"]*\bmin-w-3\b/);
+    expect(html).not.toMatch(/data-rank-bar="zero"[^>]*class="[^"]*\bmin-w-3\b/);
+  });
   it('可以不显示百分比列', () => {
     const { html } = doc(render({ items: CATS, showPercent: false }));
     expect(html).toContain('¥600.00');

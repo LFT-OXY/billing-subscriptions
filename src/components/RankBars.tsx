@@ -2,7 +2,8 @@ import { useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ChevronDown } from 'lucide-react';
 import { cn } from 'cn';
-import { formatMoney, type Currency } from '@/lib/i18n';
+import { Money } from '@/components/common';
+import type { Currency } from '@/lib/i18n';
 
 // 横向条形排行（design-system.md「数据图表」）：统计页的月度明细、分类占比、订阅成本共用。
 // 单一系列，条只用支出色（系统蓝），子项用它 55% 透明度；文字与数值只用文字色令牌。
@@ -54,10 +55,12 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, d
     expandable ? 'grid-cols-[1rem_minmax(0,1fr)_auto] md:grid-cols-[1rem_minmax(0,7.5rem)_minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_auto]',
   );
   const barCell = cn('max-md:order-last', expandable ? 'max-md:col-start-2 max-md:col-end-[-1]' : 'max-md:col-span-full');
+  // 条最短 12px（不短于条高），否则会被画成竖着的小圆点；零值不画
+  const barCls = (v: number, tone: string) => cn('block h-full rounded-full', tone, widthOf(v) > 0 && 'min-w-3');
   const nums = (v: number, of: number, sub?: boolean) => (
     <span className="num flex items-baseline justify-end gap-2.5 text-right">
       {showPercent && <span className="w-[3.25rem] text-[13px] text-text-2">{share(v, of)}</span>}
-      <span className={cn('min-w-[6.5rem] text-[14px]', sub ? 'text-text-2' : 'text-text')}>{formatMoney(v, currency)}</span>
+      <Money value={v} currency={currency} className={cn('min-w-[6.5rem] text-[14px]', sub ? 'text-text-2' : 'text-text')} />
     </span>
   );
   const rowCls = 'w-full rounded-[10px] px-1.5 text-left outline-offset-2 transition-colors duration-150 focus-visible:outline-2';
@@ -72,7 +75,7 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, d
           <>
             {expandable && (subs.length ? <ChevronDown className={cn('size-4 text-text-2 transition-transform duration-150', !isOpen && '-rotate-90')} aria-hidden /> : <span />)}
             <span className="truncate text-[15px] font-medium text-text">{item.label}</span>
-            <span className={cn(barCell, 'h-2.5')}><span data-rank-bar={item.key} className="block h-full rounded-full bg-chart-expense" style={{ width: `${widthOf(item.value)}%` }} /></span>
+            <span className={cn(barCell, 'h-2.5')}><span data-rank-bar={item.key} className={barCls(item.value, 'bg-chart-expense')} style={{ width: `${widthOf(item.value)}%` }} /></span>
             {nums(item.value, sum)}
           </>
         );
@@ -102,7 +105,7 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, d
                     <>
                       {expandable && <span />}
                       <span className="truncate pl-2 text-[14px] text-text-2">{s.label}</span>
-                      <span className={cn(barCell, 'h-2')}><span data-rank-bar={s.key} className="block h-full rounded-full bg-chart-expense/55" style={{ width: `${widthOf(s.value)}%` }} /></span>
+                      <span className={cn(barCell, 'h-2')}><span data-rank-bar={s.key} className={barCls(s.value, 'bg-chart-expense/55')} style={{ width: `${widthOf(s.value)}%` }} /></span>
                       {nums(s.value, item.value, true)}
                     </>
                   );
