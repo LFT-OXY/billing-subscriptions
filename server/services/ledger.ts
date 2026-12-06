@@ -444,10 +444,13 @@ export class LedgerService {
       if (set.date !== undefined && !isIsoDate(set.date)) rule(t.rule.invalidDate, 'date');
       if (set.accountId !== undefined) {
         const acc = this.account(set.accountId) ?? rule(t.rule.selectAccount, 'accountId');
+        // 改到已归档账户与新建转账一样拒绝；账户没变（本来就在已归档账户上）照常保存
+        if (tx.kind === 'transfer' && acc.archived && acc.id !== tx.accountId) rule(t.rule.accountArchived(acc.name), 'accountId');
         set.currency = acc.currency;
       }
       if (set.toAccountId !== undefined && tx.kind === 'transfer') {
         const to = this.account(set.toAccountId) ?? rule(t.rule.selectToAccount, 'toAccountId');
+        if (to.archived && to.id !== tx.toAccountId) rule(t.rule.accountArchived(to.name), 'toAccountId');
         if (to.id === (set.accountId ?? tx.accountId)) rule(t.rule.sameAccount, 'toAccountId');
         set.toCurrency = to.currency;
       }

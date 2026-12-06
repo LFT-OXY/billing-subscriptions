@@ -568,3 +568,75 @@ describe('删除分类：还在用就拒绝，删除后导出的备份能恢复'
     expect(view(target)).toEqual(view(L));
   });
 });
+
+describe('修改转账：补填到账金额、拒绝改到已归档账户', () => {
+  const setup = () => {
+    const L = createTestEnv('2026-12-05').ledger;
+    const add = (name: string, currency: 'CNY' | 'USD') => L.addAccount({ name, type: 'debit', currency, openingBalance: 0, openingDate: '2026-12-01' }).data!.id;
+    const a = { cash: add('现金', 'CNY'), card: add('储蓄卡', 'CNY'), usd: add('美元卡', 'USD'), old: add('旧卡', 'CNY') };
+    L.archiveAccount(a.old);
+    const balance = (id: string) => L.listAccounts({ includeArchived: true }).find((x) => x.id === id)!.balance;
+    const ruleOf = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (e) {
+        if (e instanceof RuleError) return { message: e.message, field: e.field };
+        throw e;
+      }
+      return null;
+    };
+    const cross = () => L.addTransaction({ kind: 'transfer', amount: toMinor(71.3), accountId: a.cash, toAccountId: a.usd, toAmount: toMinor(10, 'USD'), date: '2026-12-02' }).data!;
+    const same = () => L.addTransaction({ kind: 'transfer', amount: toMinor(100), accountId: a.cash, toAccountId: a.card, date: '2026-12-02' }).data!;
+    return { L, a, balance, ruleOf, cross, same };
+  };
+  it('跨币种转账改金额并同时给出到账金额，保存成功，两个账户余额按新值计算', () => {
+    const { L, a, balance, cross } = setup();
+    const tx = cross();
+    expect(L.editTransaction(tx.id, { amount: toMinor(142.6), toAmount: toMinor(20, 'USD') }, tx.version).ok).toBe(true);
+    expect([balance(a.cash), balance(a.usd)]).toEqual([-toMinor(142.6), toMinor(20, 'USD')]);
+  });
+  it('跨币种转账只改日期和备注（表单照样带上原金额）不需要到账金额', () => {
+    const { L, a, balance, cross } = setup();
+    const tx = cross();
+    expect(L.editTransaction(tx.id, { date: '2026-12-03', amount: tx.amount, note: '换汇' }, tx.version).ok).toBe(true);
+    expect(L.getTransaction(tx.id)).toMatchObject({ date: '2026-12-03', note: '换汇', toAmount: toMinor(10, 'USD') });
+    expect(balance(a.usd)).toBe(toMinor(10, 'USD'));
+  });
+  it('跨币种转账改了金额、到账金额清空（表单发 null）时被拒绝，字段为 toAmount', () => {
+    const { L, ruleOf, cross } = setup();
+    const tx = cross();
+    expect(ruleOf(() => L.editTransaction(tx.id, { amount: toMinor(100), toAmount: null }, tx.version))).toMatchObject({ field: 'toAmount' });
+  });
+  it('把转出账户改成已归档账户被拒绝，提示与新建转账相同，字段为 accountId，交易不变', () => {
+    const { L, a, ruleOf, same } = setup();
+    const tx = same();
+    const fromNew = ruleOf(() => L.addTransaction({ kind: 'transfer', amount: toMinor(100), accountId: a.old, toAccountId: a.card, date: '2026-12-02' }));
+    expect(ruleOf(() => L.editTransaction(tx.id, { accountId: a.old }, tx.version))).toEqual({ message: '「旧卡」已归档，不能再记账', field: 'accountId' });
+    expect(fromNew).toEqual({ message: '「旧卡」已归档，不能再记账', field: 'accountId' });
+    expect(L.getTransaction(tx.id)).toMatchObject({ accountId: a.cash, version: 1 });
+  });
+  it('把转入账户改成已归档账户被拒绝，字段为 toAccountId', () => {
+    const { L, a, ruleOf, same } = setup();
+    const tx = same();
+    expect(ruleOf(() => L.editTransaction(tx.id, { toAccountId: a.old }, tx.version))).toEqual({ message: '「旧卡」已归档，不能再记账', field: 'toAccountId' });
+    expect(L.getTransaction(tx.id)).toMatchObject({ toAccountId: a.card, version: 1 });
+  });
+  it('改到已归档账户的修改提议确认被拒绝，提议留在草稿箱，交易不变', () => {
+    const { L, a, same } = setup();
+    const tx = same();
+    const card2 = L.addAccount({ name: '工资卡', type: 'debit', currency: 'CNY', openingBalance: 0, openingDate: '2026-12-01' }).data!.id;
+    const id = L.proposeModify('ai', tx.id, { accountId: card2 }, '').data!.id;
+    L.archiveAccount(card2);
+    expect(() => L.confirmDraft(id)).toThrow('「工资卡」已归档，不能再记账');
+    expect(L.listDrafts('all').map((d) => d.id)).toEqual([id]);
+    expect(L.getTransaction(tx.id)).toMatchObject({ accountId: a.cash, version: 1 });
+  });
+  it('转账本来就在已归档账户上时，只改备注照常保存', () => {
+    const { L, a } = setup();
+    L.unarchiveAccount(a.old);
+    const tx = L.addTransaction({ kind: 'transfer', amount: toMinor(100), accountId: a.old, toAccountId: a.card, date: '2026-12-02' }).data!;
+    L.archiveAccount(a.old);
+    // 带上原来的两个账户（调用方回传未改动的字段），账户没变就不按归档拒绝
+    expect(L.editTransaction(tx.id, { accountId: a.old, toAccountId: a.card, amount: tx.amount, note: '旧账' }, tx.version).ok).toBe(true);
+  });
+});

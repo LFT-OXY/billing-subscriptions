@@ -153,11 +153,14 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
   const [merchant, setMerchant] = useState(tx.merchantName);
   const [categoryId, setCategoryId] = useState(tx.categoryId ?? '');
   const [note, setNote] = useState(tx.note);
+  // 跨币种转账：到账金额按到账币种单独填写；同币种由服务端跟着金额走
+  const crossCurrency = tx.kind === 'transfer' && !!tx.toCurrency && tx.toCurrency !== tx.currency;
+  const [toAmount, setToAmount] = useState(crossCurrency && tx.toAmount != null ? String(toMajor(tx.toAmount, tx.toCurrency!)) : '');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [confirmDel, setConfirmDel] = useState(false);
   const save = useLedgerAction(() => api.put<Result>(`/api/transactions/${tx.id}`, {
     version: tx.version,
-    changes: { date, amount: tx.kind === 'adjustment' ? Math.sign(tx.amount) * toMinor(Number(amount), tx.currency) : toMinor(Number(amount), tx.currency), note, ...(tx.kind !== 'transfer' ? { merchantName: merchant, categoryId: categoryId || null } : {}) },
+    changes: { date, amount: tx.kind === 'adjustment' ? Math.sign(tx.amount) * toMinor(Number(amount), tx.currency) : toMinor(Number(amount), tx.currency), note, ...(tx.kind !== 'transfer' ? { merchantName: merchant, categoryId: categoryId || null } : {}), ...(crossCurrency ? { toAmount: toAmount.trim() === '' ? null : toMinor(Number(toAmount), tx.toCurrency!) } : {}) },
   }), { onDone: onClose });
   const del = useLedgerAction(() => api.del<Result>(`/api/transactions/${tx.id}?version=${tx.version}`), { onDone: onClose });
   const undoAuto = useLedgerAction(() => api.post<Result>(`/api/transactions/${tx.id}/undo-auto-post`), { onDone: onClose });
@@ -175,6 +178,11 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={x.date} error={errors.date} htmlFor="te-date"><Input id="te-date" type="date" className="num" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         <Field label={`${t.ui.quickAdd.amount}（${tx.currency}）`} error={errors.amount} htmlFor="te-amt"><Input id="te-amt" inputMode="decimal" className="num" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={!!errors.amount} /></Field>
+        {crossCurrency && (
+          <Field className="sm:col-start-2" label={`${t.ui.quickAdd.toAmount}（${tx.toCurrency}）`} error={errors.toAmount} htmlFor="te-toamt">
+            <Input id="te-toamt" inputMode="decimal" className="num" value={toAmount} onChange={(e) => setToAmount(e.target.value)} aria-invalid={!!errors.toAmount} />
+          </Field>
+        )}
       </div>
       {tx.kind !== 'transfer' && tx.kind !== 'adjustment' && (
         <div className="grid gap-3 sm:grid-cols-2">
