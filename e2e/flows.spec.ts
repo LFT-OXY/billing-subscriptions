@@ -34,6 +34,32 @@ test('统计：还没有交易时显示空状态与「导入账单」，不显�
   await expect(page.getByText('还没有可统计的交易').first()).toBeVisible();
   await expect(page.getByRole('link', { name: '导入账单' })).toBeVisible();
   await expect(page.getByRole('img', { name: /每月收入与支出柱状图/ })).toHaveCount(0);
+  // 没有订阅也没有交易：只有空状态
+  await expect(page.locator('[data-subscription-cost]')).toHaveCount(0);
+});
+
+test('统计：只有订阅、没有交易时，空状态旁照常显示订阅成本', async ({ browser, page }) => {
+  await login(page);
+  // 另开一个只有订阅的账号，不影响后面用例里管理员的数据
+  const user = { username: 'subonly', password: 'subonly password 123' };
+  expect((await page.request.post('/api/admin/users', { data: { ...user, role: 'user' } })).ok()).toBe(true);
+  const ctx = await browser.newContext();
+  const p = await ctx.newPage();
+  expect((await p.request.post('/api/auth/login', { data: user })).ok()).toBe(true);
+  expect((await p.request.post('/api/me/onboarded')).ok()).toBe(true);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const acc = await (await p.request.post('/api/accounts', { data: { name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0 } })).json();
+  expect((await p.request.post('/api/subscriptions', { data: { name: '只有订阅的会员', amount: 3000, currency: 'CNY', accountId: acc.data.id, startDate: today, cycle: { unit: 'month', every: 1 } } })).ok()).toBe(true);
+
+  await p.goto('/reports');
+  await expect(p.getByText('还没有可统计的交易').first()).toBeVisible();
+  await expect(p.getByRole('link', { name: '导入账单' })).toBeVisible();
+  await expect(p.getByRole('img', { name: /每月收入与支出柱状图/ })).toHaveCount(0);
+  const cost = p.locator('[data-subscription-cost]');
+  await expect(cost.getByRole('heading', { name: '订阅成本' })).toBeVisible();
+  await expect(cost.getByText('1 个计入的订阅，每月合计')).toBeVisible();
+  await expect(cost.locator('[data-cost-row]').first()).toContainText('只有订阅的会员');
+  await ctx.close();
 });
 
 test('记一笔：金额为 0 被拒绝并在字段旁提示；保存后出现在交易里', async ({ page }) => {

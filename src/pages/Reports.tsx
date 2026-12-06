@@ -9,6 +9,7 @@ import { RankBar, RankBars, type RankItem } from '@/components/RankBars';
 import { formatMoney, t } from '@/lib/i18n';
 import { useCategoryShare, useSubscriptionCosts, useTrend } from '@/lib/queries';
 import type { CategoryShare, SubscriptionCost, SubscriptionCosts, Trend } from '@/lib/types';
+import { tickLabel, trendScale } from '@/lib/trend-scale';
 import { addMonths, monthEnd } from '@shared/dates.ts';
 
 const r = t.ui.reports;
@@ -33,6 +34,14 @@ export function Reports() {
   };
   const d = q.data;
   const empty = d?.empty;
+  const hasCosts = !!useSubscriptionCosts().data?.items.length;
+  const costSort: CostSort = params.get('cost') === 'yearly' ? 'yearly' : 'monthly';
+  const onCostSort = (v: CostSort) => set('cost', v === 'monthly' ? null : v);
+  const emptyCard = (
+    <Card>
+      <EmptyState icon={BarChart3} title={r.emptyTitle} lead={r.emptyLead} action={<Link to="/import" className={buttonVariants()}><Download aria-hidden />{r.importBill}</Link>} />
+    </Card>
+  );
   const [fy, fm] = d ? ymParts(d.months[0].month) : [0, 0];
   const [ty, tm] = d ? ymParts(d.months[11].month) : [0, 0];
   return (
@@ -45,16 +54,20 @@ export function Reports() {
       {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>
         : !d ? <Card><CardTitle>{r.trend}</CardTitle><SkeletonRows rows={5} /></Card>
         : empty ? (
-          <Card>
-            <EmptyState icon={BarChart3} title={r.emptyTitle} lead={r.emptyLead} action={<Link to="/import" className={buttonVariants()}><Download aria-hidden />{r.importBill}</Link>} />
-          </Card>
+          // 空状态只占月度收支与分类占比的位置；订阅成本不依赖交易，有扣费中的订阅时照常显示
+          hasCosts ? (
+            <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+              {emptyCard}
+              <CostCard sort={costSort} onSort={onCostSort} />
+            </div>
+          ) : emptyCard
         ) : (
           <div className="grid min-w-0 gap-5">
             <TrendCard d={d} view={params.get('view') === 'table' ? 'table' : 'chart'} onView={(v) => set('view', v === 'chart' ? null : v)}
               selected={pickMonth(d, params.get('month'))} onSelect={(ym) => set('month', ym)} />
             <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
               <ShareCard asOf={d.asOf} params={params} set={set} />
-              <CostCard sort={params.get('cost') === 'yearly' ? 'yearly' : 'monthly'} onSort={(v) => set('cost', v === 'monthly' ? null : v)} />
+              <CostCard sort={costSort} onSort={onCostSort} />
             </div>
             <p className="flex items-start gap-2 px-1 text-[13px] text-text-2"><Info className="mt-0.5 size-4 shrink-0" aria-hidden />{r.basis}</p>
           </div>
@@ -116,34 +129,18 @@ function useWidth<T extends HTMLElement>() {
   return [ref, w] as const;
 }
 
-/** 纵轴刻度：4 格，每格取 1、2、2.5、5 乘 10 的幂（单位：分） */
-function niceTicks(max: number) {
-  if (max <= 0) return [0, 2500, 5000, 7500, 10000];
-  const raw = max / 4;
-  const p = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map((k) => k * p).find((s) => s >= raw)!;
-  return [0, 1, 2, 3, 4].map((i) => i * step);
-}
-/** 刻度文字用「万」简写；不足一万按元取整 */
-function tickLabel(minor: number) {
-  const yuan = minor / 100;
-  if (yuan >= 10000) return r.wan(String(Math.round((yuan / 10000) * 10) / 10));
-  return String(Math.round(yuan));
-}
-
 function TrendChart({ months, asOf, selected, onSelect }: { months: Month[]; asOf: string; selected: string; onSelect: (ym: string) => void }) {
   const [ref, w] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const narrow = w < 500;
   const h = narrow ? 200 : 260;
   const pad = { l: 44, r: 8, t: 12, b: 28 };
-  const ticks = niceTicks(Math.max(...months.flatMap((m) => [m.expense, m.income])));
-  const max = ticks[4];
   const iw = Math.max(0, w - pad.l - pad.r);
   const ih = h - pad.t - pad.b;
   const slot = iw / months.length;
   const bw = Math.max(4, Math.min(14, slot * 0.26));
-  const y = (v: number) => pad.t + ih - (Math.max(0, v) / max) * ih;
+  // 退款大于支出的月份支出为负，纵轴随之含负值，柱子画在零线以下
+  const { ticks, y } = trendScale(months.flatMap((m) => [m.expense, m.income]), pad.t, ih);
   const tip = hover != null ? months[hover] : null;
   return (
     <div>
@@ -168,8 +165,8 @@ function TrendChart({ months, asOf, selected, onSelect }: { months: Month[]; asO
                 <g key={m.month}>
                   <g opacity={isSel || hover === i ? 1 : 0.55} className="transition-opacity duration-150">
                     {isSel && <rect x={pad.l + slot * i + 2} y={pad.t} width={slot - 4} height={ih} rx={10} fill="var(--fill)" />}
-                    <Bar x={cx - bw - 1} y={y(m.expense)} w={bw} h={y(0) - y(m.expense)} fill="var(--chart-expense)" />
-                    <Bar x={cx + 1} y={y(m.income)} w={bw} h={y(0) - y(m.income)} fill="var(--chart-income)" />
+                    <Bar x={cx - bw - 1} base={y(0)} end={y(m.expense)} w={bw} fill="var(--chart-expense)" />
+                    <Bar x={cx + 1} base={y(0)} end={y(m.income)} w={bw} fill="var(--chart-income)" />
                   </g>
                   {/* 月份文字不随柱子降透明度，否则对比度不足 4.5:1 */}
                   <text x={cx} y={h - 8} textAnchor="middle" className={cn('num text-[12px]', isSel ? 'fill-text font-semibold' : 'fill-text-2')}>
@@ -202,11 +199,13 @@ function TrendChart({ months, asOf, selected, onSelect }: { months: Month[]; asO
   );
 }
 
-/** 柱子：只有顶端圆角，底部贴着基线 */
-function Bar({ x, y, w, h, fill }: { x: number; y: number; w: number; h: number; fill: string }) {
+/** 柱子：从零线 base 画到 end，只有远离零线的一端圆角；负值向下画 */
+function Bar({ x, base, end, w, fill }: { x: number; base: number; end: number; w: number; fill: string }) {
+  const h = Math.abs(base - end);
   if (h <= 0) return null;
   const rad = Math.min(4, w / 2, h);
-  return <path d={`M${x},${y + h} V${y + rad} Q${x},${y} ${x + rad},${y} H${x + w - rad} Q${x + w},${y} ${x + w},${y + rad} V${y + h} Z`} fill={fill} />;
+  const d = end < base ? -rad : rad;
+  return <path d={`M${x},${base} V${end - d} Q${x},${end} ${x + rad},${end} H${x + w - rad} Q${x + w},${end} ${x + w},${end - d} V${base} Z`} fill={fill} />;
 }
 
 /** 为零时显示破折号 */
