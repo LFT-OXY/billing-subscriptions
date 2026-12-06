@@ -1,0 +1,6 @@
+{"file": ".atw/spec/frontend/index.md", "reason": "前端总览"}
+{"file": ".atw/spec/frontend/design-system.md", "reason": "顶部胶囊与底部标签栏外观、毛玻璃使用范围、状态不能只靠颜色、对比度令牌"}
+{"file": ".atw/spec/frontend/component-guidelines.md", "reason": "Shell 与页面组件写法"}
+{"file": ".atw/spec/frontend/quality-guidelines.md", "reason": "界面文字进消息目录、端到端跑整套、截图取证"}
+{"file": ".atw/tasks/12-06-billing-p1-ui-polish/research/discover-findings.md", "reason": "四个问题的代码定位、原型遮罩做法、对比度计算与用户决定"}
+{"file": ".atw/tasks/12-05-billing-subscriptions/ui-direction.md", "reason": "父任务视觉方向与视觉基线表"}

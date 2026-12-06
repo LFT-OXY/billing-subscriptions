@@ -155,6 +155,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[300] focus:rounded-lg focus:bg-card focus:px-3 focus:py-2">{t.ui.common.skip}</a>
       {/* 桌面：顶部悬浮胶囊；滚动超过约 24px 收缩为浮动毛玻璃胶囊 */}
       <header className={cn('sticky top-0 z-40 hidden transition-[padding] duration-[240ms] md:block', scrolled ? 'py-2' : 'py-5')}>
+        <div data-scrim="top" aria-hidden className={cn('scrim-top pointer-events-none absolute inset-x-0 top-0 -bottom-7 -z-10 transition-opacity duration-[240ms]', scrolled ? 'opacity-100' : 'opacity-0')} />
         <div className="mx-auto grid max-w-[1264px] grid-cols-[1fr_auto_1fr] items-center gap-4 px-8">
           <Brand page={pageName} scrolled={scrolled} />
           <nav aria-label={n.main} className={cn('flex items-center gap-1 rounded-full p-1 transition-[background-color,box-shadow] duration-[240ms]', scrolled ? 'glass shadow-pop hairline' : 'bg-fill')}>
@@ -193,6 +194,8 @@ export function Shell({ children }: { children: ReactNode }) {
         </motion.div>
       </main>
 
+      {/* 手机：标签栏背后从屏幕底边往上的渐隐底衬，盖住标签栏下方空隙里的正文 */}
+      <div data-scrim="bottom" aria-hidden className="scrim-bottom pointer-events-none fixed inset-x-0 bottom-0 z-30 h-[calc(100px+env(safe-area-inset-bottom))] md:hidden" />
       {/* 手机：底部悬浮胶囊标签栏，中间「＋」记一笔 */}
       <nav aria-label={n.main} className="glass fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 flex items-center justify-between rounded-full p-1.5 shadow-pop hairline md:hidden">
         {TABS.slice(0, 2).map((tab) => <TabItem key={tab.key} tab={tab} active={active === tab.key} />)}

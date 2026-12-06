@@ -63,8 +63,16 @@ test('导入账单：预览 → 导入 → 对应付款方式 → 选分类确�
   await expect(page.getByText('识别为 支付宝 · 支付宝 App CSV')).toBeVisible();
   await expect(page.locator('dl').getByText('将进入草稿箱').locator('..')).toContainText('2');
   await expect(page.locator('dl').getByText('交易关闭，跳过').locator('..')).toContainText('1');
+  // 步骤条：已完成的步骤除颜色外还有可读的「已完成」标记，当前步骤仍标为当前
+  const steps = page.getByRole('list').filter({ hasText: '选择账单文件' }).getByRole('listitem');
+  await expect(steps.nth(0)).toContainText('已完成');
+  await expect(steps.nth(1)).toHaveAttribute('aria-current', 'step');
+  await expect(steps.nth(1)).not.toContainText('已完成');
   await page.getByRole('button', { name: '导入 2 条到草稿箱' }).click();
   await expect(page.getByText(/已导入「支付宝交易明细.csv」：2 条进入草稿箱，跳过 1 笔交易关闭/)).toBeVisible();
+  await expect(steps.nth(0)).toContainText('已完成');
+  await expect(steps.nth(1)).toContainText('已完成');
+  await expect(steps.nth(2)).toHaveAttribute('aria-current', 'step');
   await page.getByRole('combobox').first().selectOption({ label: '支付宝余额' });
   await expect(page.getByText(/已记住：支付宝「余额」→ 支付宝余额/)).toBeVisible();
 
@@ -141,21 +149,41 @@ test('桌面顶部胶囊：向下滚动后收缩，页面名出现在品牌旁�
   await page.evaluate(() => document.body.style.setProperty('min-height', '3000px'));
   const nav = page.locator('header nav').first();
   const pageName = page.locator('header a[aria-label="账单订阅"] span').last();
+  // 顶栏背后的渐隐遮罩：滚动后出现，把顶栏下方的内容淡化；回到顶部消失
+  const scrim = page.locator('[data-scrim="top"]');
   await expect(pageName).toHaveText('交易');
   await expect(pageName).toHaveClass(/opacity-0/);
+  await expect(scrim).toHaveCSS('opacity', '0');
   await page.mouse.wheel(0, 400);
   await expect(nav).toHaveClass(/glass/);
   await expect(pageName).toHaveClass(/opacity-100/);
+  await expect(scrim).toHaveCSS('opacity', '1');
   await page.mouse.wheel(0, -2000);
   await expect(nav).not.toHaveClass(/glass/);
   await expect(pageName).toHaveClass(/opacity-0/);
+  await expect(scrim).toHaveCSS('opacity', '0');
 });
 
-test('手机：底部标签栏中间的「＋」打开记一笔', async ({ page }) => {
+test('手机：底部标签栏中间的「＋」打开记一笔；标签栏下方有底衬，页面最底的内容能完整滚出标签栏', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
   const tabbar = page.locator('nav[aria-label="主导航"]').last();
   await expect(tabbar).toBeVisible();
+  // 底衬从屏幕底边一直垫到标签栏上方，标签栏与底边之间的空隙不再透出正文
+  const scrim = page.locator('[data-scrim="bottom"]');
+  await expect(scrim).toBeVisible();
+  const bar = (await tabbar.boundingBox())!;
+  const under = (await scrim.boundingBox())!;
+  expect(under.y + under.height).toBeGreaterThanOrEqual(844);
+  expect(under.y).toBeLessThan(bar.y);
+  await page.goto('/import');
+  await expect(page.getByRole('heading', { name: '怎么导出账单' })).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(async () => {
+    const content = (await page.locator('main > div').boundingBox())!;
+    const barNow = (await tabbar.boundingBox())!;
+    return content.y + content.height <= barNow.y;
+  }).toBe(true);
   await tabbar.getByRole('button', { name: '记一笔' }).click();
   await expect(page.getByRole('dialog').getByRole('heading', { name: '记一笔' })).toBeVisible();
 });

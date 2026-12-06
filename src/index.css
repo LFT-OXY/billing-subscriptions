@@ -180,6 +180,9 @@
   .card { background: var(--card); border-radius: var(--r-card); box-shadow: var(--shadow-card); }
   .hairline { box-shadow: inset 0 0 0 0.5px var(--sep-strong); }
   .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+  /* 顶栏、底部标签栏背后的渐隐底衬：用页面底色把压到导航下的内容淡化（取自原型 .topbar::before） */
+  .scrim-top { background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 96%, transparent) 0%, color-mix(in srgb, var(--bg) 90%, transparent) 62%, transparent 100%); }
+  .scrim-bottom { background: linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 90%, transparent) 62%, transparent 100%); }
 }
 
 /* 减少动效：系统设置或应用内开关（html.rm）时，动效降为直接切换或淡入淡出 */

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { ArrowRight, Download, FileSpreadsheet, FileText, RefreshCw, Undo2, Upload } from 'lucide-react';
+import { ArrowRight, Check, Download, FileSpreadsheet, FileText, RefreshCw, Undo2, Upload } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -73,7 +73,7 @@ export function Import() {
           <ol className="mb-4 flex flex-wrap gap-2 text-[14px] font-medium">
             {[im.step1, im.step2, im.step3].map((s, i) => (
               <li key={s} aria-current={step === i + 1 ? 'step' : undefined} className={cn('inline-flex h-7 items-center gap-1.5 rounded-full px-3', step === i + 1 ? 'bg-accent-soft text-accent-text' : step > i + 1 ? 'bg-ok-soft text-ok-text' : 'bg-fill text-text-2')}>
-                <span className="num">{i + 1}</span>{s}
+                {step > i + 1 ? <><Check className="size-3.5" strokeWidth={3} aria-hidden /><span className="sr-only">{im.stepDone}</span></> : <span className="num">{i + 1}</span>}{s}
               </li>
             ))}
           </ol>
