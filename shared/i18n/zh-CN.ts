@@ -138,6 +138,7 @@ export const zhCN = {
     mergeUndoNewerFirst: (keep: string) => `「${keep}」之后又参与了新的合并，请先撤销更新的那次`,
     mergeKeepGone: (keep: string) => `保留的商户「${keep}」已经删除，不能撤销这次合并`,
     mergeUndoNameTaken: (name: string, owner: string) => `「${name}」现在用来识别商户「${owner}」，撤销后会认不清；请先从「${owner}」去掉这个名字再撤销`,
+    mergeUndoNameIsMerchant: (name: string, owner: string) => `「${name}」现在是商户「${owner}」的名称，撤销后会认不清；请先给「${owner}」改名，再去掉改名后留作别名的「${owner}」，然后撤销`,
     selectMerchant: '请选择商户',
     selectCategory: '请选择分类',
     ruleNotFound: '规则不存在',

@@ -576,7 +576,8 @@ export class LedgerService {
       const keepNames = new Set([keep!.name, ...this.aliasesOf(rec.keepId).filter((a) => !added.has(a.id)).map((a) => a.alias)].map((x) => x.toLowerCase()));
       for (const n of [...s.merchants.map((m) => m.name), ...s.aliases.map((a) => a.alias)]) {
         const clash = this.merchantsUsingName(n).find((x) => x.id !== rec.keepId) ?? (keepNames.has(n.toLowerCase()) ? keep! : undefined);
-        if (clash) rule(t.rule.mergeUndoNameTaken(n, clash.name));
+        // 撞上的是商户名称：名称去不掉，只能先改名，改名后旧名又会留作别名
+        if (clash) rule((clash.name.toLowerCase() === n.toLowerCase() ? t.rule.mergeUndoNameIsMerchant : t.rule.mergeUndoNameTaken)(n, clash.name));
       }
       const ledgerId = this.ledgerId;
       if (s.addedAliasIds.length) this.db.delete(merchantAliases).where(and(eq(merchantAliases.ledgerId, ledgerId), inArray(merchantAliases.id, s.addedAliasIds))).run();

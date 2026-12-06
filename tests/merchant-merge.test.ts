@@ -290,31 +290,50 @@ describe('撤销合并：恢复的名字与规则不和合并后的改动冲突'
     expect(merchant('三快')).toBeUndefined();
   });
   // 工单 13：查重要覆盖保留商户撤销后的名称与剩余别名
-  it('保留商户合并后改名成被并入商户的别名：撤销被拒绝并说明撞上了保留商户，商户、别名、交易、记录都不变', () => {
-    const { L, spend, merchant, rejection } = setup();
+  it('保留商户合并后改名成被并入商户的别名：撤销被拒绝，提示先给保留商户改名再去掉旧名留下的别名；商户、交易、规则、记录都不变', () => {
+    const { L, cat, spend, merchant, learn, rules, rejection } = setup();
     const a = L.addMerchant({ name: '甲店' }).id;
     const b = L.addMerchant({ name: '乙店', aliases: ['Bee'] }).id;
+    learn('乙店', cat('food-dining'), '2026-11-01');
     spend('乙店', '2026-12-03');
     const id = L.mergeMerchants(a, [a, b]).data!.id;
     expect(L.renameMerchant(a, 'Bee').ok).toBe(true);
-    const before = { m: L.listMerchants(), tx: L.listTransactions({}), h: L.listMerges() };
+    const before = { m: L.listMerchants(), tx: L.listTransactions({}), r: rules(), h: L.listMerges() };
     const r = rejection(() => L.undoMerge(id));
     expect(r).toMatchObject({ status: 422 });
-    expect(r?.message).toContain('「Bee」');
-    expect({ m: L.listMerchants(), tx: L.listTransactions({}), h: L.listMerges() }).toEqual(before);
+    expect(r?.message).toContain('先给「Bee」改名');
+    expect({ m: L.listMerchants(), tx: L.listTransactions({}), r: rules(), h: L.listMerges() }).toEqual(before);
     expect(merchant('乙店')).toBeUndefined();
   });
-  it('保留商户只改大小写（改成 bee）也被拦下，什么都不改', () => {
-    const { L, merchant, rejection } = setup();
+  it('保留商户只改大小写（改成 bee）也被拦下，提示里是保留商户现在的名字，什么都不改', () => {
+    const { L, cat, merchant, learn, rules, rejection } = setup();
     const a = L.addMerchant({ name: '甲店' }).id;
     const b = L.addMerchant({ name: '乙店', aliases: ['Bee'] }).id;
+    learn('乙店', cat('food-dining'), '2026-11-01');
     const id = L.mergeMerchants(a, [a, b]).data!.id;
     expect(L.renameMerchant(a, 'bee').ok).toBe(true);
-    const before = { m: L.listMerchants(), h: L.listMerges() };
+    const before = { m: L.listMerchants(), r: rules(), h: L.listMerges() };
     const r = rejection(() => L.undoMerge(id));
     expect(r).toMatchObject({ status: 422 });
-    expect(r?.message).toContain('「bee」');
-    expect({ m: L.listMerchants(), h: L.listMerges() }).toEqual(before);
+    expect(r?.message).toContain('先给「bee」改名');
+    expect({ m: L.listMerchants(), r: rules(), h: L.listMerges() }).toEqual(before);
+    expect(merchant('乙店')).toBeUndefined();
+  });
+  it('保留商户合并后重新加回被并入商户的别名（大小写不同）：撤销被拒绝并点出保留商户，提示去掉这个名字；什么都不改', () => {
+    const { L, cat, spend, merchant, learn, rules, rejection } = setup();
+    const a = L.addMerchant({ name: 'Ace' }).id;
+    const b = L.addMerchant({ name: '乙店', aliases: ['Bee'] }).id;
+    learn('乙店', cat('food-dining'), '2026-11-01');
+    spend('乙店', '2026-12-03');
+    const id = L.mergeMerchants(a, [a, b]).data!.id;
+    L.removeMerchantAlias(a, merchant('Ace')!.aliases.find((x) => x.alias === 'Bee')!.id);
+    expect(L.addMerchantAlias(a, 'BEE').ok).toBe(true);
+    const before = { m: L.listMerchants(), tx: L.listTransactions({}), r: rules(), h: L.listMerges() };
+    const r = rejection(() => L.undoMerge(id));
+    expect(r).toMatchObject({ status: 422 });
+    expect(r?.message).toContain('商户「Ace」');
+    expect(r?.message).toContain('从「Ace」去掉这个名字');
+    expect({ m: L.listMerchants(), tx: L.listTransactions({}), r: rules(), h: L.listMerges() }).toEqual(before);
     expect(merchant('乙店')).toBeUndefined();
   });
   it('保留商户合并后改名为不相干的名字：撤销照常可用，保留商户保留新名字', () => {
