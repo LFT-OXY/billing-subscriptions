@@ -2,7 +2,7 @@
 // 约定：每个修改操作都在一个 SQLite 事务里完成，并在结束前调用 settle()（生成扣费期、自动记账、自动匹配）。
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
-import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
+import { alias, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { addDays, dayOfMonth, diffDays, isIsoDate, isValidTimeZone, monthEnd, monthOf } from '../../shared/dates.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import { CURRENCIES, convertFromBase, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
@@ -15,7 +15,7 @@ import { classifyRow } from '../domain/classify.ts';
 import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cycle.ts';
 import { blockers, isRefundOf, isSuspectedDuplicate } from '../domain/drafts.ts';
 import { exceedsTolerance, fitsPeriod, periodStatus } from '../domain/periods.ts';
-import { balanceEffect, summarizeByMonth, trendMonths, trendTotals, type StatItem } from '../domain/stats.ts';
+import { balanceEffect, summarizeByCategory, summarizeByMonth, trendMonths, trendTotals, type CategoryShare, type StatItem } from '../domain/stats.ts';
 import type { Cycle, DraftFlags, DraftKind, Platform, StandardRow, TxKind, TxSource } from '../domain/types.ts';
 import { notFound, rule, RuleError, type Result } from './errors.ts';
 import { rateFor } from './fx.ts';
@@ -519,7 +519,10 @@ export class LedgerService {
     if (q.accountId) conds.push(or(eq(transactions.accountId, q.accountId), eq(transactions.toAccountId, q.accountId)));
     if (q.categoryId) {
       const ids = [q.categoryId, ...[...cats.values()].filter((c) => c.parentId === q.categoryId).map((c) => c.id)];
-      conds.push(inArray(transactions.categoryId, ids));
+      // 与统计口径一致：关联了原支出的退款按原支出的分类筛选（原支出没有分类时用退款自己的），统计页点分类跳过来才对得上
+      const orig = alias(transactions, 'orig');
+      const origCat = this.db.select({ c: orig.categoryId }).from(orig).where(and(eq(orig.id, transactions.refundOf), eq(orig.ledgerId, transactions.ledgerId)));
+      conds.push(inArray(sql`coalesce(${origCat}, ${transactions.categoryId})`, ids));
     }
     if (q.merchantId) conds.push(eq(transactions.merchantId, q.merchantId));
     if (q.min != null) conds.push(sql`abs(${transactions.amount}) >= ${q.min}`);
@@ -1332,7 +1335,11 @@ export class LedgerService {
       let catId = x.categoryId;
       if (x.kind === 'refund' && x.refundOf) catId = this.getTransaction(x.refundOf)?.categoryId ?? catId;
       const top = this.topCategoryOf(catId, cats);
-      return { kind: x.kind, valueCNY: c.value, isSubscription: subTx.has(x.id), topCategoryId: top?.id ?? null, topCategory: top?.name ?? t.uncategorized, fxFallback: c.fallback, date: x.date };
+      const sub = top && catId !== top.id ? cats.get(catId!) : undefined;
+      return {
+        kind: x.kind, valueCNY: c.value, isSubscription: subTx.has(x.id), topCategoryId: top?.id ?? null, topCategory: top?.name ?? t.uncategorized,
+        subCategoryId: sub?.id ?? null, subCategory: sub?.name ?? '', fxFallback: c.fallback, date: x.date,
+      };
     });
   }
   /** 月度统计：转账不算收支，退款冲减支出（冲减到原支出分类），余额调整单列；外币按交易日汇率折合 */
@@ -1353,6 +1360,13 @@ export class LedgerService {
     const firstYear = first ? Math.min(Number(first.slice(0, 4)), thisYear) : thisYear;
     const years = Array.from({ length: thisYear - firstYear + 1 }, (_, i) => thisYear - i);
     return { range, months: series, totals: trendTotals(series, current, first ? monthOf(first) : null), asOf: today, years, empty: !first };
+  }
+
+  /** 分类占比：某段日期内按两级分类汇总支出（已扣退款）或收入 */
+  categoryShare(from: string, to: string, kind: string): { from: string; to: string; kind: 'expense' | 'income'; total: number; fxFallback: boolean; categories: CategoryShare[] } {
+    if (!isIsoDate(from) || !isIsoDate(to) || from > to) rule(t.rule.invalidShareRange, 'from');
+    if (kind !== 'expense' && kind !== 'income') return rule(t.rule.invalidShareKind, 'kind');
+    return { from, to, kind, ...summarizeByCategory(this.statItems(from, to), kind) };
   }
 
   // ───────────────────────── 提醒 ─────────────────────────

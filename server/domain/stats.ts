@@ -1,4 +1,5 @@
 import { addMonths, monthOf } from '../../shared/dates.ts';
+import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import type { TxKind } from './types.ts';
 
 export interface StatItem {
@@ -8,6 +9,9 @@ export interface StatItem {
   /** 一级分类（退款取原支出的分类）；无分类为 null */
   topCategoryId: string | null;
   topCategory: string;
+  /** 二级分类（退款取原支出的分类）；直接记在一级分类上或无分类时为 null */
+  subCategoryId: string | null;
+  subCategory: string;
   fxFallback: boolean;
   /** 交易日期 'YYYY-MM-DD' */
   date: string;
@@ -53,6 +57,41 @@ export function summarizeByMonth(items: StatItem[], months: string[]): MonthSumm
       byCategory: [...a.byCat].map(([id, c]) => ({ id, name: c.name, value: c.value })).sort((x, y) => y.value - x.value),
     };
   });
+}
+export interface ShareNode { id: string | null; name: string; value: number }
+export interface CategoryShare extends ShareNode { children: ShareNode[] }
+/**
+ * 分类占比（两级）：支出口径为支出减退款（退款冲减到原支出分类），收入口径只算收入；转账、余额调整不计。
+ * 无分类归「未分类」；直接记在大类上的交易作为该大类下的「（未细分）」项（id 为 null）。
+ * 大类没有任何二级分类时不给子项；金额为 0 的项不列出；按金额从高到低排。
+ */
+export function summarizeByCategory(items: StatItem[], kind: 'expense' | 'income'): { total: number; fxFallback: boolean; categories: CategoryShare[] } {
+  const tops = new Map<string | null, { name: string; value: number; subs: Map<string | null, ShareNode> }>();
+  let fxFallback = false;
+  for (const it of items) {
+    const sign = it.kind === kind ? 1 : kind === 'expense' && it.kind === 'refund' ? -1 : 0;
+    if (!sign) continue;
+    fxFallback = fxFallback || it.fxFallback;
+    const top = tops.get(it.topCategoryId) ?? { name: it.topCategoryId == null ? t.uncategorized : it.topCategory, value: 0, subs: new Map() };
+    top.value += sign * it.valueCNY;
+    if (it.topCategoryId != null) {
+      const sub = top.subs.get(it.subCategoryId) ?? { id: it.subCategoryId, name: it.subCategoryId == null ? t.undividedCategory : it.subCategory, value: 0 };
+      sub.value += sign * it.valueCNY;
+      top.subs.set(it.subCategoryId, sub);
+    }
+    tops.set(it.topCategoryId, top);
+  }
+  const byValue = (a: ShareNode, b: ShareNode) => b.value - a.value;
+  const categories = [...tops]
+    .map(([id, c]) => {
+      const subs = [...c.subs.values()].filter((x) => x.value !== 0);
+      // 只有「（未细分）」一项时子项没有信息量，不给
+      const children = subs.some((x) => x.id != null) ? subs.sort(byValue) : [];
+      return { id, name: c.name, value: c.value, children };
+    })
+    .filter((c) => c.value !== 0)
+    .sort(byValue);
+  return { total: categories.reduce((n, c) => n + c.value, 0), fxFallback, categories };
 }
 /**
  * 趋势合计：支出（已扣退款）、收入、结余含未结束的当月。

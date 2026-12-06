@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { api, ApiError, type Result } from './api';
 import { toast } from './toast';
-import type { Account, Batch, Category, Draft, DraftCounts, DraftSummary, Me, Merchant, Overview, Reminder, Subscription, SubscriptionDetail, Trend, Tx } from './types';
+import type { Account, Batch, Category, CategoryShare, Draft, DraftCounts, DraftSummary, Me, Merchant, Overview, Reminder, Subscription, SubscriptionDetail, Trend, Tx } from './types';
 
 export const useMe = () => useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/api/me'), retry: false, staleTime: 30_000 });
 export const useOverview = () => useQuery({ queryKey: ['ledger', 'overview'], queryFn: () => api.get<Overview>('/api/overview') });
@@ -13,6 +13,9 @@ export const useSubscription = (id: string) => useQuery({ queryKey: ['ledger', '
 export const useDrafts = (filter: string) => useQuery({ queryKey: ['ledger', 'drafts', filter], queryFn: () => api.get<{ items: Draft[]; counts: DraftCounts; summary: DraftSummary; unmapped: { platform: string; raw: string; count: number }[] }>(`/api/drafts?filter=${filter}`) });
 export const useTransactions = (qs: string) => useQuery({ queryKey: ['ledger', 'tx', qs], queryFn: () => api.get<{ items: Tx[]; hasMore: boolean }>(`/api/transactions?${qs}`) });
 export const useTrend = (range: string) => useQuery({ queryKey: ['ledger', 'trend', range], queryFn: () => api.get<Trend>(`/api/stats/trend?range=${encodeURIComponent(range)}`) });
+export const useCategoryShare = (from: string, to: string, kind: 'expense' | 'income', enabled = true) => useQuery({
+  queryKey: ['ledger', 'share', from, to, kind], enabled, queryFn: () => api.get<CategoryShare>(`/api/stats/categories?${new URLSearchParams({ from, to, kind })}`),
+});
 export const useBatches = () => useQuery({ queryKey: ['ledger', 'batches'], queryFn: () => api.get<{ items: Batch[] }>('/api/imports') });
 export const useReminders = () => useQuery({ queryKey: ['ledger', 'reminders'], queryFn: () => api.get<{ items: Reminder[]; unread: number }>('/api/reminders'), refetchInterval: 5 * 60_000 });
 

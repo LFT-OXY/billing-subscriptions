@@ -114,6 +114,12 @@ export const ui = {
     cols: { month: '月份', expense: '支出', subscription: '其中订阅', refund: '退款冲减', income: '收入', adjustment: '余额调整', net: '结余' },
     detail: { expense: '支出（已扣退款）', subscription: '其中订阅', refund: '退款冲减', income: '收入', adjustment: '余额调整（不计入收支）', topCategories: '该月支出最多的分类', noExpense: '这个月没有支出', fxFallback: '这个月部分外币用了替代日期汇率' },
     emptyTitle: '还没有可统计的交易', emptyLead: '导入支付宝或微信账单、或者记几笔之后，这里会出现每月收支趋势和分类占比。', importBill: '导入账单',
+    share: {
+      title: '分类占比', kindLabel: '收支', expense: '支出', income: '收入', periodLabel: '时间段', month: '本月', last: '上月', year: '今年', custom: '自选',
+      from: '开始日期', to: '结束日期', total: '合计', count: (n: number) => `${n} 个大类`, empty: (kind: string) => `这段时间没有${kind}`,
+      invalidRange: '开始日期不能晚于结束日期', fxFallback: '部分外币用了替代日期汇率',
+      noteExpense: '退款已冲减到原支出所在的分类；转账和余额调整不计入。', noteIncome: '转账和余额调整不计入收入。',
+    },
     basis: '统计口径：转账不计入收支；退款冲减原支出；余额调整单列，不计入收支；外币按交易日汇率折合人民币，用了替代日期汇率的月份在明细里标注。',
   },
   reminders: { title: '提醒', empty: '没有新的提醒', markAll: '全部标为已读', unread: (n: number) => `${n} 条未读` },

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { balanceEffect, summarizeByMonth, trendMonths, trendTotals, type StatItem } from './stats.ts';
+import { balanceEffect, summarizeByCategory, summarizeByMonth, trendMonths, trendTotals, type StatItem } from './stats.ts';
 
 const item = (o: Partial<StatItem> & Pick<StatItem, 'kind' | 'valueCNY'>): StatItem => ({
-  isSubscription: false, topCategoryId: null, topCategory: '未分类', fxFallback: false, date: '2026-12-03', ...o,
+  isSubscription: false, topCategoryId: null, topCategory: '未分类', subCategoryId: null, subCategory: '', fxFallback: false, date: '2026-12-03', ...o,
 });
 
 describe('月度统计口径', () => {
@@ -46,6 +46,71 @@ describe('按时间段汇总：按月序列', () => {
   it('只有转账的月份收支都是 0，转账的替代汇率也不标', () => {
     const [m] = summarizeByMonth([item({ kind: 'transfer', valueCNY: 500, fxFallback: true })], ['2026-12']);
     expect(m).toMatchObject({ expense: 0, income: 0, adjustment: 0, fxFallback: false });
+  });
+});
+
+describe('分类占比（两级）', () => {
+  const food = { topCategoryId: 'food', topCategory: '餐饮' };
+  const shop = { topCategoryId: 'shop', topCategory: '购物' };
+  const items = [
+    item({ kind: 'expense', valueCNY: 3000, ...food, subCategoryId: 'delivery', subCategory: '外卖' }),
+    item({ kind: 'expense', valueCNY: 1000, ...food, subCategoryId: 'coffee', subCategory: '咖啡' }),
+    item({ kind: 'expense', valueCNY: 500, ...food }),
+    item({ kind: 'expense', valueCNY: 2000, ...shop, subCategoryId: 'online', subCategory: '网购' }),
+    // 退款记到原支出的分类：网购退 800
+    item({ kind: 'refund', valueCNY: 800, ...shop, subCategoryId: 'online', subCategory: '网购' }),
+    item({ kind: 'expense', valueCNY: 700 }),
+    item({ kind: 'income', valueCNY: 9000, topCategoryId: 'inc', topCategory: '收入', subCategoryId: 'salary', subCategory: '工资' }),
+    item({ kind: 'income', valueCNY: 600 }),
+    item({ kind: 'transfer', valueCNY: 50000, ...food }),
+    item({ kind: 'adjustment', valueCNY: -300, ...food }),
+  ];
+  it('支出：大类按金额从高到低；退款冲减到原支出分类；无分类计入「未分类」；直接记在大类上的作为「（未细分）」', () => {
+    const r = summarizeByCategory(items, 'expense');
+    expect(r.categories).toEqual([
+      { id: 'food', name: '餐饮', value: 4500, children: [
+        { id: 'delivery', name: '外卖', value: 3000 },
+        { id: 'coffee', name: '咖啡', value: 1000 },
+        { id: null, name: '（未细分）', value: 500 },
+      ] },
+      { id: 'shop', name: '购物', value: 1200, children: [{ id: 'online', name: '网购', value: 1200 }] },
+      { id: null, name: '未分类', value: 700, children: [] },
+    ]);
+  });
+  it('支出合计等于同时段的支出（已扣退款），转账与余额调整不计', () => {
+    const r = summarizeByCategory(items, 'expense');
+    expect(r.total).toBe(6400);
+    expect(r.total).toBe(summarizeByMonth(items, ['2026-12'])[0].expense);
+  });
+  it('收入：只算收入，合计等于同时段收入', () => {
+    const r = summarizeByCategory(items, 'income');
+    expect(r.categories).toEqual([
+      { id: 'inc', name: '收入', value: 9000, children: [{ id: 'salary', name: '工资', value: 9000 }] },
+      { id: null, name: '未分类', value: 600, children: [] },
+    ]);
+    expect(r.total).toBe(9600);
+  });
+  it('大类下没有二级分类的交易时不给子项；被退款冲到 0 的分类不列出', () => {
+    const r = summarizeByCategory([
+      item({ kind: 'expense', valueCNY: 400, ...food }),
+      item({ kind: 'expense', valueCNY: 900, ...shop, subCategoryId: 'online', subCategory: '网购' }),
+      item({ kind: 'refund', valueCNY: 900, ...shop, subCategoryId: 'online', subCategory: '网购' }),
+    ], 'expense');
+    expect(r.categories).toEqual([{ id: 'food', name: '餐饮', value: 400, children: [] }]);
+    expect(r.total).toBe(400);
+  });
+  it('只退款、原支出在时段外时该分类为负数，排在最后，合计仍对得上', () => {
+    const r = summarizeByCategory([
+      item({ kind: 'expense', valueCNY: 400, ...food }),
+      item({ kind: 'refund', valueCNY: 150, ...shop, subCategoryId: 'online', subCategory: '网购' }),
+    ], 'expense');
+    expect(r.categories.map((c) => [c.name, c.value])).toEqual([['餐饮', 400], ['购物', -150]]);
+    expect(r.total).toBe(250);
+  });
+  it('替代汇率只看所选收支类型里的交易', () => {
+    const fx = [item({ kind: 'expense', valueCNY: 100 }), item({ kind: 'income', valueCNY: 100, fxFallback: true })];
+    expect(summarizeByCategory(fx, 'expense').fxFallback).toBe(false);
+    expect(summarizeByCategory(fx, 'income').fxFallback).toBe(true);
   });
 });
 

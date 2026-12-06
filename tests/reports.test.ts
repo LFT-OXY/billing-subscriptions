@@ -3,7 +3,10 @@ import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { toMinor } from '../shared/money.ts';
+import { monthEnd, monthOf } from '../shared/dates.ts';
+import { categories } from '../server/db/schema.ts';
 import { openDatabase } from '../server/db/index.ts';
 import { createApp } from '../server/http/app.ts';
 import { RuleError } from '../server/services/errors.ts';
@@ -167,6 +170,144 @@ describe('月度趋势接口', () => {
       expect(bad.status).toBe(422);
       expect(bad.data.error.message).toMatch(/[一-龥]/);
       expect((await s.anon.get('/api/stats/trend')).status).toBe(401);
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// 分类占比（工单 12-06-billing-p2-reports #03）
+describe('分类占比：服务层', () => {
+  function twoLevelLedger() {
+    const env = createTestEnv('2026-12-06');
+    const L = env.ledger;
+    const cash = L.addAccount({ name: '现金', type: 'cash', currency: 'CNY', openingBalance: toMinor(10000), openingDate: '2025-01-01' }).data!.id;
+    const id = (k: string) => L.categoryIdByKey(k)!;
+    const add = (kind: 'expense' | 'income', amount: number, date: string, categoryId?: string) =>
+      L.addTransaction({ kind, amount: toMinor(amount), accountId: cash, date, merchantName: `商户${amount}`, ...(categoryId ? { categoryId } : {}) });
+    add('expense', 50, '2026-11-03', id('food'));
+    add('expense', 30, '2026-11-04', id('food-coffee'));
+    add('expense', 20, '2026-11-05', id('food-delivery'));
+    add('expense', 80, '2026-11-06', id('transport-taxi'));
+    add('expense', 10, '2026-11-07');
+    add('expense', 999, '2026-10-31', id('food'));
+    add('income', 3000, '2026-11-10', id('income-salary'));
+    return { env, L, id };
+  }
+  it('只算起止日期内的交易；大类按金额排，子类在大类内，直接记在大类上的为「（未细分）」，无分类为「未分类」', () => {
+    const { L, id } = twoLevelLedger();
+    const r = L.categoryShare('2026-11-01', '2026-11-30', 'expense');
+    expect(r.total).toBe(toMinor(190));
+    expect(r.categories).toEqual([
+      { id: id('food'), name: '餐饮', value: toMinor(100), children: [
+        { id: null, name: '（未细分）', value: toMinor(50) },
+        { id: id('food-coffee'), name: '咖啡茶饮', value: toMinor(30) },
+        { id: id('food-delivery'), name: '外卖', value: toMinor(20) },
+      ] },
+      { id: id('transport'), name: '交通', value: toMinor(80), children: [{ id: id('transport-taxi'), name: '打车', value: toMinor(80) }] },
+      { id: null, name: '未分类', value: toMinor(10), children: [] },
+    ]);
+  });
+  it('收入：只算收入', () => {
+    const { L, id } = twoLevelLedger();
+    const r = L.categoryShare('2026-11-01', '2026-11-30', 'income');
+    expect(r.total).toBe(toMinor(3000));
+    expect(r.categories).toEqual([{ id: id('income'), name: '收入', value: toMinor(3000), children: [{ id: id('income-salary'), name: '工资', value: toMinor(3000) }] }]);
+  });
+  it('合计等于同时段的支出（已扣退款）与收入；大类金额与本月汇总一致', () => {
+    const env = createReportsEnv();
+    for (const ym of REPORT_MONTHS) {
+      const m = env.ledger.monthSummary(ym);
+      const exp = env.ledger.categoryShare(`${ym}-01`, monthEnd(ym), 'expense');
+      expect(exp.total).toBe(m.expense);
+      expect(exp.categories.map((c) => [c.name, c.value])).toEqual(m.byCategory.filter((c) => c.value !== 0).map((c) => [c.name, c.value]));
+      expect(env.ledger.categoryShare(`${ym}-01`, monthEnd(ym), 'income').total).toBe(m.income);
+    }
+  });
+  it('点分类打开的交易页能对上：退款本身没有分类时，也按原支出的分类出现在筛选结果里', () => {
+    const env = createReportsEnv();
+    const L = env.ledger;
+    const refund = L.listTransactions({ kind: 'refund' }).find((x) => x.refundOf);
+    expect(refund).toBeDefined();
+    expect(L.editTransaction(refund!.id, { categoryId: null }, refund!.version).ok).toBe(true);
+    const from = `${monthOf(refund!.date)}-01`;
+    const to = monthEnd(monthOf(refund!.date));
+    const share = L.categoryShare(from, to, 'expense');
+    const orig = L.getTransaction(refund!.refundOf!)!;
+    const origCat = L.listCategories().find((c) => c.id === orig.categoryId)!;
+    const top = share.categories.find((c) => c.id === (origCat.parentId ?? origCat.id));
+    expect(top).toBeDefined();
+    const listed = L.listTransactions({ from, to, categoryId: top!.id! });
+    expect(listed.map((x) => x.id)).toContain(refund!.id);
+    const net = listed.reduce((n, x) => n + (x.kind === 'refund' ? -x.amountCNY : x.kind === 'expense' ? x.amountCNY : 0), 0);
+    expect(net).toBe(top!.value);
+  });
+  it('子分类移到别的大类后，统计按新大类归集（工单 05 未完成，直接改数据构造）', () => {
+    const { env, L, id } = twoLevelLedger();
+    env.db.update(categories).set({ parentId: id('transport') }).where(eq(categories.id, id('food-coffee'))).run();
+    const r = L.categoryShare('2026-11-01', '2026-11-30', 'expense');
+    expect(r.categories.find((c) => c.id === id('transport'))).toMatchObject({ value: toMinor(110), children: expect.arrayContaining([{ id: id('food-coffee'), name: '咖啡茶饮', value: toMinor(30) }]) });
+    expect(r.categories.find((c) => c.id === id('food'))?.value).toBe(toMinor(70));
+  });
+  it('起止日期或收支类型不合法时返回可读的错误', () => {
+    const { L } = twoLevelLedger();
+    expect(() => L.categoryShare('2026-13-01', '2026-11-30', 'expense')).toThrow(RuleError);
+    expect(() => L.categoryShare('', '2026-11-30', 'expense')).toThrow(RuleError);
+    expect(() => L.categoryShare('2026-12-01', '2026-11-30', 'expense')).toThrow(RuleError);
+    expect(() => L.categoryShare('2026-11-01', '2026-11-30', 'transfer')).toThrow(RuleError);
+  });
+});
+
+describe('分类占比接口', () => {
+  async function setup() {
+    const dir = mkdtempSync(path.join(tmpdir(), 'bs-share-'));
+    const app = createApp({ db: openDatabase(':memory:'), config: { dataDir: dir, trustProxy: false, cookieSecure: 'auto', maxUploadBytes: 1024 * 1024 }, now: () => new Date('2026-12-06T02:00:00Z') });
+    const client = () => {
+      let cookie = '';
+      const req = async (method: string, url: string, body?: unknown) => {
+        const h: Record<string, string> = { origin: 'http://localhost', 'content-type': 'application/json' };
+        if (cookie) h.cookie = cookie;
+        const res = await app.request(url, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+        const set = res.headers.get('set-cookie');
+        if (set) cookie = set.split(';')[0];
+        return { status: res.status, data: (await res.json()) as any };
+      };
+      return { get: (u: string) => req('GET', u), post: (u: string, b: unknown = {}) => req('POST', u, b) };
+    };
+    const admin = client();
+    await admin.post('/api/setup', { username: 'admin', password: 'admin password 123' });
+    const user = async (name: string) => {
+      await admin.post('/api/admin/users', { username: name, password: `${name} password 123`, role: 'user' });
+      const c = client();
+      await c.post('/api/auth/login', { username: name, password: `${name} password 123` });
+      return c;
+    };
+    return { dir, user, anon: client() };
+  }
+  it('只统计当前用户自己的账本；默认看支出；参数不合法 422 与可读错误；未登录 401', async () => {
+    const s = await setup();
+    try {
+      const a = await s.user('alice');
+      const b = await s.user('bob');
+      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 10000 })).data.data;
+      expect((await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '午饭', date: '2026-12-02' })).status).toBe(200);
+      const q = '/api/stats/categories?from=2026-12-01&to=2026-12-31';
+      const ra = await a.get(q);
+      expect(ra.status).toBe(200);
+      expect(ra.data).toMatchObject({ kind: 'expense', total: 1200 });
+      expect(ra.data.categories).toHaveLength(1);
+      const rb = await b.get(q);
+      expect(rb.status).toBe(200);
+      expect(rb.data).toMatchObject({ total: 0, categories: [] });
+      const inc = await a.get(`${q}&kind=income`);
+      expect(inc.status).toBe(200);
+      expect(inc.data).toMatchObject({ kind: 'income', total: 0 });
+      for (const bad of ['/api/stats/categories?from=2026-12-31&to=2026-12-01', '/api/stats/categories?from=abc&to=2026-12-01', '/api/stats/categories', `${q}&kind=transfer`]) {
+        const r = await a.get(bad);
+        expect(r.status).toBe(422);
+        expect(r.data.error.message).toMatch(/[一-龥]/);
+      }
+      expect((await s.anon.get(q)).status).toBe(401);
     } finally {
       rmSync(s.dir, { recursive: true, force: true });
     }

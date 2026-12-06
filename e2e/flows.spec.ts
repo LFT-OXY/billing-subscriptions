@@ -1,4 +1,4 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比
 import iconv from 'iconv-lite';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -247,4 +247,58 @@ test('手机：底部标签栏仍是 4 项加「＋」；头像菜单里有「�
     const bar = (await tabbar.boundingBox())!;
     return detail.y + detail.height <= bar.y;
   }).toBe(true);
+});
+
+test('统计：分类占比选时段、切收支、展开大类，点子类打开交易页并带上时段与分类筛选', async ({ page }) => {
+  await login(page);
+  // 按今天（服务端与浏览器都按上海时区）造数据，不写死年月
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const [y, m] = today.split('-').map(Number);
+  const ym = (yy: number, mm: number) => `${yy}-${String(mm).padStart(2, '0')}`;
+  const thisMonth = ym(y, m);
+  const lastMonth = m === 1 ? ym(y - 1, 12) : ym(y, m - 1);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const accounts = (await (await page.request.get('/api/accounts')).json()).items as { id: string; currency: string }[];
+  const cash = accounts.find((a) => a.currency === 'CNY')!;
+  const cats = (await (await page.request.get('/api/categories')).json()).items as { id: string; name: string }[];
+  const cat = (name: string) => cats.find((c) => c.name === name)!.id;
+  const add = async (kind: string, amount: number, date: string, merchantName: string, categoryId: string) =>
+    expect((await page.request.post('/api/transactions', { data: { kind, amount, accountId: cash.id, date, merchantName, categoryId } })).ok()).toBe(true);
+  await add('expense', 5000, today, '占比咖啡', cat('咖啡茶饮'));
+  await add('expense', 3000, `${lastMonth}-01`, '占比正餐', cat('正餐'));
+  await add('income', 10000, today, '占比工资', cat('工资'));
+
+  await page.goto('/reports');
+  const share = page.locator('[data-category-share]');
+  await expect(share.getByRole('heading', { name: '分类占比' })).toBeVisible();
+  await expect(share.getByText('退款已冲减到原支出所在的分类；转账和余额调整不计入。')).toBeVisible();
+
+  // 上月：展开「餐饮」看到正餐
+  await share.getByRole('radio', { name: '上月' }).click();
+  await expect(page).toHaveURL(/period=last/);
+  await share.getByRole('button', { name: /^餐饮/ }).click();
+  await expect(share.getByRole('link', { name: /正餐/ })).toBeVisible();
+
+  // 收入
+  await share.getByRole('radio', { name: '收入' }).click();
+  await share.getByRole('radio', { name: '本月' }).click();
+  await expect(page).toHaveURL(/kind=income/);
+  await share.getByRole('button', { name: /^收入/ }).click();
+  await expect(share.getByRole('link', { name: /工资/ })).toBeVisible();
+  await expect(share.getByText('转账和余额调整不计入收入。')).toBeVisible();
+
+  // 自选：开始晚于结束时提示，不请求
+  await share.getByRole('radio', { name: '自选' }).click();
+  await share.getByLabel('开始日期').fill(`${thisMonth}-${String(lastDay).padStart(2, '0')}`);
+  await share.getByLabel('结束日期').fill(`${thisMonth}-01`);
+  if (lastDay > 1) await expect(share.getByText('开始日期不能晚于结束日期')).toBeVisible();
+
+  // 本月支出：展开「餐饮」，点「咖啡茶饮」跳到交易页，带上本月起止与分类
+  await share.getByRole('radio', { name: '本月' }).click();
+  await share.getByRole('radio', { name: '支出' }).click();
+  await share.getByRole('button', { name: /^餐饮/ }).click();
+  await share.getByRole('link', { name: /咖啡茶饮/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/transactions\\?.*from=${thisMonth}-01.*to=${thisMonth}-${lastDay}.*categoryId=${cat('咖啡茶饮')}`));
+  await expect(page.getByRole('button', { name: /占比咖啡/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /占比正餐/ })).toHaveCount(0);
 });

@@ -3,12 +3,13 @@ import { Link, useSearchParams } from 'react-router';
 import { BarChart3, Download, Info, Table2 } from 'lucide-react';
 import { cn } from 'cn';
 import { buttonVariants } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Card, CardTitle, EmptyState, ErrorState, Money, PageHeader, Segmented, SkeletonRows } from '@/components/common';
 import { RankBars, type RankItem } from '@/components/RankBars';
 import { formatMoney, t } from '@/lib/i18n';
-import { useTrend } from '@/lib/queries';
-import type { Trend } from '@/lib/types';
-import { monthEnd } from '@shared/dates.ts';
+import { useCategoryShare, useTrend } from '@/lib/queries';
+import type { CategoryShare, Trend } from '@/lib/types';
+import { addMonths, monthEnd } from '@shared/dates.ts';
 
 const r = t.ui.reports;
 type Month = Trend['months'][number];
@@ -16,7 +17,8 @@ const ymParts = (ym: string) => [Number(ym.slice(0, 4)), Number(ym.slice(5, 7))]
 const monthTitle = (ym: string) => r.monthFull(...ymParts(ym));
 const TOP_CATEGORIES = 5;
 
-// 地址参数：range（12m 或年份）、view（chart / table）、month（选中的月份）；刷新和分享后保持原样
+// 地址参数：range（12m 或年份）、view（chart / table）、month（选中的月份）；
+// 分类占比：kind（income，默认支出）、period（month / last / custom，默认今年）、from 与 to（自选起止）；刷新和分享后保持原样
 export function Reports() {
   const [params, setParams] = useSearchParams();
   const range = params.get('range') ?? '12m';
@@ -49,6 +51,10 @@ export function Reports() {
           <div className="grid min-w-0 gap-5">
             <TrendCard d={d} view={params.get('view') === 'table' ? 'table' : 'chart'} onView={(v) => set('view', v === 'chart' ? null : v)}
               selected={pickMonth(d, params.get('month'))} onSelect={(ym) => set('month', ym)} />
+            {/* 右栏留给订阅成本（工单 04） */}
+            <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+              <ShareCard asOf={d.asOf} params={params} set={set} />
+            </div>
             <p className="flex items-start gap-2 px-1 text-[13px] text-text-2"><Info className="mt-0.5 size-4 shrink-0" aria-hidden />{r.basis}</p>
           </div>
         )}
@@ -263,3 +269,65 @@ function MonthDetail({ m, asOf }: { m: Month; asOf: string }) {
 const Row = ({ k, v, strong }: { k: string; v: ReactNode; strong?: boolean }) => (
   <div className="flex justify-between gap-3"><dt className="text-text-2">{k}</dt><dd className={cn(strong && 'font-semibold')}>{v}</dd></div>
 );
+
+type Period = 'month' | 'last' | 'year' | 'custom';
+const PERIODS: Period[] = ['month', 'last', 'year', 'custom'];
+/** 时间段对应的起止日期；「本月」「今年」含今天以后的日子，没有交易不影响合计 */
+function periodRange(p: Period, asOf: string, from: string | null, to: string | null): [string, string] {
+  const ym = asOf.slice(0, 7);
+  if (p === 'month') return [`${ym}-01`, monthEnd(ym)];
+  if (p === 'last') return [`${addMonths(ym, -1)}-01`, monthEnd(addMonths(ym, -1))];
+  if (p === 'year') return [`${asOf.slice(0, 4)}-01-01`, `${asOf.slice(0, 4)}-12-31`];
+  return [from || `${ym}-01`, to || asOf];
+}
+
+function ShareCard({ asOf, params, set }: { asOf: string; params: URLSearchParams; set: (k: string, v: string | null) => void }) {
+  const sh = r.share;
+  const kind = params.get('kind') === 'income' ? 'income' : 'expense';
+  const period = (PERIODS as string[]).includes(params.get('period') ?? '') ? (params.get('period') as Period) : 'year';
+  const [from, to] = periodRange(period, asOf, params.get('from'), params.get('to'));
+  const valid = from <= to;
+  const q = useCategoryShare(from, to, kind, valid);
+  return (
+    <Card data-category-share>
+      <CardTitle extra={
+        <Segmented label={sh.kindLabel} value={kind} onChange={(v) => set('kind', v === 'expense' ? null : v)}
+          options={[{ value: 'expense', label: sh.expense }, { value: 'income', label: sh.income }]} />
+      }>{sh.title}</CardTitle>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Segmented label={sh.periodLabel} value={period} onChange={(v) => set('period', v === 'year' ? null : v)}
+          options={PERIODS.map((p) => ({ value: p, label: sh[p] }))} />
+        {period === 'custom' && (
+          <span className="flex items-center gap-1.5">
+            <Input type="date" aria-label={sh.from} className="num w-auto px-2" value={from} max={to} onChange={(e) => set('from', e.target.value || null)} />
+            <span className="text-text-2" aria-hidden>–</span>
+            <Input type="date" aria-label={sh.to} className="num w-auto px-2" value={to} min={from} onChange={(e) => set('to', e.target.value || null)} />
+          </span>
+        )}
+      </div>
+      {!valid ? <p className="py-2 text-[14px] text-warn-text">{sh.invalidRange}</p>
+        : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
+        : !q.data ? <SkeletonRows rows={5} />
+        : <ShareBody d={q.data} />}
+      <p className="mt-3 text-[13px] text-text-2">{kind === 'expense' ? sh.noteExpense : sh.noteIncome}</p>
+    </Card>
+  );
+}
+
+function ShareBody({ d }: { d: CategoryShare }) {
+  const sh = r.share;
+  const link = (id: string) => `/transactions?${new URLSearchParams({ from: d.from, to: d.to, categoryId: id })}`;
+  // 有子类的大类整行是展开按钮，跳转放在子类上；「（未细分）」没有自己的分类 ID，跳到整个大类；「未分类」交易页无法筛选，不做成链接
+  const items: RankItem[] = d.categories.map((c) => ({
+    key: c.id ?? 'none', label: c.name, value: c.value, to: c.id && !c.children.length ? link(c.id) : undefined,
+    children: c.children.map((s) => ({ key: `${c.id}-${s.id ?? 'undivided'}`, label: s.name, value: s.value, to: link(s.id ?? c.id!) })),
+  }));
+  if (!items.length) return <p className="py-2 text-[14px] text-text-2">{sh.empty(d.kind === 'expense' ? sh.expense : sh.income)}</p>;
+  return (
+    <>
+      <p className="num mb-3 text-[14px] text-text-2">{sh.total} <Money value={d.total} className="font-semibold text-text" /> · {sh.count(items.length)}</p>
+      <RankBars key={`${d.kind}-${d.from}-${d.to}`} items={items} total={d.total} />
+      {d.fxFallback && <p className="mt-2 flex items-center gap-1.5 text-[13px] text-warn-text"><Info className="size-3.5 shrink-0" aria-hidden />{sh.fxFallback}</p>}
+    </>
+  );
+}

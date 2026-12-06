@@ -57,6 +57,8 @@ export interface Trend {
   range: '12m' | number; months: (Omit<MonthSummary, 'byCategory'> & { byCategory: { id: string | null; name: string; value: number }[]; partial: boolean })[]; asOf: string; years: number[]; empty: boolean;
   totals: { expense: number; income: number; net: number; avgExpense: number | null; fullMonths: number };
 }
+export interface ShareNode { id: string | null; name: string; value: number }
+export interface CategoryShare { from: string; to: string; kind: 'expense' | 'income'; total: number; fxFallback: boolean; categories: (ShareNode & { children: ShareNode[] })[] }
 export interface Overview {
   today: string; upcoming: PeriodView[]; upcomingTotal: number; attention: PeriodView[]; recentChecks: PeriodView[]; drafts: { summary: DraftSummary; counts: DraftCounts };
   month: MonthSummary; accounts: Account[]; netWorth: number; subscriptionCount: number; costs: { count: number; monthlyCNY: number; yearlyCNY: number }; unreadReminders: number; empty: boolean;

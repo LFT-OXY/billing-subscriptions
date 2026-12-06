@@ -381,6 +381,10 @@ export function createApp(deps: AppDeps) {
     const r = c.req.query('range') || '12m';
     return c.json(L(c).monthlyTrend(r === '12m' ? r : /^\d{4}$/.test(r) ? Number(r) : Number.NaN));
   });
+  authed.get('/stats/categories', (c) => {
+    const q = c.req.query();
+    return c.json(L(c).categoryShare(q.from ?? '', q.to ?? '', q.kind || 'expense'));
+  });
   authed.get('/stats/month', (c) => c.json(L(c).monthSummary(c.req.query('ym') || undefined)));
   authed.get('/fx', (c) => {
     const l = L(c);
