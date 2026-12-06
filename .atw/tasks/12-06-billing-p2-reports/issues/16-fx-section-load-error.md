@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 来源：跨模型复查报告 `.atw/tasks/12-06-billing-p2-reports/cross-model-review/2026-12-07-005537.md`，第 2 组「值得考虑」第 3 条。证据：`src/pages/Settings.tsx` 汇率区块的当前汇率、月视图、批量填写都包在 `q.data &&` 里，没有加载中与失败状态。
 
