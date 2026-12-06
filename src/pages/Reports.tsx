@@ -9,7 +9,7 @@ import { RankBar, RankBars, type RankItem } from '@/components/RankBars';
 import { formatMoney, t } from '@/lib/i18n';
 import { useCategoryShare, useSubscriptionCosts, useTrend } from '@/lib/queries';
 import type { CategoryShare, SubscriptionCost, SubscriptionCosts, Trend } from '@/lib/types';
-import { tickLabel, trendScale } from '@/lib/trend-scale';
+import { barPath, TIP_W, tickLabel, tipLeft, trendScale } from '@/lib/trend-scale';
 import { addMonths, monthEnd } from '@shared/dates.ts';
 
 const r = t.ui.reports;
@@ -34,7 +34,9 @@ export function Reports() {
   };
   const d = q.data;
   const empty = d?.empty;
-  const hasCosts = !!useSubscriptionCosts().data?.items.length;
+  // 订阅成本加载中或出错时也显示卡片（由它显示骨架或重试），确实没有扣费中的订阅才只留空状态
+  const cq = useSubscriptionCosts();
+  const hasCosts = !cq.isSuccess || cq.data.items.length > 0;
   const costSort: CostSort = params.get('cost') === 'yearly' ? 'yearly' : 'monthly';
   const onCostSort = (v: CostSort) => set('cost', v === 'monthly' ? null : v);
   const emptyCard = (
@@ -180,38 +182,41 @@ function TrendChart({ months, asOf, selected, onSelect }: { months: Month[]; asO
           <div className="absolute top-0 flex" style={{ left: pad.l, width: iw, height: h }}>
             {months.map((m, i) => (
               <button key={m.month} type="button" className="h-full flex-1 rounded-[10px] outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-                aria-pressed={m.month === selected} aria-label={r.columnAria(monthTitle(m.month), formatMoney(m.expense), formatMoney(m.income))}
+                aria-pressed={m.month === selected} aria-label={columnLabel(m)}
                 onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} onClick={() => onSelect(m.month)} />
             ))}
           </div>
-          {tip && (
-            <div data-chart-tip className="pointer-events-none absolute top-0 w-[168px] rounded-[12px] bg-card px-3 py-2 text-[13px] shadow-pop hairline"
-              style={{ left: Math.min(Math.max(pad.l + slot * hover! + slot / 2 - 84, 0), w - 168) }}>
-              <p className="font-semibold">{monthTitle(tip.month)}{tip.partial && <span className="font-normal text-text-2"> · {r.asOf(Number(asOf.slice(8)))}</span>}</p>
-              <p className="flex justify-between"><span className="text-text-2">{r.legendExpense}</span><Money value={tip.expense} /></p>
-              <p className="flex justify-between"><span className="text-text-2">{r.legendIncome}</span><Money value={tip.income} /></p>
-              <p className="flex justify-between"><span className="text-text-2">{r.net}</span><Money value={tip.income - tip.expense} /></p>
-            </div>
-          )}
+          {tip && <ChartTip m={tip} asOf={asOf} left={tipLeft(pad.l + slot * hover! + slot / 2, slot, w)} />}
         </>}
       </div>
     </div>
   );
 }
 
-/** 柱子：从零线 base 画到 end，只有远离零线的一端圆角；负值向下画 */
+/** 柱子：从零线画到数值处，负值向下画 */
 function Bar({ x, base, end, w, fill }: { x: number; base: number; end: number; w: number; fill: string }) {
-  const h = Math.abs(base - end);
-  if (h <= 0) return null;
-  const rad = Math.min(4, w / 2, h);
-  const d = end < base ? -rad : rad;
-  return <path d={`M${x},${base} V${end - d} Q${x},${end} ${x + rad},${end} H${x + w - rad} Q${x + w},${end} ${x + w},${end - d} V${base} Z`} fill={fill} />;
+  const d = barPath(x, base, end, w);
+  return d ? <path d={d} fill={fill} /> : null;
+}
+
+/** 读屏用的整列说明：月份、支出、收入，金额写法与表格和悬停提示相同 */
+export const columnLabel = (m: Month) => r.columnAria(monthTitle(m.month), formatMoney(m.expense), formatMoney(m.income));
+
+export function ChartTip({ m, asOf, left }: { m: Month; asOf: string; left: number }) {
+  return (
+    <div data-chart-tip className="pointer-events-none absolute top-0 rounded-[12px] bg-card px-3 py-2 text-[13px] shadow-pop hairline" style={{ left, width: TIP_W }}>
+      <p className="font-semibold">{monthTitle(m.month)}{m.partial && <span className="font-normal text-text-2"> · {r.asOf(Number(asOf.slice(8)))}</span>}</p>
+      <p className="flex justify-between"><span className="text-text-2">{r.legendExpense}</span><Money value={m.expense} /></p>
+      <p className="flex justify-between"><span className="text-text-2">{r.legendIncome}</span><Money value={m.income} /></p>
+      <p className="flex justify-between"><span className="text-text-2">{r.net}</span><Money value={m.income - m.expense} /></p>
+    </div>
+  );
 }
 
 /** 为零时显示破折号 */
 const dash = (v: number, show: ReactNode) => (v ? show : '—');
 
-function TrendTable({ months, selected, onSelect }: { months: Month[]; selected: string; onSelect: (ym: string) => void }) {
+export function TrendTable({ months, selected, onSelect }: { months: Month[]; selected: string; onSelect: (ym: string) => void }) {
   const c = r.cols;
   return (
     <div className="-mx-2 overflow-x-auto">
