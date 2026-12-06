@@ -683,6 +683,8 @@ test('分类与商户：规则标签空状态、新建规则（已有规则时�
   // 草稿是在页面外确认的：刷新后读回
   await page.reload();
   await expect(row('盒马')).toContainText(tag('学到的'));
+  // 分类下拉收起时写出大类（基线「餐饮 · 外卖」）
+  await expect(row('盒马').getByLabel('「盒马」的分类').locator('option:checked')).toHaveText('餐饮 · 正餐');
 
   // 按来源筛选，写进地址
   await card.getByRole('radio', { name: '手动' }).click();
@@ -696,7 +698,7 @@ test('分类与商户：规则标签空状态、新建规则（已有规则时�
 
   // 直接改分类：来源变手动；已入账交易的分类不变；之后确认时选别的分类，手动规则不被改掉
   const txBefore = ((await (await page.request.get('/api/transactions?keyword=盒马')).json()).items as { id: string; categoryId: string }[]).find((x) => x.categoryId === catId('正餐'))!;
-  await row('盒马').getByLabel('「盒马」的分类').selectOption({ label: '便利店' });
+  await row('盒马').getByLabel('「盒马」的分类').selectOption({ label: '购物 · 便利店' });
   await expect(page.getByText('已保存：「盒马」以后归为「购物 / 便利店」，已入账交易的分类不变')).toBeVisible();
   await expect(row('盒马')).toContainText(tag('手动'));
   const txAfter = ((await (await page.request.get('/api/transactions?keyword=盒马')).json()).items as { id: string; categoryId: string }[]).find((x) => x.id === txBefore.id)!;
@@ -705,6 +707,12 @@ test('分类与商户：规则标签空状态、新建规则（已有规则时�
   expect(again.message).not.toContain('记住');
   expect((await rulesNow()).find((r) => r.merchantName === '盒马')).toMatchObject({ categoryId: catId('便利店'), source: 'manual' });
 
+  // 手机上删除按钮的点击区域不小于 44px，并带读屏文字
+  const desk = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  const delBox = (await row('饿了么').getByRole('button', { name: '删除「饿了么」的规则' }).boundingBox())!;
+  expect(Math.min(delBox.width, delBox.height)).toBeGreaterThanOrEqual(44);
+  await page.setViewportSize(desk);
   // 删除：二次确认；已入账交易的分类不变
   await row('盒马').getByRole('button', { name: '删除「盒马」的规则' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '删除' }).click();

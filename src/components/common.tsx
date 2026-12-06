@@ -136,14 +136,14 @@ export function Field({ label, error, children, required, hint, className, htmlF
     </div>
   );
 }
-/** 分类下拉的选项：一级分类作分组标题，组内先列一级自身，再列它的二级 */
-export function CategoryOptions({ cats }: { cats: Category[] }) {
+/** 分类下拉的选项：一级分类作分组标题，组内先列一级自身，再列它的二级；withParent 时二级写成「父类 · 子类」，下拉收起时也看得出大类 */
+export function CategoryOptions({ cats, withParent = false }: { cats: Category[]; withParent?: boolean }) {
   return (
     <>
       {cats.filter((c) => !c.parentId).map((p) => (
         <optgroup key={p.id} label={p.name}>
           <option value={p.id}>{p.name}</option>
-          {cats.filter((c) => c.parentId === p.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          {cats.filter((c) => c.parentId === p.id).map((c) => <option key={c.id} value={c.id}>{withParent ? `${p.name} · ${c.name}` : c.name}</option>)}
         </optgroup>
       ))}
     </>

@@ -7,7 +7,14 @@ import { toMinor } from '../shared/money.ts';
 import { openDatabase } from '../server/db/index.ts';
 import { createApp } from '../server/http/app.ts';
 import { RuleError } from '../server/services/errors.ts';
+import type { StandardRow } from '../server/domain/types.ts';
 import { createTestEnv } from './fixtures/env.ts';
+
+let seq = 0;
+function row(counterparty: string, direction: '支出' | '收入' = '支出'): StandardRow {
+  seq += 1;
+  return { line: seq, time: '2026-12-04 10:00:00', direction, goods: '', payMethod: '余额', status: '交易成功', platformTxId: `CR${seq}`, merchantOrderId: `CM${seq}`, txType: '', note: '', raw: { 原文: `第 ${seq} 行` }, amount: 1000, counterparty };
+}
 
 function setup() {
   const env = createTestEnv('2026-12-05');
@@ -194,6 +201,54 @@ describe('学习不覆盖手动规则（P1 行为变化：原来确认时改了�
     const res = confirmWith('京东', cat('food-grocery'), '2026-12-06');
     expect(res.message).toContain('并记住「京东」以后归为「餐饮 / 买菜」');
     expect(ruleOf('京东')).toMatchObject({ categoryId: cat('food-grocery'), source: 'learned', learnedOn: '2026-12-06' });
+  });
+});
+
+describe('自动填分类按交易类型匹配（用户 2026-12-06 决定）', () => {
+  // 导入一行账单，返回它生成的草稿
+  const importDraft = (L: ReturnType<typeof setup>['L'], counterparty: string, direction: '支出' | '收入' = '支出') => {
+    const before = new Set(L.listDrafts().map((d) => d.id));
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row(counterparty, direction)] });
+    const d = L.listDrafts().find((x) => !before.has(x.id));
+    expect(d, '应生成一条草稿').toBeDefined();
+    return d!.payload as { kind: string; merchantId: string | null; categoryId: string | null };
+  };
+  it('规则配了收入分类：导入这个商户的支出账单，草稿不填这个分类', () => {
+    const { L, cat } = setup();
+    const id = L.addMerchant({ name: '闲鱼' }).id;
+    L.addRule({ merchantId: id, categoryId: cat('income-other') });
+    const p = importDraft(L, '闲鱼');
+    expect(p).toMatchObject({ kind: 'expense', merchantId: id });
+    expect(p.categoryId).toBeNull();
+  });
+  it('规则配了收入分类：手动记一笔支出时同样不填', () => {
+    const { L, card, cat } = setup();
+    const id = L.addMerchant({ name: '闲鱼' }).id;
+    L.addRule({ merchantId: id, categoryId: cat('income-other') });
+    const tx = L.addTransaction({ kind: 'expense', amount: toMinor(30), accountId: card, date: '2026-12-05', merchantName: '闲鱼' }).data!;
+    expect(L.listTransactions({}).find((x) => x.id === tx.id)!.categoryId).toBeNull();
+  });
+  it('规则配了收入分类：收入交易照常填这个分类（记一笔与导入草稿）', () => {
+    const { L, card, cat } = setup();
+    const id = L.addMerchant({ name: '闲鱼' }).id;
+    L.addRule({ merchantId: id, categoryId: cat('income-other') });
+    const tx = L.addTransaction({ kind: 'income', amount: toMinor(30), accountId: card, date: '2026-12-05', merchantName: '闲鱼' }).data!;
+    expect(L.listTransactions({}).find((x) => x.id === tx.id)!.categoryId).toBe(cat('income-other'));
+    expect(importDraft(L, '闲鱼', '收入')).toMatchObject({ kind: 'income', categoryId: cat('income-other') });
+  });
+  it('规则的收支类型对不上时，改用类型对得上的商户默认分类', () => {
+    const { L, card, cat } = setup();
+    const id = L.addMerchant({ name: '闲鱼', categoryId: cat('shopping-online') }).id;
+    L.addRule({ merchantId: id, categoryId: cat('income-other') });
+    expect(importDraft(L, '闲鱼').categoryId).toBe(cat('shopping-online'));
+    const tx = L.addTransaction({ kind: 'income', amount: toMinor(30), accountId: card, date: '2026-12-05', merchantName: '闲鱼' }).data!;
+    expect(L.listTransactions({}).find((x) => x.id === tx.id)!.categoryId).toBe(cat('income-other'));
+  });
+  it('商户默认分类是支出分类、没有规则：收入交易不填', () => {
+    const { L, card, cat } = setup();
+    L.addMerchant({ name: '闲鱼', categoryId: cat('shopping-online') });
+    const tx = L.addTransaction({ kind: 'income', amount: toMinor(30), accountId: card, date: '2026-12-05', merchantName: '闲鱼' }).data!;
+    expect(L.listTransactions({}).find((x) => x.id === tx.id)!.categoryId).toBeNull();
   });
 });
 

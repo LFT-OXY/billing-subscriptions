@@ -658,11 +658,18 @@ export class LedgerService {
     }
     return best;
   }
-  categoryForMerchant(merchantId: string | null): string | null {
+  /**
+   * 商户自动选的分类：规则优先，其次商户默认分类。给了交易类型时只取收支类型对得上的（收入配收入分类，支出与退款配支出分类），
+   * 规则对不上就看默认分类，都对不上不填（用户 2026-12-06 决定）
+   */
+  categoryForMerchant(merchantId: string | null, kind?: TxKind): string | null {
     if (!merchantId) return null;
     const learned = this.db.select().from(categoryRules).where(and(eq(categoryRules.ledgerId, this.ledgerId), eq(categoryRules.merchantId, merchantId))).get();
-    if (learned) return learned.categoryId;
-    return this.db.select().from(merchants).where(eq(merchants.id, merchantId)).get()?.categoryId ?? null;
+    const fallback = this.db.select().from(merchants).where(eq(merchants.id, merchantId)).get()?.categoryId ?? null;
+    const candidates = [learned?.categoryId ?? null, fallback];
+    if (!kind) return candidates.find((c) => c != null) ?? null;
+    const want = kind === 'income' ? 'income' : 'expense';
+    return candidates.find((c) => c != null && this.getCategory(c)?.kind === want) ?? null;
   }
 
   // ───────────────────────── 商户 → 分类规则 ─────────────────────────
@@ -884,7 +891,7 @@ export class LedgerService {
         const m = this.merchantFor(name) ?? (name ? this.addMerchant({ name, categoryId: input.categoryId ?? null }) : null);
         row = {
           ...base, merchantId: m?.id ?? null, merchantName: m?.name ?? name,
-          categoryId: input.categoryId || this.categoryForMerchant(m?.id ?? null),
+          categoryId: input.categoryId || this.categoryForMerchant(m?.id ?? null, input.kind),
         };
         if (input.original) {
           if (!isCurrency(input.original.currency)) rule(t.rule.invalidCurrency, 'originalCurrency');
@@ -1141,7 +1148,7 @@ export class LedgerService {
       const m = this.merchantFor(payload.merchantName, ms);
       payload.merchantId = m?.id ?? null;
       if (m) payload.merchantName = payload.kind === 'refund' ? `${m.name} ${t.refundSuffix}` : m.name;
-      payload.categoryId = payload.categoryId || this.categoryForMerchant(payload.merchantId);
+      payload.categoryId = payload.categoryId || this.categoryForMerchant(payload.merchantId, payload.kind);
       if (!m) flags.unknownMerchant = payload.merchantName;
     }
     if (!payload.accountId) flags.unmappedPayMethod = payload.transferDirection === 'in' ? (payload.counterpartRaw ?? '?') : (payload.payMethodRaw || '?');

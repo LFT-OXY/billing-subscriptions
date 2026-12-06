@@ -544,10 +544,10 @@ function Rules({ source, onSource }: { source: Source; onSource: (v: Source) => 
                   <span className="min-w-0 text-[16px] font-semibold break-words">{r.merchantName}</span>
                   <Select aria-label={rt.categoryOf(r.merchantName)} value={r.categoryId} disabled={update.isPending} className="max-md:order-last max-md:col-span-3"
                     onChange={(e) => update.mutate({ id: r.id, categoryId: e.target.value })}>
-                    <CategoryOptions cats={cats} />
+                    <CategoryOptions cats={cats} withParent />
                   </Select>
                   <StatusTag tone={r.source === 'learned' ? 'accent' : 'neutral'} label={rt.tag(r.source, rt.date(r.learnedOn, r.learnedOn.slice(0, 4) === year))} className="justify-self-end" />
-                  <Button variant="destructive" size="icon-sm" aria-label={rt.del(r.merchantName)} title={rt.del(r.merchantName)} className="bg-transparent max-md:-my-1" onClick={() => setDeleting(r)}>
+                  <Button variant="destructive" size="icon-sm" aria-label={rt.del(r.merchantName)} title={rt.del(r.merchantName)} className="bg-transparent max-md:-my-2.5 max-md:-mr-2 max-md:size-11" onClick={() => setDeleting(r)}>
                     <Trash2 aria-hidden />
                   </Button>
                 </li>
