@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 来源：跨模型复查报告 `.atw/tasks/12-06-billing-p2-reports/cross-model-review/2026-12-07-005537.md`，第 2 组「值得考虑」第 4 条。证据：`src/pages/Catalog.tsx` `SplitDialog`（约 444 行起）提交按钮不看预览是否就绪，预览 `retry: false` 且失败不显示。
 
