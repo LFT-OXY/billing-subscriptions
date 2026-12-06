@@ -665,6 +665,52 @@ export class LedgerService {
     return this.db.select().from(merchants).where(eq(merchants.id, merchantId)).get()?.categoryId ?? null;
   }
 
+  // ───────────────────────── 商户 → 分类规则 ─────────────────────────
+  /** 规则列表：最近学到 / 设置的在前 */
+  listRules() {
+    const cats = this.categoryMap();
+    return this.db.select({ id: categoryRules.id, merchantId: categoryRules.merchantId, merchantName: merchants.name, categoryId: categoryRules.categoryId, source: categoryRules.source, learnedOn: categoryRules.learnedOn })
+      .from(categoryRules).innerJoin(merchants, eq(merchants.id, categoryRules.merchantId))
+      .where(eq(categoryRules.ledgerId, this.ledgerId)).orderBy(desc(categoryRules.learnedOn), sql`${categoryRules}.rowid desc`).all()
+      .map((r) => ({ ...r, categoryLabel: this.categoryPath(r.categoryId, cats) }));
+  }
+  private getRule(id: string) {
+    return this.db.select().from(categoryRules).where(and(eq(categoryRules.id, id), eq(categoryRules.ledgerId, this.ledgerId))).get();
+  }
+  private ruleCategory(categoryId: string) {
+    const id = (typeof categoryId === 'string' ? categoryId : '') || rule(t.rule.selectCategory, 'categoryId');
+    return this.getCategory(id) ?? notFound(t.rule.categoryNotFound);
+  }
+  /** 手动新建：商户已有规则时拒绝，让用户去改那条 */
+  addRule(input: { merchantId: string; categoryId: string }): Result<{ id: string }> {
+    return this.atomic(() => {
+      const mid = (typeof input.merchantId === 'string' ? input.merchantId : '') || rule(t.rule.selectMerchant, 'merchantId');
+      const m = this.getMerchant(mid) ?? notFound(t.rule.merchantNotFound);
+      const cat = this.ruleCategory(input.categoryId);
+      const old = this.db.select().from(categoryRules).where(and(eq(categoryRules.ledgerId, this.ledgerId), eq(categoryRules.merchantId, m.id))).get();
+      if (old) rule(t.rule.ruleExists(m.name, this.categoryPath(old.categoryId)), 'merchantId');
+      const id = randomUUID();
+      this.db.insert(categoryRules).values({ id, ledgerId: this.ledgerId, merchantId: m.id, categoryId: cat.id, source: 'manual', learnedOn: this.today }).run();
+      return { ok: true, message: t.result.ruleAdded(m.name, this.categoryPath(cat.id)), data: { id } };
+    });
+  }
+  /** 改分类：来源改为手动、日期为今天；不回写已入账交易 */
+  updateRule(id: string, categoryId: string): Result {
+    return this.atomic(() => {
+      const r = this.getRule(id) ?? notFound(t.rule.ruleNotFound);
+      const cat = this.ruleCategory(categoryId);
+      this.db.update(categoryRules).set({ categoryId: cat.id, source: 'manual', learnedOn: this.today }).where(and(eq(categoryRules.id, r.id), eq(categoryRules.ledgerId, this.ledgerId))).run();
+      return { ok: true, message: t.result.ruleUpdated(this.getMerchant(r.merchantId)?.name ?? '', this.categoryPath(cat.id)) };
+    });
+  }
+  deleteRule(id: string): Result {
+    return this.atomic(() => {
+      const r = this.getRule(id) ?? notFound(t.rule.ruleNotFound);
+      this.db.delete(categoryRules).where(and(eq(categoryRules.id, r.id), eq(categoryRules.ledgerId, this.ledgerId))).run();
+      return { ok: true, message: t.result.ruleDeleted(this.getMerchant(r.merchantId)?.name ?? '') };
+    });
+  }
+
   // ───────────────────────── 汇率 ─────────────────────────
   convertToCNY(minor: number, cur: Currency, date: string) {
     const r = rateFor(this.db, this.ledgerId, cur, date);
@@ -1322,11 +1368,11 @@ export class LedgerService {
       p.merchantId = m.id;
       suffix += t.result.merchantCreated(m.name);
     } else if (edits.categoryId && p.merchantId && edits.categoryId !== (d.payload as { categoryId?: string | null }).categoryId) {
-      // 确认时改了分类：记住「商户 → 分类」
-      this.db.insert(categoryRules).values({ id: randomUUID(), ledgerId: this.ledgerId, merchantId: p.merchantId, categoryId: edits.categoryId, source: 'learned', learnedOn: this.today })
-        .onConflictDoUpdate({ target: [categoryRules.ledgerId, categoryRules.merchantId], set: { categoryId: edits.categoryId, source: 'learned', learnedOn: this.today } }).run();
+      // 确认时改了分类：记住「商户 → 分类」；用户手动设置的规则不被学习覆盖
+      const learned = this.db.insert(categoryRules).values({ id: randomUUID(), ledgerId: this.ledgerId, merchantId: p.merchantId, categoryId: edits.categoryId, source: 'learned', learnedOn: this.today })
+        .onConflictDoUpdate({ target: [categoryRules.ledgerId, categoryRules.merchantId], set: { categoryId: edits.categoryId, source: 'learned', learnedOn: this.today }, setWhere: eq(categoryRules.source, 'learned') }).run().changes;
       const name = p.merchantName.replace(new RegExp(` ${t.refundSuffix}$`), '');
-      suffix += t.result.learned(name, this.categoryPath(edits.categoryId));
+      if (learned) suffix += t.result.learned(name, this.categoryPath(edits.categoryId));
     }
     let refundOf: string | null = null;
     if (p.kind === 'refund') refundOf = edits.refundOf !== undefined ? edits.refundOf : (flags.refundCandidate ?? this.findRefundOriginal(p)?.id ?? null);

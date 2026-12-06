@@ -80,6 +80,8 @@ export interface MergePreview {
   keepName: string; txCount: number; draftCount: number; aliases: string[];
   rule: { kind: 'keep' | 'move' | 'none'; merchantName: string; categoryLabel: string; dropped: number }; categoryDiffers: boolean;
 }
+/** 「商户 → 分类」规则；learnedOn 是学到或手动设置的日期 */
+export interface CategoryRule { id: string; merchantId: string; merchantName: string; categoryId: string; categoryLabel: string; source: 'learned' | 'manual'; learnedOn: string }
 export interface MergeRecord { id: string; keepId: string; keepName: string; absorbed: string[]; txCount: number; aliasCount: number; ruleMoved: boolean; createdAt: string; undoneAt: string | null }
 export interface Batch {
   id: string; platform: string; format: string; fileName: string; rowCount: number; draftCount: number; skippedClosed: number; skippedDuplicate: number; needsManual: number;

@@ -9,13 +9,15 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Card, CardTitle, CategoryOptions, ConfirmDialog, EmptyState, ErrorState, Field, PageHeader, Segmented, Select, SkeletonRows, StatusTag } from '@/components/common';
 import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
-import { useCategories, useLedgerAction, useMe, useMergePreview, useMerchants, useMerges, useSplitPreview } from '@/lib/queries';
-import type { Category, CategoryUsage, Merchant } from '@/lib/types';
+import { useCategories, useLedgerAction, useMe, useMergePreview, useMerchants, useMerges, useRules, useSplitPreview } from '@/lib/queries';
+import type { Category, CategoryRule, CategoryUsage, Merchant } from '@/lib/types';
 
 const ct = t.ui.catalog;
 type Tab = 'categories' | 'merchants' | 'rules';
 type Kind = 'expense' | 'income';
 const TABS: Tab[] = ['categories', 'merchants', 'rules'];
+type Source = 'all' | CategoryRule['source'];
+const SOURCES: Source[] = ['all', 'learned', 'manual'];
 
 /** 「分类与商户」页：分类 / 商户 / 规则三个标签，标签与收支类型写在地址参数里 */
 export function Catalog() {
@@ -30,10 +32,7 @@ export function Catalog() {
         actions={<Segmented label={ct.tabsLabel} value={tab} onChange={(v) => set({ tab: v })} options={TABS.map((v) => ({ value: v, label: ct.tabs[v] }))} />} />
       {tab === 'categories' && <Categories kind={kind} onKind={(k) => set({ kind: k })} />}
       {tab === 'merchants' && <Merchants q={params.get('q') ?? ''} onQ={(q) => set({ q })} />}
-      {tab === 'rules' && (
-        // 规则标签由后续工单交付
-        <Card><EmptyState icon={Waypoints} title={ct.laterTitle(ct.tabs[tab])} lead={ct.laterLead} /></Card>
-      )}
+      {tab === 'rules' && <Rules source={SOURCES.includes(params.get('source') as Source) ? (params.get('source') as Source) : 'all'} onSource={(v) => set({ source: v === 'all' ? '' : v })} />}
     </>
   );
 }
@@ -509,5 +508,97 @@ function MergeHistory({ year }: { year: string | undefined }) {
       )}
       <p className="mt-3 text-[13px] text-text-2">{mt.historyNote}</p>
     </Card>
+  );
+}
+
+const rt = ct.rules;
+
+/** 规则标签：每条规则可直接改分类（来源变手动）或删除；修改不回写已入账交易 */
+function Rules({ source, onSource }: { source: Source; onSource: (v: Source) => void }) {
+  const q = useRules();
+  const cats = useCategories().data?.items ?? [];
+  const year = useMe().data?.today.slice(0, 4);
+  const all = q.data?.items ?? [];
+  const shown = all.filter((r) => source === 'all' || r.source === source);
+  const [adding, setAdding] = useState(false);
+  const [deleting, setDeleting] = useState<CategoryRule | null>(null);
+  const update = useLedgerAction((v: { id: string; categoryId: string }) => api.put<Result>(`/api/rules/${v.id}`, { categoryId: v.categoryId }));
+  const del = useLedgerAction((id: string) => api.del<Result>(`/api/rules/${id}`), { onDone: () => setDeleting(null) });
+  const addButton = <Button size="sm" onClick={() => setAdding(true)}><Plus aria-hidden />{rt.add}</Button>;
+  return (
+    <Card data-rules>
+      <CardTitle extra={all.length > 0 && addButton}>{rt.title}</CardTitle>
+      <p className="mb-3 text-[14px] text-text-2">{rt.lead}</p>
+      {q.isPending ? <SkeletonRows rows={4} /> : q.isError ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : !all.length ? (
+        <EmptyState icon={Waypoints} title={rt.empty} lead={rt.emptyLead} action={addButton} />
+      ) : (
+        <>
+          <Segmented className="mb-3" label={rt.sourceLabel} value={source} onChange={onSource}
+            options={[{ value: 'all', label: rt.all(all.length) }, { value: 'learned', label: rt.learned }, { value: 'manual', label: rt.manual }]} />
+          {!shown.length ? (
+            <EmptyState icon={Waypoints} title={rt.emptyFiltered(source === 'learned' ? rt.learned : rt.manual)} action={<Button variant="secondary" onClick={() => onSource('all')}>{rt.showAll}</Button>} />
+          ) : (
+            <ul className="divide-y divide-sep">
+              {shown.map((r) => (
+                <li key={r.id} data-rule={r.merchantName} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-2 py-3 md:grid-cols-[minmax(0,12rem)_minmax(0,18rem)_minmax(0,1fr)_auto] md:gap-x-3">
+                  <span className="min-w-0 text-[16px] font-semibold break-words">{r.merchantName}</span>
+                  <Select aria-label={rt.categoryOf(r.merchantName)} value={r.categoryId} disabled={update.isPending} className="max-md:order-last max-md:col-span-3"
+                    onChange={(e) => update.mutate({ id: r.id, categoryId: e.target.value })}>
+                    <CategoryOptions cats={cats} />
+                  </Select>
+                  <StatusTag tone={r.source === 'learned' ? 'accent' : 'neutral'} label={rt.tag(r.source, rt.date(r.learnedOn, r.learnedOn.slice(0, 4) === year))} className="justify-self-end" />
+                  <Button variant="destructive" size="icon-sm" aria-label={rt.del(r.merchantName)} title={rt.del(r.merchantName)} className="bg-transparent max-md:-my-1" onClick={() => setDeleting(r)}>
+                    <Trash2 aria-hidden />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-3 text-[13px] text-text-2">{rt.note}</p>
+        </>
+      )}
+      <AddRuleDialog key={adding ? 'open' : 'closed'} open={adding} cats={cats} rules={all} onClose={() => setAdding(false)} />
+      <ConfirmDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)} title={rt.deleteTitle(deleting?.merchantName ?? '')} body={rt.deleteBody} confirmLabel={t.ui.common.delete}
+        busy={del.isPending} onConfirm={() => deleting && del.mutate(deleting.id)} />
+    </Card>
+  );
+}
+
+/** 新建规则：商户已有规则时服务端拒绝，原因显示在商户下拉下方 */
+function AddRuleDialog({ open, cats, rules, onClose }: { open: boolean; cats: Category[]; rules: CategoryRule[]; onClose: () => void }) {
+  const merchants = [...(useMerchants().data?.items ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  const [merchantId, setMerchantId] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [errors, setErrors] = useState<{ merchantId?: string; categoryId?: string }>({});
+  const has = new Set(rules.map((r) => r.merchantId));
+  const add = useLedgerAction(() => api.post<Result>('/api/rules', { merchantId, categoryId }), { fieldErrors: true, onDone: onClose });
+  const submit = () => add.mutate(undefined, { onError: (e) => { if (e instanceof ApiError && (e.field === 'merchantId' || e.field === 'categoryId')) setErrors({ [e.field]: e.message }); } });
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent data-add-rule-dialog>
+        <form className="contents" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          <DialogHeader>
+            <DialogTitle className="pr-10">{rt.addTitle}</DialogTitle>
+            <DialogDescription>{rt.addLead}</DialogDescription>
+          </DialogHeader>
+          <Field label={rt.merchant} htmlFor="rule-merchant" error={errors.merchantId}>
+            <Select id="rule-merchant" value={merchantId} invalid={!!errors.merchantId} onChange={(e) => { setMerchantId(e.target.value); setErrors({}); }}>
+              <option value="" disabled>{rt.merchantPick}</option>
+              {merchants.map((m) => <option key={m.id} value={m.id}>{has.has(m.id) ? rt.hasRule(m.name) : m.name}</option>)}
+            </Select>
+          </Field>
+          <Field label={rt.category} htmlFor="rule-category" error={errors.categoryId}>
+            <Select id="rule-category" value={categoryId} invalid={!!errors.categoryId} onChange={(e) => { setCategoryId(e.target.value); setErrors({}); }}>
+              <option value="" disabled>{rt.categoryPick}</option>
+              <CategoryOptions cats={cats} />
+            </Select>
+          </Field>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={onClose}>{t.ui.common.cancel}</Button>
+            <Button type="submit" disabled={!merchantId || !categoryId || add.isPending}><Plus aria-hidden />{rt.save}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

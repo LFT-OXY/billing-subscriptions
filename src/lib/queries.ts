@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { api, ApiError, type Result } from './api';
 import { toast } from './toast';
-import type { Account, Batch, Category, CategoryShare, Draft, DraftCounts, DraftSummary, Me, Merchant, MergePreview, MergeRecord, Overview, Reminder, Subscription, SubscriptionCosts, SubscriptionDetail, Trend, Tx } from './types';
+import type { Account, Batch, Category, CategoryRule, CategoryShare, Draft, DraftCounts, DraftSummary, Me, Merchant, MergePreview, MergeRecord, Overview, Reminder, Subscription, SubscriptionCosts, SubscriptionDetail, Trend, Tx } from './types';
 
 export const useMe = () => useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/api/me'), retry: false, staleTime: 30_000 });
 export const useOverview = () => useQuery({ queryKey: ['ledger', 'overview'], queryFn: () => api.get<Overview>('/api/overview') });
 export const useAccounts = (archived = false) => useQuery({ queryKey: ['ledger', 'accounts', archived], queryFn: () => api.get<{ items: Account[]; netWorth: number }>(`/api/accounts${archived ? '?archived=1' : ''}`) });
 export const useCategories = () => useQuery({ queryKey: ['ledger', 'categories'], queryFn: () => api.get<{ items: Category[] }>('/api/categories'), staleTime: 60_000 });
 export const useMerchants = () => useQuery({ queryKey: ['ledger', 'merchants'], queryFn: () => api.get<{ items: Merchant[] }>('/api/merchants'), staleTime: 60_000 });
+export const useRules = () => useQuery({ queryKey: ['ledger', 'rules'], queryFn: () => api.get<{ items: CategoryRule[] }>('/api/rules') });
 export const useMerges = () => useQuery({ queryKey: ['ledger', 'merges'], queryFn: () => api.get<{ items: MergeRecord[] }>('/api/merchant-merges') });
 export const useSplitPreview = (id: string, aliasId: string, enabled: boolean) =>
   useQuery({ queryKey: ['ledger', 'split-preview', id, aliasId], queryFn: () => api.post<{ txCount: number; draftCount: number }>(`/api/merchants/${id}/split/preview`, { aliasId }), enabled, retry: false });

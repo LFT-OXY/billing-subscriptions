@@ -1,4 +1,4 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则
 import iconv from 'iconv-lite';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -623,4 +623,93 @@ test('分类与商户：从商户拆出别名（看将迁走的笔数与手动�
   expect(((await (await page.request.get('/api/merchant-merges')).json()).items as unknown[]).length).toBe(mergesBefore);
   // 拆出来以后，别名认到新商户
   expect((await spend('Dingdong 门店')).merchantName).toBe('叮咚生鲜');
+});
+
+test('分类与商户：规则标签空状态、新建规则（已有规则时在商户旁提示）、按来源筛选、改分类后来源变手动且不被之后的确认改掉、删除不改已入账交易', async ({ page }) => {
+  await login(page);
+  const today = (await (await page.request.get('/api/me')).json()).today as string;
+  const tag = (src: string) => `${src} · ${today.slice(5, 7)}/${today.slice(8, 10)}`;
+  const cats = (await (await page.request.get('/api/categories')).json()).items as { id: string; name: string }[];
+  const catId = (name: string) => cats.find((c) => c.name === name)!.id;
+  const rulesNow = async () => (await (await page.request.get('/api/rules')).json()).items as { id: string; merchantName: string; categoryId: string; source: string }[];
+  // 前面的用例可能学到过规则：先清空，看空状态
+  for (const r of await rulesNow()) expect((await page.request.delete(`/api/rules/${r.id}`)).ok()).toBe(true);
+  // 导入一行账单（付款方式「余额」已对应到支付宝余额），确认时选分类；返回生成的交易
+  let seqNo = 0;
+  const importAndConfirm = async (counterparty: string, categoryName: string) => {
+    seqNo += 1;
+    const csv = iconv.encode([
+      '交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,',
+      `${today} 10:0${seqNo}:00,餐饮美食,${counterparty},x,外卖,支出,18.80,余额,交易成功,20261206220014009${seqNo}9\t,R${seqNo}9\t,,`,
+    ].join('\r\n'), 'gb18030');
+    const ids = async () => ((await (await page.request.get('/api/drafts?filter=all')).json()).items as { id: string }[]).map((x) => x.id);
+    const before = new Set(await ids());
+    expect((await page.request.post('/api/imports', { multipart: { file: { name: `支付宝交易明细-规则${seqNo}.csv`, mimeType: 'text/csv', buffer: csv } } })).ok()).toBe(true);
+    const fresh = (await ids()).filter((x) => !before.has(x));
+    expect(fresh).toHaveLength(1);
+    const d = { id: fresh[0] };
+    const r = await (await page.request.post(`/api/drafts/${d.id}/confirm`, { data: { edits: { categoryId: catId(categoryName) } } })).json();
+    return r as { ok: boolean; message: string; data?: { id: string } };
+  };
+
+  await page.goto('/catalog?tab=rules');
+  const card = page.locator('[data-rules]');
+  await expect(card.getByText('还没有规则')).toBeVisible();
+
+  // 新建：选商户与分类，来源为手动、日期为今天
+  await card.getByRole('button', { name: '新建规则' }).click();
+  let dialog = page.getByRole('dialog');
+  await dialog.getByLabel('商户').selectOption({ label: '饿了么' });
+  await dialog.getByLabel('分类').selectOption({ label: '外卖' });
+  await dialog.getByRole('button', { name: '新建' }).click();
+  await expect(page.getByText('已新建规则：「饿了么」以后归为「餐饮 / 外卖」')).toBeVisible();
+  const row = (name: string) => page.locator(`[data-rule="${name}"]`);
+  await expect(row('饿了么')).toContainText(tag('手动'));
+
+  // 商户已有规则：拒绝原因显示在商户下拉下方，不另弹轻提示
+  await card.getByRole('button', { name: '新建规则' }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByLabel('商户').selectOption({ label: '饿了么（已有规则）' });
+  await dialog.getByLabel('分类').selectOption({ label: '正餐' });
+  await dialog.getByRole('button', { name: '新建' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('「饿了么」已经有规则（归为「餐饮 / 外卖」），请直接修改那条规则的分类');
+  await expect(dialog.getByLabel('商户')).toHaveAttribute('aria-invalid', 'true');
+  expect(await page.locator('div.fixed[aria-live="polite"]').getByText('已经有规则').count()).toBe(0);
+  await dialog.getByRole('button', { name: '取消' }).click();
+
+  // 确认导入草稿时改了分类（盒马默认分类是买菜）：学到一条规则
+  const learned = await importAndConfirm('盒马鲜生', '正餐');
+  expect(learned.message).toContain('并记住「盒马」以后归为「餐饮 / 正餐」');
+  // 草稿是在页面外确认的：刷新后读回
+  await page.reload();
+  await expect(row('盒马')).toContainText(tag('学到的'));
+
+  // 按来源筛选，写进地址
+  await card.getByRole('radio', { name: '手动' }).click();
+  await expect(page).toHaveURL(/source=manual/);
+  await expect(row('饿了么')).toBeVisible();
+  await expect(row('盒马')).toHaveCount(0);
+  await card.getByRole('radio', { name: '学到的' }).click();
+  await expect(row('盒马')).toBeVisible();
+  await expect(row('饿了么')).toHaveCount(0);
+  await card.getByRole('radio', { name: /^全部/ }).click();
+
+  // 直接改分类：来源变手动；已入账交易的分类不变；之后确认时选别的分类，手动规则不被改掉
+  const txBefore = ((await (await page.request.get('/api/transactions?keyword=盒马')).json()).items as { id: string; categoryId: string }[]).find((x) => x.categoryId === catId('正餐'))!;
+  await row('盒马').getByLabel('「盒马」的分类').selectOption({ label: '便利店' });
+  await expect(page.getByText('已保存：「盒马」以后归为「购物 / 便利店」，已入账交易的分类不变')).toBeVisible();
+  await expect(row('盒马')).toContainText(tag('手动'));
+  const txAfter = ((await (await page.request.get('/api/transactions?keyword=盒马')).json()).items as { id: string; categoryId: string }[]).find((x) => x.id === txBefore.id)!;
+  expect(txAfter.categoryId).toBe(txBefore.categoryId);
+  const again = await importAndConfirm('盒马鲜生', '买菜');
+  expect(again.message).not.toContain('记住');
+  expect((await rulesNow()).find((r) => r.merchantName === '盒马')).toMatchObject({ categoryId: catId('便利店'), source: 'manual' });
+
+  // 删除：二次确认；已入账交易的分类不变
+  await row('盒马').getByRole('button', { name: '删除「盒马」的规则' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '删除' }).click();
+  await expect(page.getByText('已删除「盒马」的规则，已入账交易的分类不变')).toBeVisible();
+  await expect(row('盒马')).toHaveCount(0);
+  const kept = ((await (await page.request.get('/api/transactions?keyword=盒马')).json()).items as { id: string; categoryId: string }[]).find((x) => x.id === txBefore.id)!;
+  expect(kept.categoryId).toBe(txBefore.categoryId);
 });

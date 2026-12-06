@@ -330,6 +330,14 @@ export function createApp(deps: AppDeps) {
   });
   authed.get('/merchant-merges',(c) => c.json({ items: L(c).listMerges() }));
   authed.post('/merchant-merges/:id/undo', (c) => c.json(L(c).undoMerge(c.req.param('id'))));
+  type RuleBody = { merchantId: unknown; categoryId: unknown };
+  authed.get('/rules', (c) => c.json({ items: L(c).listRules() }));
+  authed.post('/rules', async (c) => {
+    const b = await body<RuleBody>(c);
+    return c.json(L(c).addRule({ merchantId: String(b.merchantId ?? ''), categoryId: String(b.categoryId ?? '') }));
+  });
+  authed.put('/rules/:id', async (c) => c.json(L(c).updateRule(c.req.param('id'), String((await body<RuleBody>(c)).categoryId ?? ''))));
+  authed.delete('/rules/:id', (c) => c.json(L(c).deleteRule(c.req.param('id'))));
 
   const uploadLimit = bodyLimit({ maxSize: config.maxUploadBytes, onError: (c) => c.json({ error: { message: t.rule.uploadTooLarge } }, 413) });
   const fileOf = async (c: Context<Env>) => {

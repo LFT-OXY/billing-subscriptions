@@ -135,7 +135,6 @@ export const ui = {
   catalog: {
     title: '分类与商户', subtitle: '分类、商户和「商户 → 分类」规则决定导入和记账时自动选哪个分类', tabsLabel: '管理内容',
     tabs: { categories: '分类', merchants: '商户', rules: '规则' } as Record<string, string>,
-    laterTitle: (what: string) => `${what}管理`, laterLead: '这部分在后续版本提供。',
     tree: '两级分类', kindLabel: '收支', expense: '支出分类', income: '收入分类',
     lead: '拖动左侧手柄或用「更多操作」调整顺序；子分类可以移到别的大类。删除还在使用的分类时，先把它的交易、订阅和规则迁到另一个分类。',
     metaChildren: (n: number) => `${n} 个子分类 ·`, count: (n: number) => `${n} 笔`,
@@ -176,6 +175,23 @@ export const ui = {
       empty: '还没有商户', emptyLead: '导入账单或记一笔后，商户会自动出现在这里。',
       noMatch: (q: string) => `没有找到「${q}」`, noMatchLead: '换个关键词试试，可以按商户名或任一别名搜索。', clear: '清除搜索',
       history: '最近合并', historyEmpty: '还没有合并过商户',
+    },
+    rules: {
+      title: '商户 → 分类规则', add: '新建规则',
+      lead: '导入账单或记账时，商户有规则就自动填上分类。确认草稿时改了分类，会学到一条新规则或更新旧规则；手动设置的规则不会被学习改掉。',
+      sourceLabel: '来源', all: (n: number) => `全部 ${n}`, learned: '学到的', manual: '手动',
+      tag: (source: 'learned' | 'manual', date: string) => `${source === 'learned' ? '学到的' : '手动'} · ${date}`,
+      date: (d: string, sameYear: boolean) => {
+        const [y, m, day] = d.split('-');
+        return sameYear ? `${m}/${day}` : `${y}/${m}/${day}`;
+      },
+      categoryOf: (m: string) => `「${m}」的分类`, del: (m: string) => `删除「${m}」的规则`,
+      deleteTitle: (m: string) => `删除「${m}」的规则？`, deleteBody: '已入账交易的分类不变。以后这个商户不再按规则自动填分类，有默认分类时用默认分类；之后确认草稿时改了分类会重新学到。',
+      note: '修改规则只影响以后的交易，已入账交易的分类不变。',
+      empty: '还没有规则', emptyLead: '确认草稿时改了分类会自动学到规则，也可以为商户手动新建一条。',
+      emptyFiltered: (what: string) => `没有${what}规则`, showAll: '显示全部',
+      addTitle: '新建规则', addLead: '为一个商户指定分类，以后导入和记账时自动填上；已入账交易的分类不变。',
+      merchant: '商户', merchantPick: '选择商户', hasRule: (n: string) => `${n}（已有规则）`, category: '分类', categoryPick: '选择分类', save: '新建',
     },
   },
   reminders: { title: '提醒', empty: '没有新的提醒', markAll: '全部标为已读', unread: (n: number) => `${n} 条未读` },
