@@ -43,3 +43,13 @@ describe('红色（danger 令牌）只用于可能漏扣与危险操作', () => 
     expect(hits).toEqual([]);
   });
 });
+
+describe('图表系列色只用于图形，文字与数值用文字色令牌', () => {
+  it('src/ 下不出现 text-chart-* 或用系列色变量给文字上色', () => {
+    const hits = files(path.join(root, 'src'), /\.(tsx?|css)$/)
+      .flatMap((f) => stripComments(readFileSync(f, 'utf8')).split('\n').map((l, i) => [rel(f), i + 1, l] as const))
+      .filter(([, , l]) => /text-chart-|text-\[var\(--chart-|color:\s*var\(--chart-/.test(l))
+      .map(([f, n, l]) => `${f}:${n}  ${l.trim().slice(0, 80)}`);
+    expect(hits).toEqual([]);
+  });
+});

@@ -33,6 +33,9 @@
   --ok: #30d158;
   --ok-text: #1b7a38;
   --ok-soft: rgba(48, 209, 88, 0.16);
+  /* 图表系列色（design-system.md「数据图表」）：只给图形上色，文字与数值用文字色令牌；单一系列只用支出色 */
+  --chart-expense: #0a84ff;
+  --chart-income: #1baf7a;
   --r-card: 18px;
   --r-inner: 14px;
   --r-ctl: 10px;
@@ -86,6 +89,7 @@
   --danger-soft: rgba(255, 69, 58, 0.2);
   --ok-text: #30d158;
   --ok-soft: rgba(48, 209, 88, 0.18);
+  --chart-income: #199e70;
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset;
   --shadow-wcard: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 6px 16px rgba(0, 0, 0, 0.4);
   --shadow-pop: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
@@ -119,6 +123,8 @@
   --color-ok: var(--ok);
   --color-ok-text: var(--ok-text);
   --color-ok-soft: var(--ok-soft);
+  --color-chart-expense: var(--chart-expense);
+  --color-chart-income: var(--chart-income);
   --radius-card: var(--r-card);
   --radius-inner: var(--r-inner);
   --radius-ctl: var(--r-ctl);

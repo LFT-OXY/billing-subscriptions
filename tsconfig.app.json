@@ -18,5 +18,5 @@
     "types": ["vite/client"],
         "paths": { "@/*": ["./src/*"], "@shared/*": ["./shared/*"] }
   },
-  "include": ["src", "shared"]
+  "include": ["src", "shared", "tests/rank-bars.test.ts", "dev"]
 }

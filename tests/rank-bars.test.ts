@@ -1,0 +1,109 @@
+// 数据图表地基（工单 12-06-billing-p2-reports #01）：图表系列色令牌与横向条形排行组件
+/// <reference types="node" />
+// 本文件导入前端组件，按 tsconfig.app.json 做类型检查（tsconfig.server.json 已排除）
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { RankBars, rankBarWidths, type RankItem } from '@/components/RankBars';
+
+const css = readFileSync(path.resolve(import.meta.dirname, '../src/index.css'), 'utf8');
+// 取某个选择器块里声明的变量值
+function tokenIn(selector: string, name: string): string | undefined {
+  const block = css.match(new RegExp(`(^|\\n)${selector.replace('.', '\\.')} \\{([\\s\\S]*?)\\n\\}`))?.[2] ?? '';
+  return block.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1].trim().toLowerCase();
+}
+const light = (name: string) => tokenIn(':root', name);
+const dark = (name: string) => tokenIn('.dark', name) ?? light(name);
+
+describe('图表系列色是带名字的设计变量', () => {
+  it('支出色浅深相同 #0A84FF', () => {
+    expect(light('--chart-expense')).toBe('#0a84ff');
+    expect(dark('--chart-expense')).toBe('#0a84ff');
+  });
+  it('收入色浅色 #1baf7a、深色 #199e70', () => {
+    expect(light('--chart-income')).toBe('#1baf7a');
+    expect(dark('--chart-income')).toBe('#199e70');
+  });
+  it('映射成 Tailwind 颜色，组件可用 bg-chart-expense / bg-chart-income', () => {
+    expect(css).toMatch(/--color-chart-expense:\s*var\(--chart-expense\);/);
+    expect(css).toMatch(/--color-chart-income:\s*var\(--chart-income\);/);
+  });
+});
+
+describe('条长：按最大值等比，带最小可见长度', () => {
+  it('最大值占满，其余按比例', () => {
+    expect(rankBarWidths([200, 100, 50])).toEqual([100, 50, 25]);
+  });
+  it('很小但不为零的值也至少显示 2%', () => {
+    expect(rankBarWidths([10_000, 1])).toEqual([100, 2]);
+  });
+  it('零值不画条；全为零时都不画', () => {
+    expect(rankBarWidths([100, 0])).toEqual([100, 0]);
+    expect(rankBarWidths([0, 0])).toEqual([0, 0]);
+  });
+});
+
+const render = (props: Parameters<typeof RankBars>[0]) =>
+  renderToStaticMarkup(createElement(MemoryRouter, null, createElement(RankBars, props)));
+const doc = (html: string) => {
+  // 用正则读静态标记，足够断言属性与文字
+  const rows = [...html.matchAll(/<(a|button|div)\b[^>]*data-rank-row="([^"]+)"[^>]*>/g)].map((m) => ({ tag: m[1], key: m[2], open: m[0] }));
+  return { html, rows, row: (key: string) => rows.find((r) => r.key === key) };
+};
+
+const CATS: RankItem[] = [
+  { key: 'food', label: 'Food', value: 60_000, children: [{ key: 'lunch', label: 'Lunch', value: 45_000 }, { key: 'snack', label: 'Snack', value: 15_000 }] },
+  { key: 'rent', label: 'Rent', value: 30_000, to: '/transactions?cat=rent' },
+  { key: 'misc', label: 'Misc', value: 10_000, onClick: () => {} },
+];
+
+describe('条形排行组件', () => {
+  it('每行显示名称、占合计的百分比和金额', () => {
+    const { html } = doc(render({ items: CATS }));
+    expect(html).toContain('Food');
+    expect(html).toContain('60.0%');
+    expect(html).toContain('30.0%');
+    expect(html).toContain('10.0%');
+    expect(html).toContain('¥600.00');
+    expect(html).toContain('¥300.00');
+  });
+  it('条长按最大值等比', () => {
+    const { html } = doc(render({ items: CATS }));
+    expect(html).toMatch(/data-rank-bar="food"[^>]*style="width:100%"/);
+    expect(html).toMatch(/data-rank-bar="rent"[^>]*style="width:50%"/);
+  });
+  it('可以不显示百分比列', () => {
+    const { html } = doc(render({ items: CATS, showPercent: false }));
+    expect(html).toContain('¥600.00');
+    expect(html).not.toContain('60.0%');
+  });
+  it('有子项的行是带 aria-expanded 的按钮，默认收起、不渲染子项', () => {
+    const d = doc(render({ items: CATS }));
+    expect(d.row('food')?.tag).toBe('button');
+    expect(d.row('food')?.open).toContain('aria-expanded="false"');
+    expect(d.html).not.toContain('Lunch');
+  });
+  it('展开后显示子项：百分比相对所属大类，子项条用主色 55% 透明度', () => {
+    const d = doc(render({ items: CATS, defaultExpanded: ['food'] }));
+    expect(d.row('food')?.open).toContain('aria-expanded="true"');
+    expect(d.html).toContain('Lunch');
+    expect(d.html).toContain('75.0%');
+    expect(d.html).toMatch(/data-rank-bar="lunch"[^>]*class="[^"]*bg-chart-expense\/55/);
+    expect(d.html).toMatch(/data-rank-bar="food"[^>]*class="[^"]*bg-chart-expense(?!\/)/);
+  });
+  it('整行可作为链接或按钮；没有子项的行不带 aria-expanded', () => {
+    const d = doc(render({ items: CATS }));
+    expect(d.row('rent')?.tag).toBe('a');
+    expect(d.row('rent')?.open).toContain('href="/transactions?cat=rent"');
+    expect(d.row('misc')?.tag).toBe('button');
+    expect(d.row('misc')?.open).not.toContain('aria-expanded');
+  });
+  it('文字与数值只用文字色令牌，不用系列色', () => {
+    const { html } = doc(render({ items: CATS, defaultExpanded: ['food'] }));
+    expect(html).not.toMatch(/text-chart-/);
+    expect(html).toMatch(/text-text/);
+  });
+});

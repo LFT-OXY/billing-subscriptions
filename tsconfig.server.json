@@ -16,5 +16,6 @@
     "rewriteRelativeImportExtensions": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["server", "shared", "tests", "scripts", "vite.config.ts", "vitest.config.ts", "drizzle.config.ts"]
+  "include": ["server", "shared", "tests", "scripts", "vite.config.ts", "vitest.config.ts", "drizzle.config.ts"],
+  "exclude": ["tests/rank-bars.test.ts"]
 }
