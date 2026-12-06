@@ -17,7 +17,7 @@
 
 ## Convention: 表单错误显示在字段旁
 
-接口返回 `{ error: { message, field } }` 时，页面把 `field` 映射到对应 `Field` 的 `error`；没有 field 的错误走轻提示。字段名与接口一致（`amount`、`toAccountId`、`toAmount`、`cycleEvery`…）。
+接口返回 `{ error: { message, field } }` 时，页面把 `field` 映射到对应 `Field` 的 `error`；没有 field 的错误走轻提示。行内编辑（如分类与商户页的改名、加别名）同样适用：拒绝原因显示在输入框下方并标无效，不能只弹轻提示（工单 06 审查）。字段名与接口一致（`amount`、`toAccountId`、`toAmount`、`cycleEvery`…）。
 
 ## Convention: 动效
 
