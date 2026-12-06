@@ -116,6 +116,7 @@ After implementation:
 - [ ] Tested with edge cases (null, empty, invalid)
 - [ ] Verified error handling at each boundary
 - [ ] Checked data survives round-trip
+- [ ] 后端新增拒绝条件或必填前提时，已找到界面里全部调用方，确认它们能提供这个前提（本项目规则见 `backend/quality-guidelines.md`）
 - [ ] Checked that consumers import shared decoders / projections instead of
       casting payload fields locally
 - [ ] Checked that derived state points back to the source event identifier
