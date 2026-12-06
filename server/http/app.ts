@@ -377,6 +377,10 @@ export function createApp(deps: AppDeps) {
   authed.post('/periods/:id/link', async (c) => c.json(L(c).linkPeriod(c.req.param('id'), String((await body<{ txId: unknown }>(c)).txId ?? ''))));
   authed.post('/periods/:id/unlink', (c) => c.json(L(c).unlinkPeriod(c.req.param('id'))));
 
+  authed.get('/stats/trend', (c) => {
+    const r = c.req.query('range') || '12m';
+    return c.json(L(c).monthlyTrend(r === '12m' ? r : /^\d{4}$/.test(r) ? Number(r) : Number.NaN));
+  });
   authed.get('/stats/month', (c) => c.json(L(c).monthSummary(c.req.query('ym') || undefined)));
   authed.get('/fx', (c) => {
     const l = L(c);

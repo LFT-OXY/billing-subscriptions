@@ -23,6 +23,14 @@ export function addMonthsAnchored(s: string, n: number, anchorDay: number) {
   return iso(new Date(Date.UTC(y, m, Math.min(anchorDay, last))));
 }
 export const monthOf = (s: string) => s.slice(0, 7);
+/** 'YYYY-MM' 加减月份 */
+export function addMonths(ym: string, n: number) {
+  const [y, m] = ym.split('-').map(Number);
+  const x = new Date(Date.UTC(y, m - 1 + n, 1));
+  return iso(x).slice(0, 7);
+}
+/** 'YYYY-MM' 的最后一天 */
+export const monthEnd = (ym: string) => addDays(`${addMonths(ym, 1)}-01`, -1);
 export const dayOfMonth = (s: string) => Number(s.slice(8, 10));
 export const weekdayIndex = (s: string) => pd(s).getUTCDay();
 

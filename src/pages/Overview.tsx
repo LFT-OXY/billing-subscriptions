@@ -164,6 +164,7 @@ function MonthCard({ d, loading }: { d?: O; loading: boolean }) {
         <KV icon={<FileText className="size-[18px] text-text-2" aria-hidden />} label={o.income} value={<Money value={m.income} />} />
       </ul>
       {m.fxFallback && <p className="mt-2 flex items-center gap-1.5 text-[13px] text-warn-text"><Info className="size-3.5" aria-hidden />{o.fxFallback}</p>}
+      <Link to="/reports" className="mt-3 inline-flex h-9 items-center gap-1 rounded-ctl px-3 text-[15px] font-semibold text-accent-text hover:bg-accent-soft">{o.viewReports}<ChevronRight className="size-4" aria-hidden /></Link>
     </Card>
   );
 }

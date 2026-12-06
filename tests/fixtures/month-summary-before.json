@@ -1,0 +1,104 @@
+{
+  "note": "改造前 LedgerService.monthSummary 在 createReportsEnv() 数据上的输出（提交 330bdba 的代码，2026-12-06 生成）",
+  "months": {
+    "2026-09": {
+      "month": "2026-09",
+      "expense": 0,
+      "grossExpense": 0,
+      "refund": 0,
+      "income": 0,
+      "adjustment": 0,
+      "subscription": 0,
+      "fxFallback": false,
+      "byCategory": []
+    },
+    "2026-10": {
+      "month": "2026-10",
+      "expense": 372420,
+      "grossExpense": 372420,
+      "refund": 0,
+      "income": 2133,
+      "adjustment": 0,
+      "subscription": 372420,
+      "fxFallback": true,
+      "byCategory": [
+        {
+          "name": "居住",
+          "value": 320000
+        },
+        {
+          "name": "数字订阅",
+          "value": 38820
+        },
+        {
+          "name": "保险",
+          "value": 13600
+        }
+      ]
+    },
+    "2026-11": {
+      "month": "2026-11",
+      "expense": 456290,
+      "grossExpense": 456290,
+      "refund": 0,
+      "income": 1850000,
+      "adjustment": 0,
+      "subscription": 369940,
+      "fxFallback": true,
+      "byCategory": [
+        {
+          "name": "居住",
+          "value": 320000
+        },
+        {
+          "name": "数字订阅",
+          "value": 45240
+        },
+        {
+          "name": "购物",
+          "value": 41200
+        },
+        {
+          "name": "餐饮",
+          "value": 36250
+        },
+        {
+          "name": "保险",
+          "value": 13600
+        }
+      ]
+    },
+    "2026-12": {
+      "month": "2026-12",
+      "expense": 60440,
+      "grossExpense": 73340,
+      "refund": 12900,
+      "income": 6600,
+      "adjustment": -2000,
+      "subscription": 6100,
+      "fxFallback": false,
+      "byCategory": [
+        {
+          "name": "餐饮",
+          "value": 29280
+        },
+        {
+          "name": "居住",
+          "value": 18640
+        },
+        {
+          "name": "数字订阅",
+          "value": 6100
+        },
+        {
+          "name": "交通",
+          "value": 3850
+        },
+        {
+          "name": "购物",
+          "value": 2570
+        }
+      ]
+    }
+  }
+}

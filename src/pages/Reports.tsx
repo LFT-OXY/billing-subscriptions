@@ -1,0 +1,263 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
+import { BarChart3, Download, Info, Table2 } from 'lucide-react';
+import { cn } from 'cn';
+import { buttonVariants } from '@/components/ui/button';
+import { Card, CardTitle, EmptyState, ErrorState, Money, PageHeader, Segmented, SkeletonRows } from '@/components/common';
+import { RankBars, type RankItem } from '@/components/RankBars';
+import { formatMoney, t } from '@/lib/i18n';
+import { useTrend } from '@/lib/queries';
+import type { Trend } from '@/lib/types';
+import { monthEnd } from '@shared/dates.ts';
+
+const r = t.ui.reports;
+type Month = Trend['months'][number];
+const ymParts = (ym: string) => [Number(ym.slice(0, 4)), Number(ym.slice(5, 7))] as const;
+const monthTitle = (ym: string) => r.monthFull(...ymParts(ym));
+const TOP_CATEGORIES = 5;
+
+// 地址参数：range（12m 或年份）、view（chart / table）、month（选中的月份）；刷新和分享后保持原样
+export function Reports() {
+  const [params, setParams] = useSearchParams();
+  const range = params.get('range') ?? '12m';
+  const q = useTrend(range);
+  const set = (k: string, v: string | null) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set(k, v);
+    else next.delete(k);
+    if (k === 'range') next.delete('month');
+    setParams(next, { replace: true });
+  };
+  const d = q.data;
+  const empty = d?.empty;
+  const [fy, fm] = d ? ymParts(d.months[0].month) : [0, 0];
+  const [ty, tm] = d ? ymParts(d.months[11].month) : [0, 0];
+  return (
+    <>
+      <PageHeader title={r.title} subtitle={!d ? ' ' : empty ? r.emptySubtitle : r.subtitle(r.span(fy, fm, ty, tm))}
+        actions={d && !empty && (
+          <Segmented label={r.rangeLabel} value={range} onChange={(v) => set('range', v === '12m' ? null : v)}
+            options={[{ value: '12m', label: r.last12 }, ...d.years.map((y) => ({ value: String(y), label: r.year(y) }))]} />
+        )} />
+      {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>
+        : !d ? <Card><CardTitle>{r.trend}</CardTitle><SkeletonRows rows={5} /></Card>
+        : empty ? (
+          <Card>
+            <EmptyState icon={BarChart3} title={r.emptyTitle} lead={r.emptyLead} action={<Link to="/import" className={buttonVariants()}><Download aria-hidden />{r.importBill}</Link>} />
+          </Card>
+        ) : (
+          <div className="grid min-w-0 gap-5">
+            <TrendCard d={d} view={params.get('view') === 'table' ? 'table' : 'chart'} onView={(v) => set('view', v === 'chart' ? null : v)}
+              selected={pickMonth(d, params.get('month'))} onSelect={(ym) => set('month', ym)} />
+            <p className="flex items-start gap-2 px-1 text-[13px] text-text-2"><Info className="mt-0.5 size-4 shrink-0" aria-hidden />{r.basis}</p>
+          </div>
+        )}
+    </>
+  );
+}
+
+/** 默认选中最近一个已结束的月份；范围里没有已结束的月份时选最后一个月 */
+function pickMonth(d: Trend, wanted: string | null) {
+  if (wanted && d.months.some((m) => m.month === wanted)) return wanted;
+  const cur = d.asOf.slice(0, 7);
+  return [...d.months].reverse().find((m) => m.month < cur)?.month ?? d.months[11].month;
+}
+
+function TrendCard({ d, view, onView, selected, onSelect }: { d: Trend; view: 'chart' | 'table'; onView: (v: 'chart' | 'table') => void; selected: string; onSelect: (ym: string) => void }) {
+  const partial = d.months.find((m) => m.partial);
+  const sel = d.months.find((m) => m.month === selected)!;
+  return (
+    <Card>
+      <CardTitle extra={
+        <Segmented label={r.viewLabel} value={view} onChange={onView} options={[
+          { value: 'chart', label: <span className="flex items-center gap-1"><BarChart3 className="size-4" aria-hidden />{r.chart}</span> },
+          { value: 'table', label: <span className="flex items-center gap-1"><Table2 className="size-4" aria-hidden />{r.table}</span> },
+        ]} />
+      }>{r.trend}</CardTitle>
+      <dl className="mb-4 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+        <Stat label={r.expense} value={d.totals.expense} />
+        <Stat label={r.income} value={d.totals.income} />
+        <Stat label={r.net} value={d.totals.net} />
+        <Stat label={r.avgExpense} value={d.totals.avgExpense} hint={partial ? r.avgExcludes(ymParts(partial.month)[1]) : undefined} />
+      </dl>
+      {view === 'chart' ? <TrendChart months={d.months} asOf={d.asOf} selected={selected} onSelect={onSelect} /> : <TrendTable months={d.months} selected={selected} onSelect={onSelect} />}
+      <MonthDetail m={sel} asOf={d.asOf} />
+    </Card>
+  );
+}
+
+function Stat({ label, value, hint }: { label: string; value: number | null; hint?: string }) {
+  return (
+    <div>
+      <dt className="text-[14px] text-text-2">{label}</dt>
+      <dd>{value == null ? <span className="block text-[clamp(22px,2vw,28px)] leading-tight font-bold">—</span> : <Money value={value} className="block text-[clamp(22px,2vw,28px)] leading-tight font-bold" />}</dd>
+      {hint && <dd className="text-[13px] text-text-2">{hint}</dd>}
+    </div>
+  );
+}
+
+function useWidth<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [w, setW] = useState(0);
+  useLayoutEffect(() => {
+    if (!ref.current) return;
+    const ro = new ResizeObserver(([e]) => setW(e.contentRect.width));
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w] as const;
+}
+
+/** 纵轴刻度：4 格，每格取 1、2、2.5、5 乘 10 的幂（单位：分） */
+function niceTicks(max: number) {
+  if (max <= 0) return [0, 2500, 5000, 7500, 10000];
+  const raw = max / 4;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * p).find((s) => s >= raw)!;
+  return [0, 1, 2, 3, 4].map((i) => i * step);
+}
+/** 刻度文字用「万」简写；不足一万按元取整 */
+function tickLabel(minor: number) {
+  const yuan = minor / 100;
+  if (yuan >= 10000) return r.wan(String(Math.round((yuan / 10000) * 10) / 10));
+  return String(Math.round(yuan));
+}
+
+function TrendChart({ months, asOf, selected, onSelect }: { months: Month[]; asOf: string; selected: string; onSelect: (ym: string) => void }) {
+  const [ref, w] = useWidth<HTMLDivElement>();
+  const [hover, setHover] = useState<number | null>(null);
+  const narrow = w < 500;
+  const h = narrow ? 200 : 260;
+  const pad = { l: 44, r: 8, t: 12, b: 28 };
+  const ticks = niceTicks(Math.max(...months.flatMap((m) => [m.expense, m.income])));
+  const max = ticks[4];
+  const iw = Math.max(0, w - pad.l - pad.r);
+  const ih = h - pad.t - pad.b;
+  const slot = iw / months.length;
+  const bw = Math.max(4, Math.min(14, slot * 0.26));
+  const y = (v: number) => pad.t + ih - (Math.max(0, v) / max) * ih;
+  const tip = hover != null ? months[hover] : null;
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap items-center gap-4 text-[13px] text-text-2">
+        <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-[3px] bg-chart-expense" aria-hidden />{r.legendExpense}</span>
+        <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-[3px] bg-chart-income" aria-hidden />{r.legendIncome}</span>
+        <span className="ml-auto">{r.clickHint}</span>
+      </div>
+      <div ref={ref} className="relative w-full min-w-0" style={{ height: h }}>
+        {w > 0 && <>
+          <svg width={w} height={h} role="img" aria-label={r.chartAria} className="block">
+            {ticks.map((v) => (
+              <g key={v}>
+                <line x1={pad.l} x2={w - pad.r} y1={y(v)} y2={y(v)} stroke="var(--sep)" strokeWidth={1} />
+                <text x={pad.l - 8} y={y(v) + 4} textAnchor="end" className="num fill-text-2 text-[11px]">{tickLabel(v)}</text>
+              </g>
+            ))}
+            {months.map((m, i) => {
+              const cx = pad.l + slot * i + slot / 2;
+              const isSel = m.month === selected;
+              return (
+                <g key={m.month} opacity={isSel || hover === i ? 1 : 0.55} className="transition-opacity duration-150">
+                  {isSel && <rect x={pad.l + slot * i + 2} y={pad.t} width={slot - 4} height={ih} rx={10} fill="var(--fill)" />}
+                  <Bar x={cx - bw - 1} y={y(m.expense)} w={bw} h={y(0) - y(m.expense)} fill="var(--chart-expense)" />
+                  <Bar x={cx + 1} y={y(m.income)} w={bw} h={y(0) - y(m.income)} fill="var(--chart-income)" />
+                  <text x={cx} y={h - 8} textAnchor="middle" className={cn('num text-[12px]', isSel ? 'fill-text font-semibold' : 'fill-text-2')}>
+                    {narrow ? ymParts(m.month)[1] : r.monthShort(ymParts(m.month)[1])}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+          {/* 整列是点击和悬停区；用按钮承载，键盘也能选月份 */}
+          <div className="absolute top-0 flex" style={{ left: pad.l, width: iw, height: h }}>
+            {months.map((m, i) => (
+              <button key={m.month} type="button" className="h-full flex-1 rounded-[10px] outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                aria-pressed={m.month === selected} aria-label={r.columnAria(monthTitle(m.month), formatMoney(m.expense), formatMoney(m.income))}
+                onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} onClick={() => onSelect(m.month)} />
+            ))}
+          </div>
+          {tip && (
+            <div data-chart-tip className="pointer-events-none absolute top-0 w-[168px] rounded-[12px] bg-card px-3 py-2 text-[13px] shadow-pop hairline"
+              style={{ left: Math.min(Math.max(pad.l + slot * hover! + slot / 2 - 84, 0), w - 168) }}>
+              <p className="font-semibold">{monthTitle(tip.month)}{tip.partial && <span className="font-normal text-text-2"> · {r.asOf(Number(asOf.slice(8)))}</span>}</p>
+              <p className="num flex justify-between"><span className="text-text-2">{r.legendExpense}</span>{formatMoney(tip.expense)}</p>
+              <p className="num flex justify-between"><span className="text-text-2">{r.legendIncome}</span>{formatMoney(tip.income)}</p>
+              <p className="num flex justify-between"><span className="text-text-2">{r.net}</span>{formatMoney(tip.income - tip.expense)}</p>
+            </div>
+          )}
+        </>}
+      </div>
+    </div>
+  );
+}
+
+/** 柱子：只有顶端圆角，底部贴着基线 */
+function Bar({ x, y, w, h, fill }: { x: number; y: number; w: number; h: number; fill: string }) {
+  if (h <= 0) return null;
+  const rad = Math.min(4, w / 2, h);
+  return <path d={`M${x},${y + h} V${y + rad} Q${x},${y} ${x + rad},${y} H${x + w - rad} Q${x + w},${y} ${x + w},${y + rad} V${y + h} Z`} fill={fill} />;
+}
+
+const dash = (v: number, show: string) => (v ? show : '—');
+
+function TrendTable({ months, selected, onSelect }: { months: Month[]; selected: string; onSelect: (ym: string) => void }) {
+  const c = r.cols;
+  return (
+    <div className="-mx-2 overflow-x-auto">
+      <table className="num w-full min-w-[560px] text-[14px]">
+        <thead className="text-left text-[13px] text-text-2">
+          <tr>{[c.month, c.expense, c.subscription, c.refund, c.income, c.adjustment, c.net].map((x, i) => <th key={x} scope="col" className={cn('px-2 py-2 font-medium', i > 0 && 'text-right')}>{x}</th>)}</tr>
+        </thead>
+        <tbody>
+          {months.map((m) => (
+            <tr key={m.month} aria-selected={m.month === selected} onClick={() => onSelect(m.month)} className={cn('cursor-pointer border-t border-sep', m.month === selected ? 'bg-accent-soft' : 'hover:bg-fill')}>
+              <th scope="row" className="px-2 py-2.5 text-left font-normal">
+                <button type="button" className="rounded-[6px] outline-none focus-visible:ring-3 focus-visible:ring-ring/50" onClick={(e) => { e.stopPropagation(); onSelect(m.month); }}>
+                  {r.monthShort(ymParts(m.month)[1])}{m.partial && <span className="text-text-2"> · {r.notEnded}</span>}
+                </button>
+              </th>
+              <td className="px-2 text-right">{formatMoney(m.expense)}</td>
+              <td className="px-2 text-right text-text-2">{formatMoney(m.subscription)}</td>
+              <td className="px-2 text-right text-text-2">{dash(m.refund, formatMoney(-m.refund))}</td>
+              <td className="px-2 text-right">{formatMoney(m.income)}</td>
+              <td className="px-2 text-right text-text-2">{dash(m.adjustment, formatMoney(m.adjustment, 'CNY', { sign: true }))}</td>
+              <td className="px-2 text-right font-medium">{formatMoney(m.income - m.expense)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function MonthDetail({ m, asOf }: { m: Month; asOf: string }) {
+  const dt = r.detail;
+  const from = `${m.month}-01`;
+  const to = monthEnd(m.month);
+  // 「未分类」没有分类 ID，交易页无法按它筛选，所以不做成链接
+  const top: RankItem[] = m.byCategory.filter((c) => c.value > 0).slice(0, TOP_CATEGORIES).map((c) => ({
+    key: c.id ?? 'none', label: c.name, value: c.value, to: c.id ? `/transactions?${new URLSearchParams({ from, to, categoryId: c.id })}` : undefined,
+  }));
+  return (
+    <div data-month-detail className="mt-5 grid gap-5 rounded-inner bg-inset p-4 md:grid-cols-[260px_minmax(0,1fr)]">
+      <div>
+        <h3 className="text-[17px] font-semibold">{monthTitle(m.month)}{m.partial && <span className="text-[14px] font-normal text-text-2"> · {r.asOf(Number(asOf.slice(8)))}</span>}</h3>
+        <dl className="num mt-2 grid gap-1.5 text-[14px]">
+          <Row k={dt.expense} v={formatMoney(m.expense)} strong />
+          <Row k={dt.subscription} v={formatMoney(m.subscription)} />
+          <Row k={dt.refund} v={dash(m.refund, formatMoney(-m.refund))} />
+          <Row k={dt.income} v={formatMoney(m.income)} strong />
+          <Row k={dt.adjustment} v={dash(m.adjustment, formatMoney(m.adjustment, 'CNY', { sign: true }))} />
+        </dl>
+        {m.fxFallback && <p className="mt-2 flex items-center gap-1.5 text-[13px] text-warn-text"><Info className="size-3.5 shrink-0" aria-hidden />{dt.fxFallback}</p>}
+      </div>
+      <div className="min-w-0">
+        <p className="mb-2 text-[14px] font-medium text-text-2">{dt.topCategories}</p>
+        {top.length ? <RankBars items={top} showPercent={false} /> : <p className="py-2 text-[14px] text-text-2">{dt.noExpense}</p>}
+      </div>
+    </div>
+  );
+}
+const Row = ({ k, v, strong }: { k: string; v: string; strong?: boolean }) => (
+  <div className="flex justify-between gap-3"><dt className="text-text-2">{k}</dt><dd className={cn(strong && 'font-semibold')}>{v}</dd></div>
+);

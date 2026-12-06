@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
-import { addDays, dayOfMonth, diffDays, isIsoDate, isValidTimeZone, monthOf } from '../../shared/dates.ts';
+import { addDays, dayOfMonth, diffDays, isIsoDate, isValidTimeZone, monthEnd, monthOf } from '../../shared/dates.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import { CURRENCIES, convertFromBase, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
 import type { DB } from '../db/index.ts';
@@ -15,7 +15,7 @@ import { classifyRow } from '../domain/classify.ts';
 import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cycle.ts';
 import { blockers, isRefundOf, isSuspectedDuplicate } from '../domain/drafts.ts';
 import { exceedsTolerance, fitsPeriod, periodStatus } from '../domain/periods.ts';
-import { balanceEffect, summarizeMonth, type StatItem } from '../domain/stats.ts';
+import { balanceEffect, summarizeByMonth, trendMonths, trendTotals, type StatItem } from '../domain/stats.ts';
 import type { Cycle, DraftFlags, DraftKind, Platform, StandardRow, TxKind, TxSource } from '../domain/types.ts';
 import { notFound, rule, RuleError, type Result } from './errors.ts';
 import { rateFor } from './fx.ts';
@@ -180,10 +180,11 @@ export class LedgerService {
     const p = c.parentId ? map.get(c.parentId) : null;
     return p ? `${p.name} / ${c.name}` : c.name;
   }
-  private topCategory(id: string | null, map: Map<string, { name: string; parentId: string | null }>) {
+  /** 分类所属的一级分类；没有分类时为 null */
+  private topCategoryOf(id: string | null, map: Map<string, { id: string; name: string; parentId: string | null }>) {
     const c = id ? map.get(id) : null;
-    if (!c) return t.uncategorized;
-    return c.parentId ? (map.get(c.parentId)?.name ?? c.name) : c.name;
+    if (!c) return null;
+    return c.parentId ? (map.get(c.parentId) ?? c) : c;
   }
   addCategory(input: { name: string; parentId?: string | null; kind?: 'expense' | 'income' }): Result<{ id: string }> {
     return this.atomic(() => {
@@ -1320,19 +1321,38 @@ export class LedgerService {
   }
 
   // ───────────────────────── 统计 ─────────────────────────
-  /** 月度统计：转账不算收支，退款冲减支出（冲减到原支出分类），余额调整单列；外币按交易日汇率折合 */
-  monthSummary(ym = monthOf(this.today)) {
-    const txs = this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), gte(transactions.date, `${ym}-01`), lte(transactions.date, `${ym}-31`))).all();
+  /** 统计条目：某段日期内的交易，外币按交易日汇率折合；退款归到原支出的分类 */
+  private statItems(from: string, to: string): StatItem[] {
+    const txs = this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), gte(transactions.date, from), lte(transactions.date, to))).all();
     const subTx = new Set(this.db.select({ id: subscriptionPeriods.matchedTxId }).from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), sql`${subscriptionPeriods.matchedTxId} is not null`)).all().map((x) => x.id));
     const cats = this.categoryMap();
     const fx = this.fxMemo();
-    const items: StatItem[] = txs.map((x) => {
+    return txs.map((x) => {
       const c = fx(x.amount, x.currency, x.date);
       let catId = x.categoryId;
       if (x.kind === 'refund' && x.refundOf) catId = this.getTransaction(x.refundOf)?.categoryId ?? catId;
-      return { kind: x.kind, valueCNY: c.value, isSubscription: subTx.has(x.id), topCategory: this.topCategory(catId, cats), fxFallback: c.fallback };
+      const top = this.topCategoryOf(catId, cats);
+      return { kind: x.kind, valueCNY: c.value, isSubscription: subTx.has(x.id), topCategoryId: top?.id ?? null, topCategory: top?.name ?? t.uncategorized, fxFallback: c.fallback, date: x.date };
     });
-    return { month: ym, ...summarizeMonth(items) };
+  }
+  /** 月度统计：转账不算收支，退款冲减支出（冲减到原支出分类），余额调整单列；外币按交易日汇率折合 */
+  monthSummary(ym = monthOf(this.today)) {
+    const [m] = summarizeByMonth(this.statItems(`${ym}-01`, monthEnd(ym)), [ym]);
+    // 总览与 /stats/month 的返回形状保持不变：分类只给名称和金额（分类 ID 只在趋势里用于跳转）
+    return { ...m, byCategory: m.byCategory.map(({ name, value }) => ({ name, value })) };
+  }
+  /** 月度趋势：近 12 个月或某个自然年，按月序列、合计与月均（月均不含未结束的当月） */
+  monthlyTrend(range: '12m' | number) {
+    const today = this.today;
+    const thisYear = Number(today.slice(0, 4));
+    if (range !== '12m' && !(Number.isInteger(range) && range >= 1970 && range <= thisYear)) rule(t.rule.invalidTrendRange, 'range');
+    const months = trendMonths(range, today);
+    const current = monthOf(today);
+    const series = summarizeByMonth(this.statItems(`${months[0]}-01`, monthEnd(months[11])), months).map((m) => ({ ...m, partial: m.month === current }));
+    const first = this.db.select({ d: sql<string | null>`min(${transactions.date})` }).from(transactions).where(eq(transactions.ledgerId, this.ledgerId)).get()?.d ?? null;
+    const firstYear = first ? Math.min(Number(first.slice(0, 4)), thisYear) : thisYear;
+    const years = Array.from({ length: thisYear - firstYear + 1 }, (_, i) => thisYear - i);
+    return { range, months: series, totals: trendTotals(series, current), asOf: today, years, empty: !first };
   }
 
   // ───────────────────────── 提醒 ─────────────────────────

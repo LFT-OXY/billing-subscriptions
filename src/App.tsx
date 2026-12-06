@@ -12,6 +12,7 @@ import { Drafts } from '@/pages/Drafts';
 import { Import } from '@/pages/Import';
 import { Onboarding } from '@/pages/Onboarding';
 import { Overview } from '@/pages/Overview';
+import { Reports } from '@/pages/Reports';
 import { Settings } from '@/pages/Settings';
 import { SubscriptionDetail } from '@/pages/SubscriptionDetail';
 import { Subscriptions } from '@/pages/Subscriptions';
@@ -62,6 +63,7 @@ export function App() {
             <Route path="/subscriptions/:id" element={<SubscriptionDetail />} />
             <Route path="/drafts" element={<Drafts />} />
             <Route path="/transactions" element={<Transactions />} />
+            <Route path="/reports" element={<Reports />} />
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/import" element={<Import />} />
             <Route path="/settings" element={<Settings />} />

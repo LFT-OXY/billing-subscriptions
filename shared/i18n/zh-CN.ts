@@ -72,6 +72,7 @@ export const zhCN = {
     sameAccount: '转出和转入不能是同一个账户',
     crossCurrencyNeedsToAmount: (cur: Currency) => `跨币种转账要填写到账金额（${zhCN.currency[cur]}）`,
     invalidDate: '日期格式不对',
+    invalidTrendRange: '统计范围不对：只能选近 12 个月，或今年及以前的某一年',
     txNotFound: '交易不存在',
     accountNotFound: '账户不存在',
     draftNotFound: '草稿不存在',

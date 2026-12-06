@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import { motion } from 'motion/react';
-import { Bell, CalendarCheck, Download, Inbox, LayoutGrid, List, LogOut, Plus, Repeat, Search, Settings, Wallet, X } from 'lucide-react';
+import { BarChart3, Bell, CalendarCheck, Download, Inbox, LayoutGrid, List, LogOut, Plus, Repeat, Search, Settings, Wallet, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -17,9 +17,10 @@ const TABS = [
   { to: '/subscriptions', key: 'subscriptions', label: n.subscriptions, icon: Repeat },
   { to: '/drafts', key: 'drafts', label: n.drafts, icon: Inbox },
   { to: '/transactions', key: 'transactions', label: n.transactions, icon: List },
+  { to: '/reports', key: 'reports', label: n.reports, icon: BarChart3 },
 ] as const;
 const PAGE_NAMES: [RegExp, string][] = [
-  [/^\/subscriptions/, n.subscriptions], [/^\/drafts/, n.drafts], [/^\/transactions/, n.transactions], [/^\/accounts/, n.accounts], [/^\/import/, n.import], [/^\/settings/, n.settings], [/^\/$/, n.overview],
+  [/^\/subscriptions/, n.subscriptions], [/^\/drafts/, n.drafts], [/^\/transactions/, n.transactions], [/^\/reports/, n.reports], [/^\/accounts/, n.accounts], [/^\/import/, n.import], [/^\/settings/, n.settings], [/^\/$/, n.overview],
 ];
 const activeTab = (path: string) => (path === '/' ? 'overview' : TABS.find((x) => x.to !== '/' && path.startsWith(x.to))?.key ?? null);
 
@@ -95,6 +96,8 @@ function AvatarMenu({ username, onLogout }: { username: string; onLogout: () => 
       <DropdownMenuContent align="end" sideOffset={10}>
         <DropdownMenuItem onClick={() => navigate('/accounts')}><Wallet aria-hidden />{n.accounts}</DropdownMenuItem>
         <DropdownMenuItem onClick={() => navigate('/import')}><Download aria-hidden />{n.import}</DropdownMenuItem>
+        {/* 手机底部标签栏只放 4 项，「统计」从这里进；桌面在顶部胶囊里 */}
+        <DropdownMenuItem className="md:hidden" onClick={() => navigate('/reports')}><BarChart3 aria-hidden />{n.reports}</DropdownMenuItem>
         <DropdownMenuItem onClick={() => navigate('/settings')}><Settings aria-hidden />{n.settings}</DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={onLogout}><LogOut aria-hidden />{n.logout}</DropdownMenuItem>
@@ -202,7 +205,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <button onClick={quick.open} aria-label={n.quickAdd} className="grid size-[52px] place-items-center rounded-full bg-accent-c text-white shadow-[0_4px_14px_rgba(10,132,255,.4)]">
           <Plus className="size-7" aria-hidden />
         </button>
-        {TABS.slice(2).map((tab) => <TabItem key={tab.key} tab={tab} active={active === tab.key} badge={tab.key === 'drafts' ? drafts : 0} />)}
+        {TABS.slice(2, 4).map((tab) => <TabItem key={tab.key} tab={tab} active={active === tab.key} badge={tab.key === 'drafts' ? drafts : 0} />)}
       </nav>
     </div>
   );

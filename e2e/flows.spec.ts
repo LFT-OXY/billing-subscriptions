@@ -1,4 +1,4 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支
 import iconv from 'iconv-lite';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -25,6 +25,15 @@ test('首次部署：创建管理员，看到首次使用引导，跳过后各�
   await expect(page.getByText('草稿箱是空的，导入的账单会先放在这里')).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: '欢迎使用账单订阅' })).toHaveCount(0);
+});
+
+test('统计：还没有交易时显示空状态与「导入账单」，不显示空图表', async ({ page }) => {
+  await login(page);
+  await page.goto('/reports');
+  await expect(page.getByRole('heading', { name: '统计', level: 1 })).toBeVisible();
+  await expect(page.getByText('还没有可统计的交易').first()).toBeVisible();
+  await expect(page.getByRole('link', { name: '导入账单' })).toBeVisible();
+  await expect(page.getByRole('img', { name: /每月收入与支出柱状图/ })).toHaveCount(0);
 });
 
 test('记一笔：金额为 0 被拒绝并在字段旁提示；保存后出现在交易里', async ({ page }) => {
@@ -178,12 +187,64 @@ test('手机：底部标签栏中间的「＋」打开记一笔；标签栏下�
   expect(under.y).toBeLessThan(bar.y);
   await page.goto('/import');
   await expect(page.getByRole('heading', { name: '怎么导出账单' })).toBeVisible();
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  // 「导入记录」异步加载后页面会变长：每次检查前都重新滚到底
   await expect.poll(async () => {
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     const content = (await page.locator('main > div').boundingBox())!;
     const barNow = (await tabbar.boundingBox())!;
     return content.y + content.height <= barNow.y;
   }).toBe(true);
   await tabbar.getByRole('button', { name: '记一笔' }).click();
   await expect(page.getByRole('dialog').getByRole('heading', { name: '记一笔' })).toBeVisible();
+});
+
+test('统计：从顶部胶囊进入，「统计」高亮；点某月展开明细，切到表格；点分类打开交易页并带上该月与分类筛选', async ({ page }) => {
+  await login(page);
+  // 总览「本月」卡片的入口
+  await page.getByRole('link', { name: '查看统计' }).click();
+  await expect(page).toHaveURL(/\/reports$/);
+  await page.goto('/');
+  const nav = page.locator('header nav').first();
+  await expect(nav.getByRole('link')).toHaveCount(5);
+  await nav.getByRole('link', { name: '统计' }).click();
+  await expect(nav.getByRole('link', { name: '统计' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('img', { name: /每月收入与支出柱状图/ })).toBeVisible();
+  await expect(page.getByText('支出', { exact: true }).first()).toBeVisible();
+
+  // 盒马（买菜，属餐饮）记在 2026-12-05：选中 12 月，明细里出现「餐饮」
+  await page.getByRole('button', { name: /^2026 年 12 月：/ }).click();
+  const detail = page.locator('[data-month-detail]');
+  await expect(detail.getByRole('heading', { name: /2026 年 12 月/ })).toBeVisible();
+  await expect(detail.getByText('余额调整（不计入收支）')).toBeVisible();
+
+  await page.getByRole('radio', { name: '表格' }).click();
+  const table = page.getByRole('table');
+  await expect(table.getByRole('columnheader')).toHaveText(['月份', '支出', '其中订阅', '退款冲减', '收入', '余额调整', '结余']);
+  await expect(table.getByRole('row')).toHaveCount(13);
+  await expect(page).toHaveURL(/view=table/);
+
+  await detail.getByRole('link', { name: /餐饮/ }).click();
+  await expect(page).toHaveURL(/\/transactions\?.*from=2026-12-01.*to=2026-12-31.*categoryId=/);
+  await expect(page.getByRole('button', { name: /盒马/ })).toBeVisible();
+});
+
+test('手机：底部标签栏仍是 4 项加「＋」；头像菜单里有「统计」，进入后无横向滚动，横坐标是数字', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  const tabbar = page.locator('nav[aria-label="主导航"]').last();
+  await expect(tabbar.getByRole('link')).toHaveCount(4);
+  await expect(tabbar.getByRole('link', { name: '统计' })).toHaveCount(0);
+  await page.getByRole('button', { name: '账号菜单' }).last().click();
+  await page.getByRole('menuitem', { name: '统计' }).click();
+  await expect(page).toHaveURL(/\/reports$/);
+  await expect(page.getByRole('img', { name: /每月收入与支出柱状图/ })).toBeVisible();
+  await expect(page.getByRole('img', { name: /每月收入与支出柱状图/ }).getByText('12', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // 月度明细的最后一项能滚出标签栏
+  await expect.poll(async () => {
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const detail = (await page.locator('[data-month-detail]').boundingBox())!;
+    const bar = (await tabbar.boundingBox())!;
+    return detail.y + detail.height <= bar.y;
+  }).toBe(true);
 });

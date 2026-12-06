@@ -49,12 +49,14 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, d
   const max = Math.max(0, ...items.map((x) => x.value));
   const widthOf = (v: number) => rankBarWidths([max, v])[1];
   // 每行同一套列：[展开箭头] 名称 | 条 | 百分比 | 金额，保证跨行对齐；
-  // 窄屏放不下四列，条换到名称下面一行，避免被挤成零宽
+  // 窄屏放不下四列，条换到名称下面一行，避免被挤成零宽；不显示百分比时三列放得下，窄屏也保持一行
+  const wrapNarrow = showPercent;
   const cols = cn(
     'grid items-center gap-x-2.5 gap-y-1.5',
-    expandable ? 'grid-cols-[1rem_minmax(0,1fr)_auto] md:grid-cols-[1rem_minmax(0,7.5rem)_minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_auto]',
+    !wrapNarrow ? (expandable ? 'grid-cols-[1rem_minmax(0,5.5rem)_minmax(0,1fr)_auto] md:grid-cols-[1rem_minmax(0,7.5rem)_minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)_auto] md:grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_auto]')
+      : expandable ? 'grid-cols-[1rem_minmax(0,1fr)_auto] md:grid-cols-[1rem_minmax(0,7.5rem)_minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_auto]',
   );
-  const barCell = cn('max-md:order-last', expandable ? 'max-md:col-start-2 max-md:col-end-[-1]' : 'max-md:col-span-full');
+  const barCell = cn(wrapNarrow && 'max-md:order-last', wrapNarrow && (expandable ? 'max-md:col-start-2 max-md:col-end-[-1]' : 'max-md:col-span-full'));
   // 条最短 12px（不短于条高），否则会被画成竖着的小圆点；零值不画
   const barCls = (v: number, tone: string) => cn('block h-full rounded-full', tone, widthOf(v) > 0 && 'min-w-3');
   const nums = (v: number, of: number, sub?: boolean) => (

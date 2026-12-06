@@ -1,13 +1,19 @@
+import { addMonths, monthOf } from '../../shared/dates.ts';
 import type { TxKind } from './types.ts';
 
 export interface StatItem {
   kind: TxKind;
   valueCNY: number;
   isSubscription: boolean;
+  /** 一级分类（退款取原支出的分类）；无分类为 null */
+  topCategoryId: string | null;
   topCategory: string;
   fxFallback: boolean;
+  /** 交易日期 'YYYY-MM-DD' */
+  date: string;
 }
 export interface MonthSummary {
+  month: string;
   expense: number;
   grossExpense: number;
   refund: number;
@@ -15,30 +21,51 @@ export interface MonthSummary {
   adjustment: number;
   subscription: number;
   fxFallback: boolean;
-  byCategory: { name: string; value: number }[];
+  byCategory: { id: string | null; name: string; value: number }[];
 }
 // 口径：转账不算收支；退款冲减支出（冲减到原支出的分类）；余额调整单列
-export function summarizeMonth(items: StatItem[]): MonthSummary {
-  let expense = 0, refund = 0, income = 0, adjustment = 0, subscription = 0, fxFallback = false;
-  const byCat = new Map<string, number>();
-  const add = (k: string, v: number) => byCat.set(k, (byCat.get(k) ?? 0) + v);
+/** 按时间段汇总：按给定月份逐月输出，顺序与 months 相同；不在这些月份里的条目不计 */
+export function summarizeByMonth(items: StatItem[], months: string[]): MonthSummary[] {
+  const acc = new Map(months.map((m) => [m, { expense: 0, refund: 0, income: 0, adjustment: 0, subscription: 0, fxFallback: false, byCat: new Map<string | null, { name: string; value: number }>() }]));
   for (const it of items) {
-    if (it.kind === 'transfer') continue;
-    fxFallback = fxFallback || it.fxFallback;
+    const a = acc.get(monthOf(it.date));
+    if (!a || it.kind === 'transfer') continue;
+    a.fxFallback = a.fxFallback || it.fxFallback;
+    const addCat = (v: number) => {
+      const c = a.byCat.get(it.topCategoryId) ?? { name: it.topCategory, value: 0 };
+      c.value += v;
+      a.byCat.set(it.topCategoryId, c);
+    };
     if (it.kind === 'expense') {
-      expense += it.valueCNY;
-      if (it.isSubscription) subscription += it.valueCNY;
-      add(it.topCategory, it.valueCNY);
+      a.expense += it.valueCNY;
+      if (it.isSubscription) a.subscription += it.valueCNY;
+      addCat(it.valueCNY);
     } else if (it.kind === 'refund') {
-      refund += it.valueCNY;
-      add(it.topCategory, -it.valueCNY);
-    } else if (it.kind === 'income') income += it.valueCNY;
-    else if (it.kind === 'adjustment') adjustment += it.valueCNY;
+      a.refund += it.valueCNY;
+      addCat(-it.valueCNY);
+    } else if (it.kind === 'income') a.income += it.valueCNY;
+    else if (it.kind === 'adjustment') a.adjustment += it.valueCNY;
   }
-  return {
-    expense: expense - refund, grossExpense: expense, refund, income, adjustment, subscription, fxFallback,
-    byCategory: [...byCat].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),
-  };
+  return months.map((month) => {
+    const a = acc.get(month)!;
+    return {
+      month, expense: a.expense - a.refund, grossExpense: a.expense, refund: a.refund, income: a.income, adjustment: a.adjustment, subscription: a.subscription, fxFallback: a.fxFallback,
+      byCategory: [...a.byCat].map(([id, c]) => ({ id, name: c.name, value: c.value })).sort((x, y) => y.value - x.value),
+    };
+  });
+}
+/** 趋势合计：支出（已扣退款）、收入、结余含未结束的当月；月均支出只算已结束的月份（早于 currentMonth） */
+export function trendTotals(series: Pick<MonthSummary, 'month' | 'expense' | 'income'>[], currentMonth: string) {
+  const expense = series.reduce((n, m) => n + m.expense, 0);
+  const income = series.reduce((n, m) => n + m.income, 0);
+  const full = series.filter((m) => m.month < currentMonth);
+  const avgExpense = full.length ? Math.round(full.reduce((n, m) => n + m.expense, 0) / full.length) : null;
+  return { expense, income, net: income - expense, avgExpense, fullMonths: full.length };
+}
+/** 趋势的月份：近 12 个月（含当月）或某个自然年的 1–12 月 */
+export function trendMonths(range: '12m' | number, today: string): string[] {
+  const end = range === '12m' ? monthOf(today) : `${range}-12`;
+  return Array.from({ length: 12 }, (_, i) => addMonths(end, i - 11));
 }
 export function balanceEffect(
   tx: { kind: string; accountId: string; amount: number; toAccountId: string | null; toAmount: number | null },

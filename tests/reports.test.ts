@@ -1,0 +1,173 @@
+// 统计：月度趋势（工单 12-06-billing-p2-reports #02）。服务层用内存 SQLite，接口层用临时库。
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { toMinor } from '../shared/money.ts';
+import { openDatabase } from '../server/db/index.ts';
+import { createApp } from '../server/http/app.ts';
+import { RuleError } from '../server/services/errors.ts';
+import type { MonthSummary } from '../server/domain/stats.ts';
+import { createTestEnv } from './fixtures/env.ts';
+import { createReportsEnv, REPORT_MONTHS } from './fixtures/reports-scenario.ts';
+
+function simpleLedger() {
+  const env = createTestEnv('2026-12-06');
+  const L = env.ledger;
+  const cash = L.addAccount({ name: '现金', type: 'cash', currency: 'CNY', openingBalance: toMinor(10000), openingDate: '2025-01-01' }).data!.id;
+  const card = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0, openingDate: '2025-01-01' }).data!.id;
+  const food = L.categoryIdByKey('food')!;
+  const add = (kind: 'expense' | 'income' | 'transfer', amount: number, date: string, extra: Record<string, unknown> = {}) =>
+    L.addTransaction({ kind, amount: toMinor(amount), accountId: cash, date, merchantName: '某商户', ...extra });
+  add('expense', 100, '2025-06-10', { categoryId: food });
+  add('expense', 300, '2026-01-10', { categoryId: food });
+  add('expense', 500, '2026-11-02', { categoryId: L.categoryIdByKey('food-coffee') });
+  add('income', 2000, '2026-11-05');
+  add('transfer', 800, '2026-11-06', { toAccountId: card });
+  add('expense', 60, '2026-12-01');
+  L.calibrateBalance(cash, toMinor(10000 - 100 - 300 - 500 + 2000 - 800 - 60 - 7));
+  return { env, L, food };
+}
+
+describe('月度趋势：近 12 个月', () => {
+  it('返回含当月在内的 12 个月，当月标「未结束」并带截至日期', () => {
+    const { L } = simpleLedger();
+    const r = L.monthlyTrend('12m');
+    expect(r.months.map((m) => m.month)).toEqual(['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12']);
+    expect(r.months.filter((m) => m.partial).map((m) => m.month)).toEqual(['2026-12']);
+    expect(r.asOf).toBe('2026-12-06');
+  });
+  it('合计：支出已扣退款、收入、结余；余额调整与转账不计入；月均不含未结束的当月', () => {
+    const { L } = simpleLedger();
+    const r = L.monthlyTrend('12m');
+    expect(r.totals).toEqual({ expense: toMinor(860), income: toMinor(2000), net: toMinor(2000 - 860), avgExpense: toMinor(800 / 11), fullMonths: 11 });
+    const dec = r.months.at(-1)!;
+    expect(dec).toMatchObject({ expense: toMinor(60), adjustment: toMinor(-7) });
+  });
+  it('每月给出支出最多的大类，带分类 ID，供跳转交易页筛选', () => {
+    const { L, food } = simpleLedger();
+    const nov = L.monthlyTrend('12m').months.find((m) => m.month === '2026-11');
+    expect(nov?.byCategory).toEqual([{ id: food, name: '餐饮', value: toMinor(500) }]);
+  });
+});
+
+describe('月度趋势：自然年', () => {
+  it('某一年的 1–12 月；已过去的年份每个月都算已结束', () => {
+    const { L } = simpleLedger();
+    const r = L.monthlyTrend(2025);
+    expect(r.months.map((m) => m.month)).toEqual(['2025-01', '2025-02', '2025-03', '2025-04', '2025-05', '2025-06', '2025-07', '2025-08', '2025-09', '2025-10', '2025-11', '2025-12']);
+    expect(r.months.some((m) => m.partial)).toBe(false);
+    expect(r.totals).toMatchObject({ expense: toMinor(100), avgExpense: Math.round(toMinor(100) / 12), fullMonths: 12 });
+  });
+  it('可选的年份从最早一笔交易所在年到今年，新的在前', () => {
+    const { L } = simpleLedger();
+    expect(L.monthlyTrend('12m').years).toEqual([2026, 2025]);
+  });
+  it('年份不合法（未来、格式不对）时返回可读的错误', () => {
+    const { L } = simpleLedger();
+    expect(() => L.monthlyTrend(2027)).toThrow(RuleError);
+    expect(() => L.monthlyTrend(Number.NaN)).toThrow(RuleError);
+  });
+});
+
+describe('月度趋势：空账本', () => {
+  it('没有交易时标记为空', () => {
+    const env = createTestEnv('2026-12-06');
+    const r = env.ledger.monthlyTrend('12m');
+    expect(r.empty).toBe(true);
+    expect(r.years).toEqual([2026]);
+  });
+});
+
+describe('「本月汇总」改为复用按时间段汇总，结果与改造前一致', () => {
+  const before = JSON.parse(readFileSync(path.resolve(import.meta.dirname, 'fixtures/month-summary-before.json'), 'utf8')).months as Record<string, { byCategory: { name: string; value: number }[] }>;
+  const legacyShape = (m: Omit<MonthSummary, 'byCategory'> & { byCategory: { name: string; value: number }[] }) => {
+    const { byCategory, ...rest } = m;
+    return { ...rest, byCategory: byCategory.map(({ name, value }) => ({ name, value })) };
+  };
+  it('演示数据上每个月的本月汇总与改造前完全相同（含返回形状）', () => {
+    const env = createReportsEnv();
+    for (const ym of REPORT_MONTHS) expect(env.ledger.monthSummary(ym)).toEqual(before[ym]);
+  });
+  it('趋势序列里同一个月的数字与本月汇总相同', () => {
+    const env = createReportsEnv();
+    const trend = env.ledger.monthlyTrend(2026);
+    for (const ym of REPORT_MONTHS.filter((m) => m.startsWith('2026'))) {
+      const found = trend.months.find((x) => x.month === ym);
+      expect(found).toBeDefined();
+      const { partial: _p, ...m } = found!;
+      expect(legacyShape(m)).toEqual(before[ym]);
+    }
+  });
+  it('退款冲减到原支出分类：12 月京东退款后「购物」只剩当月其他购物', () => {
+    const env = createReportsEnv();
+    const dec = env.ledger.monthlyTrend('12m').months.at(-1);
+    expect(dec?.refund).toBe(toMinor(129));
+    expect(dec?.byCategory.find((c) => c.name === '购物')?.value).toBe(before['2026-12'].byCategory.find((c) => c.name === '购物')!.value);
+  });
+});
+
+describe('月度趋势接口', () => {
+  async function setup() {
+    const dir = mkdtempSync(path.join(tmpdir(), 'bs-reports-'));
+    const app = createApp({ db: openDatabase(':memory:'), config: { dataDir: dir, trustProxy: false, cookieSecure: 'auto', maxUploadBytes: 1024 * 1024 }, now: () => new Date('2026-12-06T02:00:00Z') });
+    const client = () => {
+      let cookie = '';
+      const req = async (method: string, url: string, body?: unknown) => {
+        const h: Record<string, string> = { origin: 'http://localhost', 'content-type': 'application/json' };
+        if (cookie) h.cookie = cookie;
+        const res = await app.request(url, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+        const set = res.headers.get('set-cookie');
+        if (set) cookie = set.split(';')[0];
+        return { status: res.status, data: (await res.json()) as any };
+      };
+      return { get: (u: string) => req('GET', u), post: (u: string, b: unknown = {}) => req('POST', u, b) };
+    };
+    const admin = client();
+    await admin.post('/api/setup', { username: 'admin', password: 'admin password 123' });
+    const user = async (name: string) => {
+      await admin.post('/api/admin/users', { username: name, password: `${name} password 123`, role: 'user' });
+      const c = client();
+      await c.post('/api/auth/login', { username: name, password: `${name} password 123` });
+      return c;
+    };
+    return { dir, admin, user, anon: client() };
+  }
+
+  it('只统计当前用户自己的账本', async () => {
+    const s = await setup();
+    try {
+      const a = await s.user('alice');
+      const b = await s.user('bob');
+      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 10000 })).data.data;
+      expect((await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '午饭', date: '2026-12-02' })).status).toBe(200);
+      const ra = await a.get('/api/stats/trend?range=12m');
+      expect(ra.status).toBe(200);
+      expect(ra.data.totals).toMatchObject({ expense: 1200 });
+      const rb = await b.get('/api/stats/trend?range=12m');
+      expect(rb.status).toBe(200);
+      expect(rb.data).toMatchObject({ empty: true, totals: { expense: 0, income: 0 } });
+      expect((await s.admin.get('/api/stats/trend?range=12m')).data.totals).toMatchObject({ expense: 0 });
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+  it('范围参数：默认近 12 个月；自然年；不合法的返回 422 与可读错误；未登录 401', async () => {
+    const s = await setup();
+    try {
+      const a = await s.user('alice');
+      const def = await a.get('/api/stats/trend');
+      expect(def.status).toBe(200);
+      expect(def.data.range).toBe('12m');
+      const y = await a.get('/api/stats/trend?range=2025');
+      expect(y.status).toBe(200);
+      expect(y.data.months[0]?.month).toBe('2025-01');
+      const bad = await a.get('/api/stats/trend?range=abc');
+      expect(bad.status).toBe(422);
+      expect(bad.data.error.message).toMatch(/[一-龥]/);
+      expect((await s.anon.get('/api/stats/trend')).status).toBe(401);
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+});

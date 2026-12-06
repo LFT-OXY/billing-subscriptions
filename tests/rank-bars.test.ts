@@ -90,6 +90,11 @@ describe('条形排行组件', () => {
     expect(html).toContain('¥600.00');
     expect(html).not.toContain('60.0%');
   });
+  it('不显示百分比时三列放得下，窄屏也保持名称、条、金额同一行；显示百分比时窄屏条换到下一行', () => {
+    const rows = (html: string) => html.match(/<span class="([^"]*)"><span data-rank-bar="rent"/)?.[1] ?? '';
+    expect(rows(render({ items: CATS, showPercent: false }))).not.toMatch(/max-md:order-last/);
+    expect(rows(render({ items: CATS }))).toMatch(/max-md:order-last/);
+  });
   it('有子项的行是带 aria-expanded 的按钮，默认收起、不渲染子项', () => {
     const d = doc(render({ items: CATS }));
     expect(d.row('food')?.tag).toBe('button');

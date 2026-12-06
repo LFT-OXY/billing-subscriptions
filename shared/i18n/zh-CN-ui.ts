@@ -1,6 +1,6 @@
 // 界面文字（zh-CN）。组件里不直接写中文，一律从这里取。
 export const ui = {
-  nav: { overview: '总览', subscriptions: '订阅', drafts: '草稿箱', transactions: '交易', accounts: '账户', import: '导入账单', settings: '设置', reminders: '提醒', logout: '退出登录', quickAdd: '记一笔', search: '搜索', searchPlaceholder: '搜索商户或备注', menu: '账号菜单', main: '主导航' },
+  nav: { overview: '总览', subscriptions: '订阅', drafts: '草稿箱', transactions: '交易', reports: '统计', accounts: '账户', import: '导入账单', settings: '设置', reminders: '提醒', logout: '退出登录', quickAdd: '记一笔', search: '搜索', searchPlaceholder: '搜索商户或备注', menu: '账号菜单', main: '主导航' },
   common: {
     save: '保存', cancel: '取消', close: '关闭', confirm: '确认', delete: '删除', edit: '编辑', back: '返回', retry: '重试', loading: '加载中', all: '全部', none: '无',
     optional: '选填', required: '必填', more: '更多', done: '完成', skip: '跳过', next: '下一步', add: '添加', remove: '移除', reset: '清除筛选', apply: '应用',
@@ -27,7 +27,7 @@ export const ui = {
     drafts: '草稿箱', pending: '条待确认', bySource: '来源', needFirst: '需要先处理', goConfirm: '去确认', importBill: '导入账单', draftsEmpty: '草稿箱是空的，导入的账单会先放在这里',
     month: '本月支出', monthNote: (m: number) => `${m} 月 · 已扣除退款`, ofSubs: '其中订阅', refund: '退款冲减', adjustment: '余额调整（单列，不计支出）', income: '本月收入', fxFallback: '部分外币用了替代日期汇率',
     accounts: '账户余额', netWorth: '净资产', showAccounts: '展开', hideAccounts: '收起', noSubsTitle: '还没有订阅', noSubsLead: '添加订阅后，这里按扣费日叠放接下来 30 天要扣的每一笔。', addSub: '添加订阅',
-    noUpcoming: '未来 30 天没有扣费',
+    noUpcoming: '未来 30 天没有扣费', viewReports: '查看统计',
     src: { alipay: '支付宝导入', wechat: '微信导入', ai: 'AI 助手' } as Record<string, string>,
     prob: { suspectedDuplicate: '疑似重复', refund: '退款', unknownMerchant: '未知商户', unmapped: '付款方式未对应', proposals: '修改提议', conflicts: '修改冲突' } as Record<string, string>,
   },
@@ -99,6 +99,22 @@ export const ui = {
     invites: '邀请链接', inviteCreate: '生成邀请链接', inviteHours: '有效期', inviteCopied: '已复制邀请链接', inviteLink: '把这个链接发给对方（只显示这一次）：', inviteExpires: (d: string) => `${d} 过期`, inviteNone: '没有有效的邀请链接', revoke: '作废',
     backup: '整库备份', backupLead: '定时把整个数据库备份到数据目录的 backups/', backupEnabled: '定时备份', backupInterval: '间隔（小时）', backupKeep: '保留份数', backupRun: '立即备份', backupNone: '还没有备份', backupFailed: '失败',
     copy: '复制',
+  },
+  reports: {
+    title: '统计', subtitle: (range: string) => `${range} · 折合人民币`, emptySubtitle: '还没有可统计的交易',
+    span: (fromY: number, fromM: number, toY: number, toM: number) => (fromY === toY ? `${fromY} 年 ${fromM} 月 – ${toM} 月` : `${fromY} 年 ${fromM} 月 – ${toY} 年 ${toM} 月`),
+    rangeLabel: '时间范围', last12: '近 12 个月', year: (y: number) => `${y} 年`,
+    trend: '月度收支', viewLabel: '显示方式', chart: '图表', table: '表格',
+    expense: '支出（已扣退款）', income: '收入', net: '结余', avgExpense: '月均支出', avgExcludes: (m: number) => `不含未结束的 ${m} 月`,
+    legendExpense: '支出', legendIncome: '收入', clickHint: '点柱子查看该月明细',
+    chartAria: '每月收入与支出柱状图，表格视图可读取全部数值',
+    monthShort: (m: number) => `${m}月`, monthFull: (y: number, m: number) => `${y} 年 ${m} 月`, asOf: (d: number) => `截至 ${d} 日`, notEnded: '未结束',
+    wan: (n: string) => `${n}万`,
+    columnAria: (month: string, expense: string, income: string) => `${month}：支出 ${expense}，收入 ${income}`,
+    cols: { month: '月份', expense: '支出', subscription: '其中订阅', refund: '退款冲减', income: '收入', adjustment: '余额调整', net: '结余' },
+    detail: { expense: '支出（已扣退款）', subscription: '其中订阅', refund: '退款冲减', income: '收入', adjustment: '余额调整（不计入收支）', topCategories: '该月支出最多的分类', noExpense: '这个月没有支出', fxFallback: '这个月部分外币用了替代日期汇率' },
+    emptyTitle: '还没有可统计的交易', emptyLead: '导入支付宝或微信账单、或者记几笔之后，这里会出现每月收支趋势和分类占比。', importBill: '导入账单',
+    basis: '统计口径：转账不计入收支；退款冲减原支出；余额调整单列，不计入收支；外币按交易日汇率折合人民币，用了替代日期汇率的月份在明细里标注。',
   },
   reminders: { title: '提醒', empty: '没有新的提醒', markAll: '全部标为已读', unread: (n: number) => `${n} 条未读` },
 };

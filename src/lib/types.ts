@@ -53,6 +53,10 @@ export interface DraftSummary {
 }
 export interface DraftCounts { all: number; problems: number; import: number; ai: number }
 interface MonthSummary { month: string; expense: number; grossExpense: number; refund: number; income: number; adjustment: number; subscription: number; fxFallback: boolean; byCategory: { name: string; value: number }[] }
+export interface Trend {
+  range: '12m' | number; months: (Omit<MonthSummary, 'byCategory'> & { byCategory: { id: string | null; name: string; value: number }[]; partial: boolean })[]; asOf: string; years: number[]; empty: boolean;
+  totals: { expense: number; income: number; net: number; avgExpense: number | null; fullMonths: number };
+}
 export interface Overview {
   today: string; upcoming: PeriodView[]; upcomingTotal: number; attention: PeriodView[]; recentChecks: PeriodView[]; drafts: { summary: DraftSummary; counts: DraftCounts };
   month: MonthSummary; accounts: Account[]; netWorth: number; subscriptionCount: number; costs: { count: number; monthlyCNY: number; yearlyCNY: number }; unreadReminders: number; empty: boolean;
