@@ -57,7 +57,7 @@ export interface DraftFlags {
   needsManual?: string;
 }
 export type DraftKind = 'transaction' | 'subscription' | 'modify' | 'delete';
-type BlockerCode = 'unmappedPayMethod' | 'suspectedDuplicate' | 'unknownMerchant' | 'conflict' | 'needsManual';
+type BlockerCode = 'unmappedPayMethod' | 'suspectedDuplicate' | 'unknownMerchant' | 'categoryInvalid' | 'conflict' | 'needsManual';
 export interface Blocker {
   code: BlockerCode;
   message: string;

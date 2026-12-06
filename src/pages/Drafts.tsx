@@ -87,7 +87,7 @@ function CategorySelect({ value, onChange, cats, kind, invalid }: { value: strin
   return (
     <Select aria-label={dr.category} className="h-9 w-auto min-w-[150px] text-base md:text-[15px]" value={value} onChange={(e) => onChange(e.target.value)} invalid={invalid}>
       <option value="">{dr.pickCategory}</option>
-      <CategoryOptions cats={list} />
+      <CategoryOptions cats={list} selected={value} placeholder={dr.pickCategory} />
     </Select>
   );
 }
@@ -125,6 +125,7 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
     else update.mutate({ [field]: accountId });
   };
   const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, { edits: categoryId !== (p.categoryId ?? '') ? { categoryId: categoryId || null } : {} }), {
+    fieldErrors: ['categoryId'],
     onDone: (r) => r.ok && flyToTransactions(rowRef.current),
   });
   // 服务端以 categoryId 拒绝（分类已删除、收支类型对不上）时，原因显示在分类下拉下方
@@ -162,14 +163,15 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
               </Select>
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1.5">{dr.category}<CategorySelect value={categoryId} onChange={(v) => { setCategoryId(v); setCategoryError(''); }} cats={cats} kind={p.kind === 'income' ? 'income' : 'expense'} invalid={!!categoryError || (!!d.flags.unknownMerchant && !categoryId)} /></span>
+            <span className="inline-flex items-center gap-1.5">{dr.category}<CategorySelect value={categoryId} onChange={(v) => { setCategoryId(v); setCategoryError(''); }} cats={cats} kind={p.kind === 'income' ? 'income' : 'expense'} invalid={!!categoryError || (!!d.flags.unknownMerchant && !categoryId) || (categoryId === (p.categoryId ?? '') && d.blockers.some((b) => b.code === 'categoryInvalid'))} /></span>
           )}
         </div>
         {categoryError && <p className="mt-1.5 text-[13px] font-medium text-warn-text" role="alert">{categoryError}</p>}
         {p.note && <p className="mt-2 text-[14px] text-text-2">{p.note}</p>}
         {d.duplicateOf && <p className="num mt-2 flex items-center gap-1.5 text-[14px] text-text-2"><Copy className="size-4" aria-hidden />{dr.existing(`${mdw(d.duplicateOf.date)} ${d.duplicateOf.merchantName} ${formatMoney(d.duplicateOf.amount, d.duplicateOf.currency)} · ${d.duplicateOf.sourceLabel}`)}</p>}
         {p.kind === 'refund' && <p className="num mt-2 flex items-center gap-1.5 text-[14px] text-text-2"><RotateCcw className="size-4" aria-hidden />{d.refundTarget ? dr.refundOf(`${md(d.refundTarget.date)} ${d.refundTarget.merchantName} ${formatMoney(d.refundTarget.amount)}`) : dr.refundUnlinked}</p>}
-        <Blockers d={{ ...d, blockers: d.blockers.filter((b) => !(b.code === 'unknownMerchant' && categoryId)) }} />
+        {/* 行内已改了分类时，未知商户与分类问题两条阻止项按新选择不再显示，确认时由服务端再判 */}
+        <Blockers d={{ ...d, blockers: d.blockers.filter((b) => !(b.code === 'unknownMerchant' && categoryId) && !(b.code === 'categoryInvalid' && (categoryId !== (p.categoryId ?? '') || categoryError))) }} />
       </div>
       <Money value={sign} currency={p.currency} sign={p.kind !== 'expense' && p.kind !== 'transfer'} className="hidden pt-6 text-right text-[17px] font-semibold sm:block" />
       <div className="flex flex-wrap items-start gap-2 sm:flex-col sm:items-stretch">
@@ -177,11 +179,11 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
           <>
             <Button variant="secondary" size="sm" onClick={() => dup.mutate('keep')}>{dr.keepBoth}</Button>
             <Button variant="destructive" size="sm" onClick={() => dup.mutate('discard')}>{dr.discardThis}</Button>
-            <Button size="sm" disabled={confirm.isPending} onClick={confirmTx}><Check aria-hidden />{dr.confirm}</Button>
+            <Button size="sm" disabled={confirm.isPending || !!categoryError} onClick={confirmTx}><Check aria-hidden />{dr.confirm}</Button>
           </>
         ) : (
           <>
-            <Button size="sm" disabled={confirm.isPending} onClick={confirmTx}><Check aria-hidden />{dr.confirm}</Button>
+            <Button size="sm" disabled={confirm.isPending || !!categoryError} onClick={confirmTx}><Check aria-hidden />{dr.confirm}</Button>
             <Button variant="secondary" size="sm" onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
           </>
         )}

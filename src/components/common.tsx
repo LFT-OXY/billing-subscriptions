@@ -137,10 +137,14 @@ export function Field({ label, error, children, required, hint, className, htmlF
     </div>
   );
 }
-/** 分类下拉的选项：一级分类作分组标题，组内先列一级自身，再列它的二级；withParent 时二级写成「父类 · 子类」，下拉收起时也看得出大类 */
-export function CategoryOptions({ cats, withParent = false }: { cats: Category[]; withParent?: boolean }) {
+/**
+ * 分类下拉的选项：一级分类作分组标题，组内先列一级自身，再列它的二级；withParent 时二级写成「父类 · 子类」，下拉收起时也看得出大类。
+ * selected 不在列表里（分类已被删除或迁移、收支类型对不上）时，显示「请选择分类」占位，不留旧名字
+ */
+export function CategoryOptions({ cats, withParent = false, selected, placeholder = t.ui.common.pickCategory }: { cats: Category[]; withParent?: boolean; selected?: string; placeholder?: string }) {
   return (
     <>
+      {selected && cats.length > 0 && !cats.some((c) => c.id === selected) && <option value={selected} disabled>{placeholder}</option>}
       {cats.filter((c) => !c.parentId).map((p) => (
         <optgroup key={p.id} label={p.name}>
           <option value={p.id}>{p.name}</option>

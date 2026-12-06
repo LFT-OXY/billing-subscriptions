@@ -211,10 +211,20 @@ export class LedgerService {
    * 分类迁移不升版本号，旧表单带回已删分类的 ID 只能靠这里拦住。空值表示未分类，放行
    */
   private assertCategoryFor(categoryId: string | null | undefined, kind: TxKind | 'subscription') {
-    if (!categoryId) return;
-    const c = this.getCategory(categoryId) ?? rule(t.rule.categoryGone, 'categoryId');
+    const problem = this.categoryProblem(categoryId, kind);
+    if (problem) rule(problem, 'categoryId');
+  }
+  /** 分类引用不合法的原因；合法或未分类时为 null。草稿用它生成阻止项，批量确认据此跳过 */
+  private categoryProblem(categoryId: string | null | undefined, kind: TxKind | 'subscription') {
+    if (!categoryId) return null;
+    const c = this.getCategory(categoryId);
+    if (!c) return t.rule.categoryGone;
     const want = kind === 'income' ? 'income' : 'expense';
-    if (c.kind !== want) rule(t.rule.categoryKindMismatch(t.kind[want]), 'categoryId');
+    return c.kind === want ? null : t.rule.categoryKindMismatch(t.kind[want]);
+  }
+  /** 草稿写入分类时只校验存在且属于本账本；收支类型可能还在改，留到确认时作为阻止项 */
+  private assertCategoryExists(categoryId: string | null | undefined) {
+    if (categoryId && !this.getCategory(categoryId)) rule(t.rule.categoryGone, 'categoryId');
   }
   /** 同层（同一大类下，或同收支类型的大类之间）排在最后的位置 */
   private nextSort(parentId: string | null, kind: 'expense' | 'income') {
@@ -1264,7 +1274,10 @@ export class LedgerService {
     return d;
   }
   private draftBlockers(d: DraftRow) {
-    return blockers({ kind: d.kind as DraftKind, flags: d.flags as DraftFlags, categoryId: (d.payload as { categoryId?: string | null }).categoryId ?? null });
+    const p = d.payload as { categoryId?: string | null; kind?: TxKind };
+    const categoryProblem = d.kind === 'subscription' ? this.categoryProblem(p.categoryId, 'subscription')
+      : d.kind === 'transaction' && p.kind !== 'transfer' ? this.categoryProblem(p.categoryId, p.kind ?? 'expense') : null;
+    return blockers({ kind: d.kind as DraftKind, flags: d.flags as DraftFlags, categoryId: p.categoryId ?? null, categoryProblem });
   }
   private draftTitle(d: DraftRow, txs?: Map<string, TxRow>) {
     const p = d.payload as Record<string, unknown>;
@@ -1387,7 +1400,10 @@ export class LedgerService {
       payload.toAccountId = a.id;
       delete flags.unmappedCounterpart;
     }
-    if (edits.categoryId !== undefined) payload.categoryId = edits.categoryId;
+    if (edits.categoryId !== undefined) {
+      this.assertCategoryExists(edits.categoryId);
+      payload.categoryId = edits.categoryId;
+    }
     if (edits.note !== undefined) payload.note = edits.note;
     if (edits.kind !== undefined) {
       if (!['expense', 'income', 'transfer', 'refund'].includes(edits.kind)) rule(t.rule.kindRequired, 'kind');
@@ -1533,12 +1549,14 @@ export class LedgerService {
       }
       if (!(Number.isInteger(tx.amount) && tx.amount > 0)) rule(t.rule.amountPositive, 'amount');
       if (!isIsoDate(tx.date)) rule(t.rule.invalidDate, 'date');
+      this.assertCategoryExists(tx.categoryId);
       const payload: TxPayload = { time: null, currency: 'CNY', accountId: null, merchantId: null, merchantName: '', categoryId: null, note: '', ...tx };
       const d = this.addTxDraft(payload, source, null, {}, undefined, idempotencyKey);
       return { ok: true, message: t.result.done, data: { id: d.id } };
     });
   }
   submitSubscriptionDraft(source: 'ai' | 'manual', sub: SubscriptionInput, idempotencyKey?: string): Result<{ id: string }> {
+    this.assertCategoryExists(sub.categoryId);
     const row = this.db.insert(drafts).values({ id: randomUUID(), ledgerId: this.ledgerId, kind: 'subscription', source, batchId: null, status: 'pending', flags: {}, payload: sub as unknown as Record<string, unknown>, idempotencyKey: idempotencyKey ?? null }).returning().get();
     return { ok: true, message: t.result.done, data: { id: row.id } };
   }

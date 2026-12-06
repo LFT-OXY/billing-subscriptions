@@ -2,6 +2,7 @@
 export const ui = {
   nav: { overview: '总览', subscriptions: '订阅', drafts: '草稿箱', transactions: '交易', reports: '统计', catalog: '分类与商户', accounts: '账户', import: '导入账单', settings: '设置', reminders: '提醒', logout: '退出登录', quickAdd: '记一笔', search: '搜索', searchPlaceholder: '搜索商户或备注', menu: '账号菜单', main: '主导航' },
   common: {
+    pickCategory: '请选择分类',
     save: '保存', cancel: '取消', close: '关闭', confirm: '确认', delete: '删除', edit: '编辑', back: '返回', retry: '重试', loading: '加载中', all: '全部', none: '无',
     optional: '选填', required: '必填', more: '更多', done: '完成', skip: '跳过', next: '下一步', add: '添加', remove: '移除', reset: '清除筛选', apply: '应用',
     loadFailed: '没能加载这部分内容', loadFailedHint: '可能是网络中断或服务正在重启。', networkError: '连不上服务，请检查网络后重试', sessionExpired: '登录已过期，请重新登录',

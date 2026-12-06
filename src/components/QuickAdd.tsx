@@ -64,7 +64,7 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
       ...(kind === 'transfer' ? { toAccountId, toAmount: crossCurrency ? parse(toAmount, toAcc!.currency) : undefined } : { merchantName: merchant, categoryId: categoryId || null }),
       note, original: foreign && foreign.amount ? { amount: parse(foreign.amount, foreign.currency), currency: foreign.currency } : undefined,
     }),
-    { onDone: () => onDone() },
+    { fieldErrors: ['categoryId'], onDone: () => onDone() },
   );
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,7 +98,7 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
             aria-invalid={!!err('amount')} className="num h-14 text-[26px] font-semibold" style={{ paddingLeft: `${28 + CURRENCIES[cur].symbol.length * 13}px` }} />
         </div>
       </Field>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid items-start gap-4 sm:grid-cols-2">
         <Field label={kind === 'transfer' ? q.fromAccount : kind === 'income' ? q.inAccount : q.payAccount} required error={err('accountId')} htmlFor="qa-acc">
           <Select id="qa-acc" value={accountId} onChange={(e) => setAccountId(e.target.value)} invalid={!!err('accountId')}>
             {accs.map((a) => <option key={a.id} value={a.id}>{a.name}{a.currency !== 'CNY' ? ` · ${a.currency}` : ''}</option>)}
@@ -124,13 +124,13 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
       )}
       {kind !== 'transfer' && (
         <Field label={q.category} error={err('categoryId')} htmlFor="qa-cat">
-          <Select id="qa-cat" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} invalid={!!err('categoryId')}>
+          <Select id="qa-cat" value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!err('categoryId')}>
             <option value="">{q.autoCategory}</option>
-            <CategoryOptions cats={catOptions} />
+            <CategoryOptions cats={catOptions} selected={categoryId} />
           </Select>
         </Field>
       )}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 items-start gap-3 sm:gap-4">
         <Field label={q.date} error={err('date')} htmlFor="qa-date">
           <Input id="qa-date" type="date" className="num" value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
@@ -154,7 +154,7 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
       )}
       <DialogFooter>
         <Button type="button" variant="secondary" onClick={onDone}>{t.ui.common.cancel}</Button>
-        <Button type="submit" disabled={save.isPending}><Check aria-hidden />{save.isPending ? t.ui.common.saving : t.ui.common.save}</Button>
+        <Button type="submit" disabled={save.isPending || !!err('categoryId')}><Check aria-hidden />{save.isPending ? t.ui.common.saving : t.ui.common.save}</Button>
       </DialogFooter>
     </form>
   );

@@ -924,6 +924,14 @@ test('交易：编辑弹窗打开期间分类被迁移删除，只改备注保�
   await dialog.getByRole('button', { name: '保存' }).click();
   await expect(dialog.getByLabel('分类')).toHaveAttribute('aria-invalid', 'true');
   await expect(dialog.getByRole('alert').filter({ hasText: '分类已不存在' })).toBeVisible();
+  // 原因只在字段旁出现一次，不再弹同一句轻提示；分类框不留已删分类的名字；改分类前保存按钮禁用
+  await expect(page.getByText('分类已不存在，请重新选择')).toHaveCount(1);
+  await expect(dialog.locator('#te-c option:checked')).toHaveText('请选择分类');
+  await expect(dialog.getByRole('button', { name: '保存' })).toBeDisabled();
   const tx = ((await (await page.request.get('/api/transactions')).json()).items as { merchantName: string; categoryId: string; note: string }[]).find((x) => x.merchantName === '旧表单咖啡')!;
   expect(tx).toMatchObject({ categoryId: target, note: '' });
+  await dialog.getByLabel('分类').selectOption(target);
+  await expect(dialog.getByRole('button', { name: '保存' })).toBeEnabled();
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(dialog).toBeHidden();
 });

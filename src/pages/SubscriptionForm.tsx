@@ -48,7 +48,7 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
     categoryId: categoryId || null, trialEnd: trialEnd || null, trialAmount: trialEnd && trialAmount ? toMinor(num(trialAmount), currency) : 0,
     keywords: keywords.split(/[,，、\s]+/).filter(Boolean), tolerancePct: num(adv.tolerancePct), earlyDays: num(adv.earlyDays), lateDays: num(adv.lateDays), graceDays: num(adv.graceDays), remindDays: num(adv.remindDays),
   });
-  const save = useLedgerAction(() => (edit ? api.put<Result>(`/api/subscriptions/${edit.id}`, { changes: body(), version: edit.version }) : api.post<Result>('/api/subscriptions', body())), { onDone: onDone });
+  const save = useLedgerAction(() => (edit ? api.put<Result>(`/api/subscriptions/${edit.id}`, { changes: body(), version: edit.version }) : api.post<Result>('/api/subscriptions', body())), { fieldErrors: ['categoryId'], onDone: onDone });
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const local: Record<string, string> = {};
@@ -76,7 +76,7 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
       <Field label={f.name} required error={err('name')} htmlFor="sf-name">
         <Input id="sf-name" autoFocus placeholder={f.namePh} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => !name.trim() && setErrors((x) => ({ ...x, name: t.rule.nameRequired }))} aria-invalid={!!err('name')} />
       </Field>
-      <div className="grid grid-cols-[1fr_120px] gap-3">
+      <div className="grid grid-cols-[1fr_120px] items-start gap-3">
         <Field label={f.amount} required error={err('amount')} htmlFor="sf-amount">
           <Input id="sf-amount" inputMode="decimal" className="num" placeholder={CURRENCIES[currency].digits ? '0.00' : '0'} value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={!!err('amount')} />
         </Field>
@@ -86,7 +86,7 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
           </Select>
         </Field>
       </div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[100px_1fr_1.4fr]">
+      <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-[100px_1fr_1.4fr]">
         <Field label={f.every} required error={err('cycleEvery')} htmlFor="sf-every">
           <Input id="sf-every" inputMode="numeric" className="num" value={every} onChange={(e) => setEvery(e.target.value)} aria-invalid={!!err('cycleEvery')} />
         </Field>
@@ -99,20 +99,20 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
           <Input id="sf-start" type="date" className="num" value={startDate} onChange={(e) => setStartDate(e.target.value)} aria-invalid={!!err('startDate')} />
         </Field>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid items-start gap-3 sm:grid-cols-2">
         <Field label={f.account} required error={err('accountId')} htmlFor="sf-acc">
           <Select id="sf-acc" value={accountId} onChange={(e) => setAccountId(e.target.value)} invalid={!!err('accountId')}>
             {accs.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </Select>
         </Field>
         <Field label={f.category} error={err('categoryId')} htmlFor="sf-cat">
-          <Select id="sf-cat" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} invalid={!!err('categoryId')}>
+          <Select id="sf-cat" value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!err('categoryId')}>
             <option value="">{f.noCategory}</option>
-            <CategoryOptions cats={expenseCats} />
+            <CategoryOptions cats={expenseCats} selected={categoryId} />
           </Select>
         </Field>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid items-start gap-3 sm:grid-cols-2">
         <Field label={f.trialEnd} error={err('trialEnd')} hint={f.trialHint} htmlFor="sf-trial">
           <Input id="sf-trial" type="date" className="num" value={trialEnd} onChange={(e) => setTrialEnd(e.target.value)} />
         </Field>
@@ -135,7 +135,7 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
       </details>
       <DialogFooter>
         <Button type="button" variant="secondary" onClick={onDone}>{t.ui.common.cancel}</Button>
-        <Button type="submit" disabled={save.isPending}>{save.isPending ? t.ui.common.saving : t.ui.common.save}</Button>
+        <Button type="submit" disabled={save.isPending || !!err('categoryId')}>{save.isPending ? t.ui.common.saving : t.ui.common.save}</Button>
       </DialogFooter>
     </form>
   );

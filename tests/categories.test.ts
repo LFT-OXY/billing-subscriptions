@@ -375,6 +375,40 @@ describe('写入分类时校验分类引用（工单 12-06-billing-p2-reports #1
     expect(L.listTransactions({})).toHaveLength(0);
     expect(L.confirmDraft(d1, { categoryId: id('food-grocery') }).ok).toBe(true);
   });
+  it('复现：需人工处理的导入草稿带支出分类，行内改成收入后批量确认，其他干净草稿照常确认，这一条留在草稿箱并标出分类问题', () => {
+    const { L, id } = setup();
+    const alipay = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0 }).data!.id;
+    L.addMerchant({ name: '美团外卖', categoryId: id('food-delivery') });
+    L.mapPayMethod('alipay', '余额', alipay);
+    const row = (platformTxId: string, status: string) => ({ line: 1, time: '2026-12-01 10:00', amount: 1000, counterparty: '美团外卖', platformTxId, direction: '支出', goods: '', payMethod: '余额', status, merchantOrderId: '', txType: '', note: '', raw: {} });
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row('C1', '交易成功'), row('C2', '神秘状态')] });
+    const manual = L.listDrafts('all').find((d) => d.flags.needsManual)!;
+    expect(manual.payload.categoryId).toBe(id('food-delivery'));
+    expect(L.updateDraft(manual.id, { kind: 'income' }).ok).toBe(true);
+    expect(L.confirmAllClean().data).toEqual({ confirmed: 1, left: 1 });
+    expect(L.listTransactions({}).map((x) => x.platformTxId)).toEqual(['C1']);
+    const left = L.listDrafts('all');
+    expect(left.map((d) => d.id)).toEqual([manual.id]);
+    expect(left[0].blockers.map((b) => b.code)).toEqual(['categoryInvalid']);
+    expect(L.listDrafts('problems').map((d) => d.id)).toEqual([manual.id]);
+  });
+  it('草稿写入分类：提交交易草稿、提交订阅草稿、草稿行内改分类，分类不存在或不属本账本被拒；收支类型不符留到确认时', () => {
+    const { L, card, id } = setup();
+    const other = createTestEnv('2026-12-05', { db: L.db, username: 'bob' }).ledger;
+    const foreign = other.categoryIdByKey('food-coffee')!;
+    const tx = (categoryId: string) => () => L.submitTransactionDraft('ai', { kind: 'expense', date: '2026-12-03', amount: toMinor(12), accountId: card, merchantName: '面包房', categoryId });
+    expect(refusal(tx('no-such-category'))).toEqual(bad);
+    expect(refusal(tx(foreign))).toEqual(bad);
+    const sub = (categoryId: string) => () => L.submitSubscriptionDraft('ai', { name: '视频会员', amount: toMinor(25), currency: 'CNY', accountId: card, startDate: '2026-12-20', cycle: { unit: 'month', every: 1 }, categoryId });
+    expect(refusal(sub('no-such-category'))).toEqual(bad);
+    expect(refusal(sub(foreign))).toEqual(bad);
+    expect(L.listDrafts('all')).toHaveLength(0);
+    const d = tx(id('food-coffee'))().data!.id;
+    expect(refusal(() => L.updateDraft(d, { categoryId: 'no-such-category' }))).toEqual(bad);
+    expect(refusal(() => L.updateDraft(d, { categoryId: foreign }))).toEqual(bad);
+    expect(L.listDrafts('all')[0].payload.categoryId).toBe(id('food-coffee'));
+    expect(L.updateDraft(d, { categoryId: id('income-salary') }).ok).toBe(true);
+  });
   it('订阅新增、编辑与订阅草稿确认：分类不存在或不是支出分类被拒；编辑时分类没变照常保存', () => {
     const { L, card, id, subOn } = setup();
     const input = { name: '视频会员', amount: toMinor(25), currency: 'CNY' as const, accountId: card, startDate: '2026-12-20', cycle: { unit: 'month' as const, every: 1 } };

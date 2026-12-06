@@ -27,8 +27,11 @@ export const useBatches = () => useQuery({ queryKey: ['ledger', 'batches'], quer
 export const useReminders = () => useQuery({ queryKey: ['ledger', 'reminders'], queryFn: () => api.get<{ items: Reminder[]; unread: number }>('/api/reminders'), refetchInterval: 5 * 60_000 });
 
 /** 账本写操作：成功提示 message，并刷新账本相关数据；被拒绝的显示原因 */
-/** fieldErrors：调用处自己把带 field 的拒绝显示在字段旁，这类错误不再弹轻提示；没有 field 的错误照样弹 */
-export function useLedgerAction<V>(fn: (v: V) => Promise<Result<unknown> | { ok?: boolean; message?: string }>, opts: { invalidate?: QueryKey[]; silent?: boolean; fieldErrors?: boolean; onDone?: (r: Result<unknown>) => void } = {}) {
+/**
+ * fieldErrors：调用处自己把带 field 的拒绝显示在字段旁，这类错误不再弹轻提示；没有 field 的错误照样弹。
+ * 传字段名列表时只屏蔽这些字段，其余没映射到界面的字段错误照样弹
+ */
+export function useLedgerAction<V>(fn: (v: V) => Promise<Result<unknown> | { ok?: boolean; message?: string }>, opts: { invalidate?: QueryKey[]; silent?: boolean; fieldErrors?: boolean | readonly string[]; onDone?: (r: Result<unknown>) => void } = {}) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
@@ -40,8 +43,11 @@ export function useLedgerAction<V>(fn: (v: V) => Promise<Result<unknown> | { ok?
       opts.onDone?.(res);
     },
     onError: (e) => {
-      if (!(opts.fieldErrors && e instanceof ApiError && e.field)) toast(e instanceof Error ? e.message : String(e), 'warning');
-      if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: ['ledger'] });
+      const field = e instanceof ApiError ? e.field : undefined;
+      const shownByField = !!field && (opts.fieldErrors === true || (Array.isArray(opts.fieldErrors) && opts.fieldErrors.includes(field)));
+      if (!shownByField) toast(e instanceof Error ? e.message : String(e), 'warning');
+      // 分类被拒多半是别处删了或迁移了分类：刷新后下拉里不再有它
+      if (e instanceof ApiError && (e.status === 409 || field === 'categoryId')) void qc.invalidateQueries({ queryKey: ['ledger'] });
     },
   });
 }

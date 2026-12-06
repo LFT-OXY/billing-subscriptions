@@ -161,7 +161,7 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
   const save = useLedgerAction(() => api.put<Result>(`/api/transactions/${tx.id}`, {
     version: tx.version,
     changes: { date, amount: tx.kind === 'adjustment' ? Math.sign(tx.amount) * toMinor(Number(amount), tx.currency) : toMinor(Number(amount), tx.currency), note, ...(tx.kind !== 'transfer' ? { merchantName: merchant, categoryId: categoryId || null } : {}), ...(crossCurrency ? { toAmount: toAmount.trim() === '' ? null : toMinor(Number(toAmount), tx.toCurrency!) } : {}) },
-  }), { onDone: onClose });
+  }), { fieldErrors: ['categoryId'], onDone: onClose });
   const del = useLedgerAction(() => api.del<Result>(`/api/transactions/${tx.id}?version=${tx.version}`), { onDone: onClose });
   const undoAuto = useLedgerAction(() => api.post<Result>(`/api/transactions/${tx.id}/undo-auto-post`), { onDone: onClose });
   const catList = (cats.data?.items ?? []).filter((c) => c.kind === (tx.kind === 'income' ? 'income' : 'expense'));
@@ -175,7 +175,7 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-inner bg-inset px-4 py-3 text-[14px]">
         {rows.filter(([, v]) => v).map(([k, v]) => <div key={k} className="contents"><dt className="text-text-2">{k}</dt><dd className="num min-w-0 break-all">{v}</dd></div>)}
       </dl>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid items-start gap-3 sm:grid-cols-2">
         <Field label={x.date} error={errors.date} htmlFor="te-date"><Input id="te-date" type="date" className="num" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         <Field label={`${t.ui.quickAdd.amount}（${tx.currency}）`} error={errors.amount} htmlFor="te-amt"><Input id="te-amt" inputMode="decimal" className="num" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={!!errors.amount} /></Field>
         {crossCurrency && (
@@ -185,12 +185,12 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
         )}
       </div>
       {tx.kind !== 'transfer' && tx.kind !== 'adjustment' && (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid items-start gap-3 sm:grid-cols-2">
           <Field label={x.merchant} htmlFor="te-m"><Input id="te-m" value={merchant} onChange={(e) => setMerchant(e.target.value)} /></Field>
           <Field label={x.category} error={errors.categoryId} htmlFor="te-c">
-            <Select id="te-c" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} invalid={!!errors.categoryId}>
+            <Select id="te-c" value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!errors.categoryId}>
               <option value="">{t.uncategorized}</option>
-              <CategoryOptions cats={catList} />
+              <CategoryOptions cats={catList} selected={categoryId} />
             </Select>
           </Field>
         </div>
@@ -204,7 +204,7 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
         </div>
         <div className="flex gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>{t.ui.common.cancel}</Button>
-          <Button type="submit" disabled={save.isPending}><PenLine aria-hidden />{t.ui.common.save}</Button>
+          <Button type="submit" disabled={save.isPending || !!errors.categoryId}><PenLine aria-hidden />{t.ui.common.save}</Button>
         </div>
       </DialogFooter>
       <ConfirmDialog open={confirmDel} onOpenChange={setConfirmDel} title={x.deleteTitle} body={x.deleteBody} confirmLabel={t.ui.common.delete} onConfirm={() => del.mutate(undefined)} />
