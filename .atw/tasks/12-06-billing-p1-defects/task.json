@@ -3,7 +3,7 @@
   "name": "billing-p1-defects",
   "title": "账单订阅：P1 遗留缺陷（编辑转账、删除分类）",
   "description": "P1 实现中列为拿不准、验收时转为后续任务的两处缺陷：跨币种转账编辑没有到账金额输入、修改转账不查归档账户；删除分类不查其他引用导致备份恢复整份被拒",
-  "status": "implement",
+  "status": "accept",
   "dev_type": null,
   "scope": null,
   "package": null,
