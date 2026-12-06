@@ -1,6 +1,6 @@
 import { useState, type DragEvent } from 'react';
 import { useSearchParams } from 'react-router';
-import { ArrowDown, ArrowRightLeft, ArrowUp, ChevronDown, FolderTree, GripVertical, MoreHorizontal, Pencil, Plus, Store, Trash2, Waypoints } from 'lucide-react';
+import { ArrowDown, ArrowRightLeft, ArrowUp, ChevronDown, FolderTree, GitMerge, GripVertical, MoreHorizontal, Pencil, Plus, Search, SearchX, Store, Trash2, Waypoints, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,8 +9,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Card, CardTitle, CategoryOptions, ConfirmDialog, EmptyState, ErrorState, Field, PageHeader, Segmented, Select, SkeletonRows } from '@/components/common';
 import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
-import { useCategories, useLedgerAction } from '@/lib/queries';
-import type { Category, CategoryUsage } from '@/lib/types';
+import { useCategories, useLedgerAction, useMe, useMerchants } from '@/lib/queries';
+import type { Category, CategoryUsage, Merchant } from '@/lib/types';
 
 const ct = t.ui.catalog;
 type Tab = 'categories' | 'merchants' | 'rules';
@@ -22,15 +22,17 @@ export function Catalog() {
   const [params, setParams] = useSearchParams();
   const tab: Tab = TABS.includes(params.get('tab') as Tab) ? (params.get('tab') as Tab) : 'categories';
   const kind: Kind = params.get('kind') === 'income' ? 'income' : 'expense';
-  const set = (next: Record<string, string>) => setParams({ ...Object.fromEntries(params), ...next }, { replace: true });
+  // 空值（如清空搜索）不留在地址里
+  const set = (next: Record<string, string>) => setParams(Object.fromEntries(Object.entries({ ...Object.fromEntries(params), ...next }).filter(([, v]) => v)), { replace: true });
   return (
     <>
       <PageHeader title={ct.title} subtitle={ct.subtitle}
         actions={<Segmented label={ct.tabsLabel} value={tab} onChange={(v) => set({ tab: v })} options={TABS.map((v) => ({ value: v, label: ct.tabs[v] }))} />} />
       {tab === 'categories' && <Categories kind={kind} onKind={(k) => set({ kind: k })} />}
-      {tab !== 'categories' && (
-        // 商户、规则标签由后续工单交付
-        <Card><EmptyState icon={tab === 'merchants' ? Store : Waypoints} title={ct.laterTitle(ct.tabs[tab])} lead={ct.laterLead} /></Card>
+      {tab === 'merchants' && <Merchants q={params.get('q') ?? ''} onQ={(q) => set({ q })} />}
+      {tab === 'rules' && (
+        // 规则标签由后续工单交付
+        <Card><EmptyState icon={Waypoints} title={ct.laterTitle(ct.tabs[tab])} lead={ct.laterLead} /></Card>
       )}
     </>
   );
@@ -239,5 +241,125 @@ function MigrateDialog({ pending, cats, busy, onClose, onConfirm }: { pending: P
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const mt = ct.merchants;
+/** 按商户名或任一别名搜索，不区分大小写 */
+const matches = (m: Merchant, q: string) => {
+  const k = q.trim().toLowerCase();
+  return !k || m.name.toLowerCase().includes(k) || m.aliases.some((a) => a.alias.toLowerCase().includes(k));
+};
+
+function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
+  const list = useMerchants();
+  const me = useMe();
+  const all = list.data?.items ?? [];
+  const shown = all.filter((m) => matches(m, q));
+  // 勾选只记选择状态；合并动作由后续工单接上
+  const [picked, setPicked] = useState<string[]>([]);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [aliasing, setAliasing] = useState<{ id: string; alias: string } | null>(null);
+  const [deleting, setDeleting] = useState<Merchant | null>(null);
+  const year = me.data?.today.slice(0, 4);
+
+  const rename = useLedgerAction((r: { id: string; name: string }) => api.put<Result>(`/api/merchants/${r.id}`, { name: r.name }), { onDone: () => setRenaming(null) });
+  const addAlias = useLedgerAction((a: { id: string; alias: string }) => api.post<Result>(`/api/merchants/${a.id}/aliases`, { alias: a.alias }), { onDone: () => setAliasing(null) });
+  const removeAlias = useLedgerAction(({ id, aliasId }: { id: string; aliasId: string }) => api.del<Result>(`/api/merchants/${id}/aliases/${aliasId}`));
+  const del = useLedgerAction((id: string) => api.del<Result>(`/api/merchants/${id}`), { onDone: () => setDeleting(null) });
+  // 有交易的商户直接交给服务端拒绝，提示先合并；没有交易的二次确认
+  const askDelete = (m: Merchant) => (m.txCount ? del.mutate(m.id) : setDeleting(m));
+  const toggle = (id: string) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
+
+  const inline = (value: string, label: string, placeholder: string, busy: boolean, onChange: (v: string) => void, onSubmit: () => void, onCancel: () => void) => (
+    <form className="flex w-full min-w-0 flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); onSubmit(); }}>
+      <Input autoFocus className="h-9 min-w-0 flex-1 basis-40" value={value} aria-label={label} placeholder={placeholder} onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape') onCancel(); }} />
+      <Button size="sm" type="submit" disabled={!value.trim() || busy}>{t.ui.common.save}</Button>
+      <Button size="sm" type="button" variant="secondary" onClick={onCancel}>{t.ui.common.cancel}</Button>
+    </form>
+  );
+
+  return (
+    <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <Card>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <label className="flex h-10 min-w-0 flex-1 basis-36 items-center gap-1.5 rounded-ctl bg-inset px-2.5 focus-within:ring-3 focus-within:ring-ring/50">
+            <Search className="size-[18px] shrink-0 text-text-2" aria-hidden />
+            <input type="search" value={q} onChange={(e) => onQ(e.target.value)} placeholder={mt.search} aria-label={mt.search}
+              className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-text-2" />
+          </label>
+          <Button disabled title={mt.mergeLater} className="max-sm:px-3"><GitMerge aria-hidden />{mt.merge(picked.length)}</Button>
+        </div>
+        <p className="num mb-2 text-[13px] text-text-2">
+          {[mt.total(all.length), q.trim() && mt.found(shown.length), picked.length > 0 && mt.picked(picked.length)].filter(Boolean).join(' · ')}
+        </p>
+        {list.isPending ? <SkeletonRows rows={5} /> : list.isError ? <ErrorState error={list.error} onRetry={() => void list.refetch()} /> : !all.length ? (
+          <EmptyState icon={Store} title={mt.empty} lead={mt.emptyLead} />
+        ) : !shown.length ? (
+          <EmptyState icon={SearchX} title={mt.noMatch(q.trim())} lead={mt.noMatchLead} action={<Button variant="secondary" onClick={() => onQ('')}>{mt.clear}</Button>} />
+        ) : (
+          <ul className="grid gap-1" data-merchant-list>
+            {shown.map((m) => {
+              const on = picked.includes(m.id);
+              return (
+                <li key={m.id} data-merchant={m.name} className={cn('flex items-start gap-3 rounded-inner px-2 py-3', on ? 'bg-accent-c/8' : 'border-b border-sep last:border-b-0')}>
+                  <input type="checkbox" checked={on} onChange={() => toggle(m.id)} aria-label={mt.pick(m.name)} className="mt-1 size-4 shrink-0 accent-[var(--accent-c)]" />
+                  <div className="min-w-0 flex-1">
+                    {renaming?.id === m.id ? inline(renaming.name, mt.newName, mt.newName, rename.isPending, (name) => setRenaming({ id: m.id, name }), () => rename.mutate(renaming), () => setRenaming(null)) : (
+                      <div className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="min-w-0 text-[16px] font-semibold break-words">{m.name}</span>
+                        <span className="num text-[13px] text-text-2">{mt.meta(m.txCount, m.lastDate && mt.lastDate(m.lastDate, m.lastDate.slice(0, 4) === year))}</span>
+                      </div>
+                    )}
+                    <ul className="mt-1.5 flex flex-wrap items-center gap-1.5" aria-label={mt.aliasName}>
+                      {m.aliases.map((a) => (
+                        <li key={a.id} className="inline-flex max-w-full items-center rounded-full bg-fill py-0.5 pr-0.5 pl-2 text-[13px]">
+                          <span className="min-w-0 break-all">{a.alias}</span>
+                          <button type="button" aria-label={mt.removeAlias(a.alias)} title={mt.removeAlias(a.alias)} disabled={removeAlias.isPending}
+                            onClick={() => removeAlias.mutate({ id: m.id, aliasId: a.id })}
+                            className="ml-0.5 grid size-5 shrink-0 place-items-center rounded-full text-text-2 outline-none hover:bg-sep hover:text-text focus-visible:ring-3 focus-visible:ring-ring/50">
+                            <X className="size-3" aria-hidden />
+                          </button>
+                        </li>
+                      ))}
+                      {aliasing?.id !== m.id && (
+                        <li>
+                          <button type="button" onClick={() => setAliasing({ id: m.id, alias: '' })}
+                            className="inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[13px] font-medium text-accent-text outline-none hover:bg-accent-soft focus-visible:ring-3 focus-visible:ring-ring/50">
+                            <Plus className="size-3" aria-hidden />{mt.addAlias}
+                          </button>
+                        </li>
+                      )}
+                    </ul>
+                    {aliasing?.id === m.id && (
+                      <div className="mt-2">{inline(aliasing.alias, mt.aliasName, mt.aliasPh, addAlias.isPending, (alias) => setAliasing({ id: m.id, alias }), () => addAlias.mutate(aliasing), () => setAliasing(null))}</div>
+                    )}
+                    <p className="mt-1.5 text-[13px] text-text-2">{mt.defaultCategory}{m.categoryLabel ?? mt.noCategory}</p>
+                  </div>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger aria-label={mt.more(m.name)} className="grid size-8 shrink-0 place-items-center rounded-full text-text-2 outline-none hover:bg-fill hover:text-text focus-visible:ring-3 focus-visible:ring-ring/50">
+                      <MoreHorizontal className="size-[18px]" aria-hidden />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => setRenaming({ id: m.id, name: m.name })}><Pencil aria-hidden />{mt.rename}</DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onClick={() => askDelete(m)}><Trash2 aria-hidden />{mt.del}</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
+      {/* 「最近合并」位置预留：合并与撤销由后续工单接上 */}
+      <Card>
+        <CardTitle>{mt.history}</CardTitle>
+        <p className="py-4 text-center text-[14px] text-text-2">{mt.historyEmpty}</p>
+      </Card>
+      <ConfirmDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)} title={mt.deleteTitle(deleting?.name ?? '')} body={mt.deleteBody} confirmLabel={t.ui.common.delete}
+        busy={del.isPending} onConfirm={() => deleting && del.mutate(deleting.id)} />
+    </div>
   );
 }

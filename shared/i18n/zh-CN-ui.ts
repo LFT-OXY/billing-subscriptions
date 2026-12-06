@@ -146,6 +146,21 @@ export const ui = {
     migrateTitle: (n: string) => `删除「${n}」`,
     migrateBody: (u: { transactions: number; subscriptions: number; rules: number }) => `这个分类还在使用：${u.transactions} 笔交易、${u.subscriptions} 个订阅、${u.rules} 条规则。删除前把它们迁到另一个分类，商户的默认分类和待确认的草稿也会一起改过去。`,
     migrateTo: '迁到', migratePick: '选择分类', migrate: '迁移并删除',
+    merchants: {
+      search: '搜商户名或别名', total: (n: number) => `${n} 个商户`, found: (n: number) => `找到 ${n} 个`, picked: (n: number) => `已选 ${n} 个`,
+      merge: (n: number) => (n >= 2 ? `合并 ${n} 个商户` : '合并'), mergeLater: '合并商户在后续版本提供',
+      pick: (n: string) => `选择「${n}」`, meta: (n: number, last: string | null) => (last ? `${n} 笔 · 最近 ${last}` : '还没有交易'),
+      lastDate: (d: string, sameYear: boolean) => {
+        const [y, m, day] = d.split('-').map(Number);
+        return sameYear ? `${m} 月 ${day} 日` : `${y} 年 ${m} 月 ${day} 日`;
+      },
+      defaultCategory: '默认分类：', noCategory: '未设置', addAlias: '别名', aliasName: '别名', aliasPh: '账单里出现的名字',
+      removeAlias: (a: string) => `删除别名「${a}」`, more: (n: string) => `「${n}」的更多操作`, rename: '改名', del: '删除…', newName: '商户名称',
+      deleteTitle: (n: string) => `删除商户「${n}」？`, deleteBody: '这个商户没有交易。删除后它的别名和「商户 → 分类」规则一起删除，以后账单里出现这些名字时会当作新商户；删除后不能恢复。',
+      empty: '还没有商户', emptyLead: '导入账单或记一笔后，商户会自动出现在这里。',
+      noMatch: (q: string) => `没有找到「${q}」`, noMatchLead: '换个关键词试试，可以按商户名或任一别名搜索。', clear: '清除搜索',
+      history: '最近合并', historyEmpty: '还没有合并过商户',
+    },
   },
   reminders: { title: '提醒', empty: '没有新的提醒', markAll: '全部标为已读', unread: (n: number) => `${n} 条未读` },
 };

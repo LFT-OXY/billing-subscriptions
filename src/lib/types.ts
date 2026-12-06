@@ -73,7 +73,8 @@ export interface Overview {
 }
 export interface CategoryUsage { transactions: number; subscriptions: number; rules: number }
 export interface Category { id: string; name: string; parentId: string | null; kind: 'expense' | 'income'; sort: number; builtinKey: string | null; usage: CategoryUsage }
-export interface Merchant { id: string; name: string; categoryId: string | null; aliases: string[] }
+export interface MerchantAlias { id: string; alias: string }
+export interface Merchant { id: string; name: string; categoryId: string | null; categoryLabel: string | null; aliases: MerchantAlias[]; txCount: number; lastDate: string | null }
 export interface Batch {
   id: string; platform: string; format: string; fileName: string; rowCount: number; draftCount: number; skippedClosed: number; skippedDuplicate: number; needsManual: number;
   status: 'active' | 'undone'; importedAt: string; undoneAt: string | null; platformLabel: string; formatLabel: string; confirmed: number; pending: number; hasFile: boolean;

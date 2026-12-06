@@ -1,4 +1,4 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理与商户管理
 import iconv from 'iconv-lite';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -439,4 +439,75 @@ test('分类与商户：头像菜单进入，标签写进地址刷新不丢；�
   await page.goto('/transactions');
   const filterGroups = () => page.locator('#f-cat optgroup').evaluateAll((els) => els.map((e) => (e as HTMLOptGroupElement).label));
   await expect.poll(filterGroups).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '宠物', '保险', '投资收益', '收入']);
+});
+
+test('分类与商户：商户标签搜索与空状态、增删别名（之后记账按别名认出）、改名（重名提示合并）、有交易不能删、删除没有交易的商户', async ({ page }) => {
+  await login(page);
+  const today = (await (await page.request.get('/api/me')).json()).today as string;
+  const acc = ((await (await page.request.get('/api/accounts')).json()).items as { id: string; currency: string }[]).find((a) => a.currency === 'CNY')!;
+  const spend = async (merchantName: string) => (await (await page.request.post('/api/transactions', { data: { kind: 'expense', amount: 1800, accountId: acc.id, date: today, merchantName } })).json()).data as { id: string; version: number; merchantName: string };
+  await spend('猫咖小馆');
+  // 记一笔会自动建商户；删掉交易后留下一个没有交易的商户
+  const temp = await spend('临时小摊');
+  expect((await page.request.delete(`/api/transactions/${temp.id}?version=${temp.version}`)).ok()).toBe(true);
+
+  await page.goto('/catalog?tab=merchants');
+  const search = page.getByRole('searchbox', { name: '搜商户名或别名' });
+  const row = (name: string) => page.locator(`[data-merchant="${name}"]`);
+  const menuOf = async (name: string, item: string) => {
+    await page.getByRole('button', { name: `「${name}」的更多操作` }).click();
+    await page.getByRole('menuitem', { name: item }).click();
+  };
+  // 搜索无结果：空状态，清除后列表回来
+  await search.fill('没有这个商户');
+  await expect(page.getByText('没有找到「没有这个商户」')).toBeVisible();
+  await page.getByRole('button', { name: '清除搜索' }).click();
+  await expect(search).toHaveValue('');
+  await expect(row('猫咖小馆')).toBeVisible();
+  await search.fill('猫咖');
+  await expect(page.locator('[data-merchant]')).toHaveCount(1);
+  await expect(row('猫咖小馆')).toContainText('1 笔 · 最近');
+
+  // 加别名：按别名能搜到，之后记账写别名也认到这个商户
+  await row('猫咖小馆').getByRole('button', { name: '别名', exact: true }).click();
+  await row('猫咖小馆').getByRole('textbox', { name: '别名' }).fill('Cat Cafe');
+  await row('猫咖小馆').getByRole('button', { name: '保存' }).click();
+  await expect(page.getByText('已给「猫咖小馆」加上别名「Cat Cafe」')).toBeVisible();
+  await search.fill('cat cafe');
+  await expect(row('猫咖小馆')).toContainText('Cat Cafe');
+  expect((await spend('CAT CAFE 分店')).merchantName).toBe('猫咖小馆');
+  // 搜索词写在地址里，刷新后仍在
+  await page.reload();
+  await expect(search).toHaveValue('cat cafe');
+  await expect(row('猫咖小馆')).toContainText('2 笔');
+  // 删别名
+  await row('猫咖小馆').getByRole('button', { name: '删除别名「Cat Cafe」' }).click();
+  await expect(page.getByText('已删除「猫咖小馆」的别名「Cat Cafe」')).toBeVisible();
+  await expect(page.getByText('没有找到「cat cafe」')).toBeVisible();
+
+  // 改名：交易的商户名同步；改成已有商户名被拒绝并提示合并
+  await search.fill('');
+  await menuOf('猫咖小馆', '改名');
+  await page.getByRole('textbox', { name: '商户名称' }).fill('宠物店');
+  await page.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByText('已经有叫「宠物店」的商户；如果是同一个商户，请勾选两者用合并')).toBeVisible();
+  await page.getByRole('textbox', { name: '商户名称' }).fill('猫咖');
+  await page.getByRole('button', { name: '保存' }).click();
+  await expect(row('猫咖')).toBeVisible();
+  const names = ((await (await page.request.get('/api/transactions')).json()).items as { merchantName: string }[]).map((x) => x.merchantName);
+  expect(names.filter((n) => n === '猫咖')).toHaveLength(2);
+  expect(names).not.toContain('猫咖小馆');
+
+  // 有交易的不能删，提示先合并
+  await menuOf('猫咖', '删除…');
+  await expect(page.getByText('「猫咖」还有 2 笔交易，不能删除；如果和别的商户是同一个，请勾选后合并')).toBeVisible();
+  await expect(row('猫咖')).toBeVisible();
+  // 没有交易的：二次确认后删除
+  await search.fill('临时小摊');
+  await expect(row('临时小摊')).toContainText('还没有交易');
+  await menuOf('临时小摊', '删除…');
+  await expect(page.getByRole('alertdialog')).toContainText('删除后它的别名和「商户 → 分类」规则一起删除');
+  await page.getByRole('alertdialog').getByRole('button', { name: '删除' }).click();
+  await expect(page.getByText('已删除商户「临时小摊」及它的别名和规则')).toBeVisible();
+  await expect(page.getByText('没有找到「临时小摊」')).toBeVisible();
 });

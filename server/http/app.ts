@@ -314,6 +314,10 @@ export function createApp(deps: AppDeps) {
     return c.json(r, r.ok ? 200 : 409);
   });
   authed.get('/merchants', (c) => c.json({ items: L(c).listMerchants() }));
+  authed.put('/merchants/:id', async (c) => c.json(L(c).renameMerchant(c.req.param('id'), String((await body<{ name: unknown }>(c)).name ?? ''))));
+  authed.delete('/merchants/:id', (c) => c.json(L(c).deleteMerchant(c.req.param('id'))));
+  authed.post('/merchants/:id/aliases', async (c) => c.json(L(c).addMerchantAlias(c.req.param('id'), String((await body<{ alias: unknown }>(c)).alias ?? ''))));
+  authed.delete('/merchants/:id/aliases/:aliasId', (c) => c.json(L(c).removeMerchantAlias(c.req.param('id'), c.req.param('aliasId'))));
 
   const uploadLimit = bodyLimit({ maxSize: config.maxUploadBytes, onError: (c) => c.json({ error: { message: t.rule.uploadTooLarge } }, 413) });
   const fileOf = async (c: Context<Env>) => {

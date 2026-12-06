@@ -308,8 +308,102 @@ export class LedgerService {
     const aliases = this.db.select().from(merchantAliases).where(eq(merchantAliases.ledgerId, this.ledgerId)).all();
     return ms.map((m) => ({ ...m, aliases: aliases.filter((a) => a.merchantId === m.id).map((a) => a.alias) }));
   }
+  /** 商户列表：别名（不含与名称相同的那一条，它只用于识别）、导入时会自动选的分类、交易笔数与最近一笔日期；最近用过的在前 */
   listMerchants() {
-    return this.loadMerchants();
+    const ms = this.db.select().from(merchants).where(eq(merchants.ledgerId, this.ledgerId)).all();
+    const aliases = this.db.select().from(merchantAliases).where(eq(merchantAliases.ledgerId, this.ledgerId)).orderBy(sql`rowid`).all();
+    const stats = new Map(this.db.select({ id: transactions.merchantId, n: sql<number>`count(*)`, last: sql<string>`max(${transactions.date})` }).from(transactions)
+      .where(eq(transactions.ledgerId, this.ledgerId)).groupBy(transactions.merchantId).all().map((r) => [r.id, r]));
+    const rules = new Map(this.db.select().from(categoryRules).where(eq(categoryRules.ledgerId, this.ledgerId)).all().map((r) => [r.merchantId, r.categoryId]));
+    const cats = this.categoryMap();
+    return ms.map((m) => {
+      const catId = rules.get(m.id) ?? m.categoryId;
+      const st = stats.get(m.id);
+      return {
+        id: m.id, name: m.name, categoryId: m.categoryId, categoryLabel: catId && cats.has(catId) ? this.categoryPath(catId, cats) : null,
+        aliases: aliases.filter((a) => a.merchantId === m.id && a.alias !== m.name).map((a) => ({ id: a.id, alias: a.alias })),
+        txCount: st?.n ?? 0, lastDate: st?.last ?? null,
+      };
+    }).sort((a, b) => (b.lastDate ?? '').localeCompare(a.lastDate ?? '') || a.name.localeCompare(b.name, 'zh-CN'));
+  }
+  private getMerchant(id: string) {
+    return this.db.select().from(merchants).where(and(eq(merchants.id, id), eq(merchants.ledgerId, this.ledgerId))).get();
+  }
+  private aliasesOf(merchantId: string) {
+    return this.db.select().from(merchantAliases).where(and(eq(merchantAliases.ledgerId, this.ledgerId), eq(merchantAliases.merchantId, merchantId))).all();
+  }
+  private insertAlias(merchantId: string, alias: string) {
+    const id = randomUUID();
+    this.db.insert(merchantAliases).values({ id, ledgerId: this.ledgerId, merchantId, alias }).run();
+    return id;
+  }
+  /** 改名：名称在账本内唯一；交易与待确认草稿上的商户显示名同步（系统同步，不改版本号）；旧名字留作别名，账单里的旧名字仍能认出 */
+  renameMerchant(id: string, name: string): Result {
+    return this.atomic(() => {
+      const m = this.getMerchant(id) ?? notFound(t.rule.merchantNotFound);
+      const n = (typeof name === 'string' ? name.trim() : '') || rule(t.rule.nameRequired, 'name');
+      if (n === m.name) return { ok: true, message: t.result.done };
+      const clash = this.db.select({ id: merchants.id }).from(merchants).where(and(eq(merchants.ledgerId, this.ledgerId), eq(merchants.name, n))).get();
+      if (clash) rule(t.rule.merchantNameTaken(n), 'name');
+      const own = this.aliasesOf(m.id).map((a) => a.alias);
+      if (!own.includes(m.name)) this.insertAlias(m.id, m.name);
+      if (!own.includes(n)) this.insertAlias(m.id, n);
+      this.db.update(merchants).set({ name: n }).where(and(eq(merchants.id, m.id), eq(merchants.ledgerId, this.ledgerId))).run();
+      // 由草稿入账的退款显示名带「退款」后缀，改名时保留
+      const refundOld = `${m.name} ${t.refundSuffix}`;
+      const mine = and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.merchantId, m.id));
+      const refunds = this.db.update(transactions).set({ merchantName: `${n} ${t.refundSuffix}` }).where(and(mine, eq(transactions.merchantName, refundOld))).run().changes;
+      const others = this.db.update(transactions).set({ merchantName: n }).where(and(mine, ne(transactions.merchantName, `${n} ${t.refundSuffix}`))).run().changes;
+      for (const d of this.pendingDrafts()) {
+        const p = d.payload as { kind?: string; merchantId?: string | null; merchantName?: string };
+        if (d.kind !== 'transaction' || p.merchantId !== m.id) continue;
+        const merchantName = p.kind === 'refund' ? `${n} ${t.refundSuffix}` : n;
+        this.db.update(drafts).set({ payload: { ...p, merchantName } }).where(and(eq(drafts.id, d.id), eq(drafts.ledgerId, this.ledgerId))).run();
+      }
+      return { ok: true, message: t.result.merchantRenamed(m.name, n, refunds + others) };
+    });
+  }
+  /** 加别名：同一账本里一个名字只识别一个商户，已是别的商户的名称或别名时拒绝（不区分大小写，与识别规则一致） */
+  addMerchantAlias(id: string, alias: string): Result<{ id: string }> {
+    return this.atomic(() => {
+      const m = this.getMerchant(id) ?? notFound(t.rule.merchantNotFound);
+      const a = (typeof alias === 'string' ? alias.trim() : '') || rule(t.rule.aliasRequired, 'alias');
+      const key = a.toLowerCase();
+      for (const x of this.loadMerchants()) {
+        const hit = x.name.toLowerCase() === key || x.aliases.some((y) => y.toLowerCase() === key);
+        if (!hit) continue;
+        if (x.id === m.id) rule(t.rule.aliasDuplicate(a), 'alias');
+        rule(t.rule.aliasTaken(a, x.name), 'alias');
+      }
+      const aliasId = this.insertAlias(m.id, a);
+      return { ok: true, message: t.result.aliasAdded(a, m.name), data: { id: aliasId } };
+    });
+  }
+  removeMerchantAlias(id: string, aliasId: string): Result {
+    return this.atomic(() => {
+      const m = this.getMerchant(id) ?? notFound(t.rule.merchantNotFound);
+      const a = this.aliasesOf(m.id).find((x) => x.id === aliasId) ?? notFound(t.rule.aliasNotFound);
+      this.db.delete(merchantAliases).where(and(eq(merchantAliases.id, a.id), eq(merchantAliases.ledgerId, this.ledgerId))).run();
+      return { ok: true, message: t.result.aliasRemoved(a.alias, m.name) };
+    });
+  }
+  /** 删除没有交易的商户，别名与规则一起删；认到它的待确认草稿改为未知商户（确认时照常新建商户） */
+  deleteMerchant(id: string): Result {
+    return this.atomic(() => {
+      const m = this.getMerchant(id) ?? notFound(t.rule.merchantNotFound);
+      const n = this.db.select({ n: sql<number>`count(*)` }).from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.merchantId, m.id))).get()!.n;
+      if (n) rule(t.rule.merchantHasTx(m.name, n));
+      for (const d of this.pendingDrafts()) {
+        const p = d.payload as { merchantId?: string | null; merchantName?: string };
+        if (d.kind !== 'transaction' || p.merchantId !== m.id) continue;
+        const flags = { ...(d.flags as DraftFlags), unknownMerchant: p.merchantName ?? m.name };
+        this.db.update(drafts).set({ payload: { ...p, merchantId: null }, flags }).where(and(eq(drafts.id, d.id), eq(drafts.ledgerId, this.ledgerId))).run();
+      }
+      this.db.delete(merchantAliases).where(and(eq(merchantAliases.ledgerId, this.ledgerId), eq(merchantAliases.merchantId, m.id))).run();
+      this.db.delete(categoryRules).where(and(eq(categoryRules.ledgerId, this.ledgerId), eq(categoryRules.merchantId, m.id))).run();
+      this.db.delete(merchants).where(and(eq(merchants.id, m.id), eq(merchants.ledgerId, this.ledgerId))).run();
+      return { ok: true, message: t.result.merchantDeleted(m.name) };
+    });
   }
   addMerchant(input: { name: string; aliases?: string[]; categoryId?: string | null }) {
     const id = randomUUID();
