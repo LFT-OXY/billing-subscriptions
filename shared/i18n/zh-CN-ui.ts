@@ -96,7 +96,7 @@ export const ui = {
     fxSource: { auto: '自动', manual: '手动', missing: '缺失' } as Record<string, string>,
     fxUsing: (d: string) => `用 ${d}`, fxAutoWas: (r: number) => `自动 ${r}`,
     fxEdit: (d: string) => `编辑 ${d} 的汇率`, fxSelect: (d: string) => `选择 ${d} 的手动汇率`, fxSelectAll: '全选本月手动汇率',
-    fxSelected: (n: number) => `已选 ${n} 条手动汇率`, fxDeleteSelected: '删除所选', fxDeleteManyTitle: (n: number) => `删除 ${n} 条手动汇率？`, fxDeleteManyBody: '删除后这些天改用自动拉取的汇率；没有自动汇率的天会显示为缺失。',
+    fxSelected: (n: number) => `已选 ${n} 条手动汇率`, fxDeleteSelected: '删除所选', fxDeleteManyTitle: (n: number) => `删除 ${n} 条手动汇率？`, fxDeleteManyBody: '删除后按替代规则取汇率：当天有自动汇率就用自动的，没有就用之前最近一天的（可能仍是手动的）。',
     fxBatch: '批量填写', fxModes: { range: '日期范围', paste: '粘贴文本' } as Record<string, string>, fxRangeFrom: '开始日期', fxRangeTo: '结束日期', fxFill: '填入',
     fxPasteLabel: '每行一条「日期,汇率」', fxPastePlaceholder: '2026-11-01,7.12\n2026-11-02,7.10', fxPreview: (ok: number, bad: number) => `${ok} 行有效${bad ? `，${bad} 行有问题` : ''}`,
     fxPasteSave: (n: number) => `保存 ${n} 天`, fxPasteFix: '有问题的行改好后才能保存', fxPasteTooMany: (n: number) => `一次最多 ${n} 条，请分批粘贴`,

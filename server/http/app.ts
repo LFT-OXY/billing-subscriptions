@@ -420,7 +420,7 @@ export function createApp(deps: AppDeps) {
   authed.get('/fx', (c) => {
     const l = L(c);
     const date = c.req.query('date') || l.today;
-    return c.json({ date, rates: (['USD', 'JPY'] as const).map((cur) => ({ currency: cur, ...l.convertToCNY(100, cur, date), value: undefined })), overrides: l.listManualRates() });
+    return c.json({ date, rates: (['USD', 'JPY'] as const).map((cur) => ({ currency: cur, ...l.convertToCNY(100, cur, date), value: undefined })) });
   });
   authed.put('/fx', async (c) => {
     const b = await body<{ date: string; currency: 'USD' | 'JPY'; rate: number }>(c);
@@ -435,7 +435,6 @@ export function createApp(deps: AppDeps) {
     const b = await body<{ currency: 'USD'; dates?: unknown }>(c);
     return c.json(L(c).deleteManualRates(b.currency, b.dates));
   });
-  authed.delete('/fx/:currency/:date', (c) => c.json(L(c).deleteManualRate(c.req.param('date'), c.req.param('currency') as 'USD')));
 
   authed.get('/reminders', (c) => c.json({ items: L(c).listReminders(), unread: L(c).unreadReminders() }));
   authed.post('/reminders/read-all', (c) => {

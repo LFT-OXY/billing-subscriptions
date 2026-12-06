@@ -181,7 +181,7 @@ describe('批量改汇率后统计与总览立即用新汇率', () => {
     expect(novExpense(L)).toBe(toMinor(75));
     expect(L.monthSummary('2026-11').expense).toBe(toMinor(75));
     expect(L.categoryShare('2026-11-01', '2026-11-30', 'expense').total).toBe(toMinor(75));
-    // 只删 11-10 时按替代规则仍取 11-09 的手动汇率（比 11-01 的自动汇率近）
+    // 替代规则不变：只删 11-10 后当天没有汇率，取之前最近一天，即 11-09 的手动汇率（比 11-01 的自动汇率近）
     L.deleteManualRates('USD', ['2026-11-10']);
     expect(novExpense(L)).toBe(toMinor(75));
     L.deleteManualRates('USD', L.fxMonth('USD', '2026-11').days.filter((d) => d.source === 'manual').map((d) => d.date));
@@ -193,6 +193,37 @@ describe('批量改汇率后统计与总览立即用新汇率', () => {
     L.setManualRates('USD', { items: [{ date: '2026-11-10', rate: 6.9 }] });
     expect(novExpense(L)).toBe(toMinor(69));
     expect(L.monthSummary('2026-11').expense).toBe(toMinor(69));
+  });
+});
+
+describe('批量改汇率后订阅成本立即用新汇率', () => {
+  it('外币订阅按最新汇率折算：批量写入今天的手动汇率后用它，删除后回到自动汇率', () => {
+    const env = createTestEnv('2026-12-06');
+    const L = env.ledger;
+    env.setRate('USD', '2026-12-05', 7.2);
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0, openingDate: '2025-01-01' }).data!.id;
+    L.addSubscription({ name: 'ChatGPT Plus', amount: 2000, currency: 'USD', accountId: acc, startDate: '2026-11-20', cycle: { unit: 'month', every: 1 } });
+    const gpt = () => L.subscriptionCostReport().items.find((x) => x.name === 'ChatGPT Plus')!;
+    expect(gpt()).toMatchObject({ monthlyCNY: 14400, fxDate: '2026-12-05' });
+    L.setManualRates('USD', { from: '2026-12-01', to: '2026-12-06', rate: 7.5 });
+    expect(gpt()).toMatchObject({ monthlyCNY: 15000, yearlyCNY: 180000, fxDate: '2026-12-06' });
+    expect(L.subscriptionCostReport().totals.monthlyCNY).toBe(15000);
+    L.deleteManualRates('USD', ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06']);
+    expect(gpt()).toMatchObject({ monthlyCNY: 14400, fxDate: '2026-12-05' });
+  });
+});
+
+describe('以后月份的手动汇率', () => {
+  it('月视图给出该币种最晚一条手动汇率的日期，界面据此能翻到以后的月份；以后月份里填过的日子是手动', () => {
+    const { A } = twoLedgers();
+    expect(A.fxMonth('USD', '2026-12').lastManual).toBeNull();
+    A.setManualRates('USD', { from: '2027-02-10', to: '2027-02-11', rate: 7.4 });
+    A.setManualRates('JPY', { from: '2027-05-01', to: '2027-05-01', rate: 0.05 });
+    expect(A.fxMonth('USD', '2026-12').lastManual).toBe('2027-02-11');
+    const feb = A.fxMonth('USD', '2027-02').days;
+    expect(dayOf(feb, '2027-02-10')).toMatchObject({ source: 'manual', rate: 7.4 });
+    A.deleteManualRates('USD', ['2027-02-10', '2027-02-11']);
+    expect(A.fxMonth('USD', '2026-12').lastManual).toBeNull();
   });
 });
 

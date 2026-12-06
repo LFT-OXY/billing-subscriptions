@@ -789,6 +789,14 @@ test('设置：汇率按币种和月份看每天的来源；范围填写、逐�
   const box = (await del.boundingBox())!;
   expect(box.x + box.width).toBeLessThanOrEqual(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  // 手机上复选框与编辑按钮的点击区不小于 44px，编辑按钮有读屏名称
+  const pickBox = (await page.getByRole('checkbox', { name: `选择 ${p('02')} 的手动汇率` }).locator('xpath=..').boundingBox())!;
+  expect(Math.min(pickBox.width, pickBox.height)).toBeGreaterThanOrEqual(44);
+  const editBox = (await page.getByRole('button', { name: `编辑 ${p('02')} 的汇率` }).boundingBox())!;
+  expect(Math.min(editBox.width, editBox.height)).toBeGreaterThanOrEqual(44);
+  // 顶部「1 USD = … CNY」不折行
+  const rateLine = page.getByText(/^1 USD = .* CNY$/).first();
+  expect((await rateLine.boundingBox())!.height).toBeLessThan(30);
   await page.setViewportSize(desk);
 
   // 勾选多条手动覆盖一次删除（二次确认），删后这些天恢复缺失，没勾选的保留
@@ -798,8 +806,46 @@ test('设置：汇率按币种和月份看每天的来源；范围填写、逐�
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('删除 2 条手动汇率？');
   await dialog.getByRole('button', { name: '删除' }).click();
-  await expect(page.getByText('已删除 2 条手动汇率，这些天改用自动汇率')).toBeVisible();
+  await expect(page.getByText('已删除 2 条手动汇率；这些天有自动汇率就用自动的，没有就用之前最近一天的')).toBeVisible();
+  // 01、02 当天和之前都没有汇率：缺失；03 的手动汇率保留
   await expect(day('01')).toContainText('缺失');
   await expect(day('02')).toContainText('缺失');
   await expect(day('03')).toContainText(/7\.1\s*手动/);
+
+  // 服务端拒绝但不是表单字段（例如币种）时，原因显示在操作按钮附近，不被吞掉
+  await page.route('**/api/fx/batch', (route) => route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), currency: 'EUR' }) }));
+  await page.getByRole('radio', { name: '日期范围' }).click();
+  await page.locator('#fx-from').fill(p('07'));
+  await page.locator('#fx-to').fill(p('07'));
+  await page.getByLabel('1 USD = ? 人民币').fill('7.1');
+  await page.getByRole('button', { name: '填入' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: '不支持的币种' })).toBeVisible();
+  await page.getByRole('radio', { name: '粘贴文本' }).click();
+  await page.locator('#fx-paste').fill(`${p('07')},7.1`);
+  await page.getByRole('button', { name: '保存 1 天' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: '不支持的币种' })).toBeVisible();
+  await page.unroute('**/api/fx/batch');
+  await expect(day('07')).toContainText('缺失');
+
+  // 以后月份的手动汇率：能翻过去看到、勾选删除
+  const thisYm = today.slice(0, 7);
+  const next = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
+  await page.getByRole('radio', { name: '日期范围' }).click();
+  await page.locator('#fx-from').fill(`${next}-10`);
+  await page.locator('#fx-to').fill(`${next}-11`);
+  await page.getByLabel('1 USD = ? 人民币').fill('7.6');
+  await page.getByRole('button', { name: '填入' }).click();
+  await expect(page.getByText('已保存 2 天的汇率')).toBeVisible();
+  await page.getByRole('button', { name: '下个月' }).click();
+  await expect(page.locator(`[data-fx-month="${thisYm}"]`)).toBeVisible();
+  await page.getByRole('button', { name: '下个月' }).click();
+  await expect(page.locator(`[data-fx-month="${next}"]`)).toBeVisible();
+  const future = page.locator(`[data-fx-day="${next}-10"]`);
+  await expect(future).toContainText(/7\.6\s*手动/);
+  await expect(page.getByRole('button', { name: '下个月' })).toBeDisabled();
+  await page.getByRole('checkbox', { name: '全选本月手动汇率' }).check();
+  await page.getByRole('button', { name: '删除所选' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '删除' }).click();
+  await expect(page.getByText(/^已删除 2 条手动汇率/)).toBeVisible();
+  await expect(future).toHaveCount(0);
 });

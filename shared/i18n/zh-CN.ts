@@ -212,7 +212,7 @@ export const zhCN = {
     reparsed: (n: number) => `已重新解析：新增 ${n} 条草稿`,
     rateSaved: '汇率已保存',
     ratesSaved: (n: number) => `已保存 ${n} 天的汇率`,
-    ratesDeleted: (n: number) => `已删除 ${n} 条手动汇率，这些天改用自动汇率`,
+    ratesDeleted: (n: number) => `已删除 ${n} 条手动汇率；这些天有自动汇率就用自动的，没有就用之前最近一天的`,
     restored: '数据已恢复',
     autoPostUndone: '已撤销自动记账，这一期恢复为未对上',
     done: '已完成',

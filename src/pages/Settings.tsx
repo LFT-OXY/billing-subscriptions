@@ -11,7 +11,7 @@ import { t } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
 import { useLedgerAction, useMe } from '@/lib/queries';
 import type { FxDay, Me } from '@/lib/types';
-import { parseRatePaste } from '@/lib/fx-paste';
+import { parseRatePaste, splitBatchError, type BatchErrorBody } from '@/lib/fx-paste';
 import { addMonths } from '@shared/dates.ts';
 
 const st = t.ui.settings;
@@ -178,8 +178,8 @@ function Fx() {
         <ul className="mb-4">
           <li className="pb-1 text-[13px] text-text-2">{st.fxToday(q.data.date)}</li>
           {q.data.rates.map((r) => (
-            <li key={r.currency} className="num flex items-center justify-between border-t border-sep py-2.5 text-[15px] first:border-t-0">
-              <span>1 {r.currency} = {r.rate ?? '—'} CNY</span>
+            <li key={r.currency} className="num flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-sep py-2.5 text-[15px] first:border-t-0">
+              <span className="whitespace-nowrap">1 {r.currency} = {r.rate ?? '—'} CNY</span>
               {r.rateDate ? <StatusTag tone={r.fallback ? 'warning' : 'neutral'} label={r.fallback ? `${t.ui.tx.fxFallback} · ${st.fxFrom(r.rateDate)}` : st.fxFrom(r.rateDate)} /> : <span className="text-[13px] text-text-2">{st.fxNone}</span>}
             </li>
           ))}
@@ -201,7 +201,10 @@ function Fx() {
 function FxMonth({ currency, today }: { currency: FxCur; today: string }) {
   const thisMonth = today.slice(0, 7);
   const [month, setMonth] = useState(thisMonth);
-  const q = useQuery({ queryKey: ['ledger', 'fx-month', currency, month], queryFn: () => api.get<{ days: FxDay[] }>(`/api/fx/month?${new URLSearchParams({ currency, month })}`) });
+  const q = useQuery({ queryKey: ['ledger', 'fx-month', currency, month], queryFn: () => api.get<{ days: FxDay[]; lastManual: string | null }>(`/api/fx/month?${new URLSearchParams({ currency, month })}`) });
+  // 翻页上限：当月与最晚一条手动汇率所在月中较晚的
+  const lastManualMonth = q.data?.lastManual?.slice(0, 7) ?? '';
+  const maxMonth = lastManualMonth > thisMonth ? lastManualMonth : thisMonth;
   // 今天之后的日子只显示填过手动汇率的，免得当月一长串「缺失」
   const days = (q.data?.days ?? []).filter((d) => d.date <= today || d.source === 'manual');
   const manual = days.filter((d) => d.source === 'manual').map((d) => d.date);
@@ -216,7 +219,7 @@ function FxMonth({ currency, today }: { currency: FxCur; today: string }) {
       <div className="flex items-center justify-between gap-2">
         <Button size="icon-sm" variant="ghost" aria-label={st.fxPrevMonth} onClick={() => go(-1)}><ChevronLeft aria-hidden /></Button>
         <p className="num text-[15px] font-semibold" aria-live="polite">{t.date.ym(month)}</p>
-        <Button size="icon-sm" variant="ghost" aria-label={st.fxNextMonth} disabled={month >= thisMonth} onClick={() => go(1)}><ChevronRight aria-hidden /></Button>
+        <Button size="icon-sm" variant="ghost" aria-label={st.fxNextMonth} disabled={month >= maxMonth} onClick={() => go(1)}><ChevronRight aria-hidden /></Button>
       </div>
       {manual.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-inner bg-inset px-3 py-2">
@@ -243,7 +246,7 @@ function FxMonth({ currency, today }: { currency: FxCur; today: string }) {
                   {d.source === 'manual' && d.autoRate != null && <span className="ml-2 text-[13px] text-text-2">{st.fxAutoWas(d.autoRate)}</span>}
                 </span>
                 <StatusTag tone={FX_TONE[d.source]} label={d.source === 'missing' && d.rateDate ? `${st.fxSource.missing} · ${st.fxUsing(t.date.md(d.rateDate))}` : st.fxSource[d.source]} />
-                <Button size="icon-sm" variant="ghost" aria-label={st.fxEdit(d.date)} className="-mr-1.5 max-md:size-11" onClick={() => setEditing(d.date)}><Pencil aria-hidden /></Button>
+                <Button size="icon-sm" variant="ghost" aria-label={st.fxEdit(d.date)} className="-mr-2 size-11" onClick={() => setEditing(d.date)}><Pencil aria-hidden /></Button>
               </li>
             ))}
         </ul>
@@ -283,31 +286,37 @@ function FxBatch({ currency }: { currency: FxCur }) {
   const rows = parseRatePaste(text);
   const valid = rows.filter((r) => !r.error);
   const bad = rows.length - valid.length;
-  const onError = (x: Error) => {
+  const [general, setGeneral] = useState<string | null>(null);
+  const onError = (formFields: string[]) => (x: Error) => {
     if (!(x instanceof ApiError)) return;
-    const b = x.body as { error?: { rows?: { index: number; message: string }[] } } | undefined;
-    if (b?.error?.rows) setRowErr(Object.fromEntries(b.error.rows.map((r) => [valid[r.index]?.line, r.message])));
-    else if (x.field) setErr({ [x.field]: x.message });
+    const b = (x.body as { error?: BatchErrorBody } | undefined)?.error ?? { message: x.message, field: x.field };
+    const r = splitBatchError(b, formFields, valid.map((v) => v.line));
+    setErr(r.fields);
+    setRowErr(r.rows);
+    setGeneral(r.general);
   };
+  const reset = () => { setErr({}); setRowErr({}); setGeneral(null); };
+  const generalMsg = general && <p className="text-[13px] font-medium text-warn-text" role="alert">{general}</p>;
   const fill = useLedgerAction(() => api.post<Result>('/api/fx/batch', { currency, from: range.from, to: range.to, rate: Number(range.rate) }), { fieldErrors: true, onDone: () => setRange({ ...range, rate: '' }) });
   const savePaste = useLedgerAction(() => api.post<Result>('/api/fx/batch', { currency, items: valid.map((r) => ({ date: r.date, rate: r.rate })) }), { fieldErrors: true, onDone: () => setText('') });
   return (
     <div className="mt-4 grid gap-3 border-t border-sep pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[16px] font-medium">{st.fxBatch} · {currency}</p>
-        <Segmented label={st.fxBatch} value={mode} onChange={setMode} options={(['range', 'paste'] as const).map((k) => ({ value: k, label: st.fxModes[k] }))} />
+        <Segmented label={st.fxBatch} value={mode} onChange={(v) => { setMode(v); reset(); }} options={(['range', 'paste'] as const).map((k) => ({ value: k, label: st.fxModes[k] }))} />
       </div>
       {mode === 'range' ? (
-        <form className="grid grid-cols-2 items-start gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]" onSubmit={(e) => { e.preventDefault(); setErr({}); fill.mutate(undefined, { onError }); }}>
+        <form className="grid grid-cols-2 items-start gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]" onSubmit={(e) => { e.preventDefault(); reset(); fill.mutate(undefined, { onError: onError(['from', 'to', 'rate']) }); }}>
           <Field label={st.fxRangeFrom} error={err.from} htmlFor="fx-from"><Input id="fx-from" type="date" className="num px-2" aria-invalid={!!err.from || undefined} value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value, to: range.to || e.target.value })} /></Field>
           <Field label={st.fxRangeTo} error={err.to} htmlFor="fx-to"><Input id="fx-to" type="date" className="num px-2" aria-invalid={!!err.to || undefined} value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></Field>
           <Field label={st.fxRateOf(currency)} error={err.rate} htmlFor="fx-rate" className="col-span-2 sm:col-span-1"><Input id="fx-rate" inputMode="decimal" className="num" aria-invalid={!!err.rate || undefined} value={range.rate} onChange={(e) => setRange({ ...range, rate: e.target.value })} /></Field>
           <Button type="submit" variant="secondary" className="col-span-2 sm:col-span-1 sm:mt-[26px]" disabled={!range.from || !range.to || !range.rate || fill.isPending}>{st.fxFill}</Button>
+          {generalMsg && <div className="col-span-full">{generalMsg}</div>}
         </form>
       ) : (
         <div className="grid gap-2">
           <Field label={st.fxPasteLabel} htmlFor="fx-paste">
-            <textarea id="fx-paste" rows={4} placeholder={st.fxPastePlaceholder} value={text} onChange={(e) => { setText(e.target.value); setRowErr({}); }}
+            <textarea id="fx-paste" rows={4} placeholder={st.fxPastePlaceholder} value={text} onChange={(e) => { setText(e.target.value); reset(); }}
               className="num w-full rounded-ctl border border-input bg-card px-3 py-2 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
           </Field>
           {rows.length > 0 && (
@@ -329,7 +338,8 @@ function FxBatch({ currency }: { currency: FxCur }) {
             </div>
           )}
           {(bad > 0 || valid.length > FX_MAX) && <p className="text-[13px] font-medium text-warn-text">{bad > 0 ? st.fxPasteFix : st.fxPasteTooMany(FX_MAX)}</p>}
-          <Button variant="secondary" className="justify-self-start" disabled={!valid.length || bad > 0 || valid.length > FX_MAX || savePaste.isPending} onClick={() => savePaste.mutate(undefined, { onError })}>{st.fxPasteSave(valid.length)}</Button>
+          <Button variant="secondary" className="justify-self-start" disabled={!valid.length || bad > 0 || valid.length > FX_MAX || savePaste.isPending} onClick={() => { reset(); savePaste.mutate(undefined, { onError: onError([]) }); }}>{st.fxPasteSave(valid.length)}</Button>
+          {generalMsg}
         </div>
       )}
     </div>

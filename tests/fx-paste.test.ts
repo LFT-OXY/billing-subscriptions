@@ -1,6 +1,6 @@
 // 粘贴「日期,汇率」两列文本的解析与预览（工单 12-06-billing-p2-reports #10）
 import { describe, expect, it } from 'vitest';
-import { parseRatePaste } from '@/lib/fx-paste';
+import { parseRatePaste, splitBatchError } from '@/lib/fx-paste';
 import { t } from '@/lib/i18n';
 
 const m = t.ui.settings.fxPaste;
@@ -33,5 +33,18 @@ describe('粘贴汇率文本', () => {
   });
   it('空文本没有行', () => {
     expect(parseRatePaste('  \n ')).toEqual([]);
+  });
+});
+
+describe('批量保存被拒时错误放在哪', () => {
+  it('表单里有的字段显示在字段旁，其余显示在操作按钮附近，不会被吞掉', () => {
+    expect(splitBatchError({ message: '日期格式不对', field: 'from' }, ['from', 'to', 'rate'], [])).toEqual({ fields: { from: '日期格式不对' }, rows: {}, general: null });
+    expect(splitBatchError({ message: '不支持的币种', field: 'currency' }, ['from', 'to', 'rate'], [])).toEqual({ fields: {}, rows: {}, general: '不支持的币种' });
+    expect(splitBatchError({ message: '一次最多 366 条', field: 'items' }, [], [1, 2])).toEqual({ fields: {}, rows: {}, general: '一次最多 366 条' });
+    expect(splitBatchError({ message: '网络出错了' }, [], [])).toEqual({ fields: {}, rows: {}, general: '网络出错了' });
+  });
+  it('逐行错误按请求里的序号对回预览的行号，总的原因也显示出来', () => {
+    const r = splitBatchError({ message: '有 1 行不对', field: 'items', rows: [{ index: 1, field: 'rate', message: '汇率要大于 0' }] }, [], [2, 5, 7]);
+    expect(r).toEqual({ fields: {}, rows: { 5: '汇率要大于 0' }, general: '有 1 行不对' });
   });
 });

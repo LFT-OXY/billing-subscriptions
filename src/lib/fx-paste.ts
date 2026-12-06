@@ -41,3 +41,12 @@ export function parseRatePaste(text: string): PasteRow[] {
   });
   return rows;
 }
+
+export interface BatchErrorBody { message: string; field?: string; rows?: { index: number; field: string; message: string }[] }
+/** 批量保存被拒：表单里有的字段放字段旁，逐行错误按请求序号对回预览行号，其余（币种、条数上限等）放操作按钮附近 */
+export function splitBatchError(e: BatchErrorBody, formFields: string[], lines: number[]): { fields: Record<string, string>; rows: Record<number, string>; general: string | null } {
+  if (e.field && formFields.includes(e.field)) return { fields: { [e.field]: e.message }, rows: {}, general: null };
+  const rows: Record<number, string> = {};
+  for (const r of e.rows ?? []) if (lines[r.index] != null) rows[lines[r.index]] = r.message;
+  return { fields: {}, rows, general: e.message };
+}

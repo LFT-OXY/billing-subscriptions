@@ -756,10 +756,6 @@ export class LedgerService {
     this.db.insert(fxOverrides).values({ ledgerId: this.ledgerId, date, currency, rate }).onConflictDoUpdate({ target: [fxOverrides.ledgerId, fxOverrides.date, fxOverrides.currency], set: { rate } }).run();
     return { ok: true, message: t.result.rateSaved };
   }
-  deleteManualRate(date: string, currency: Currency): Result {
-    this.db.delete(fxOverrides).where(and(eq(fxOverrides.ledgerId, this.ledgerId), eq(fxOverrides.date, date), eq(fxOverrides.currency, currency))).run();
-    return { ok: true, message: t.result.done };
-  }
   private fxCurrency(currency: unknown): asserts currency is 'USD' | 'JPY' {
     if (currency !== 'USD' && currency !== 'JPY') rule(t.rule.invalidCurrency, 'currency');
   }
@@ -777,7 +773,9 @@ export class LedgerService {
       const used = source === 'missing' ? rateFor(this.db, this.ledgerId, currency, d) : null;
       days.push({ date: d, source, rate: used ? used.rate : source === 'missing' ? null : (manual.get(d) ?? auto.get(d)!), rateDate: used ? used.rateDate : source === 'missing' ? null : d, autoRate: auto.get(d) ?? null });
     }
-    return { currency, month, days };
+    // 最晚一条手动汇率的日期：界面翻页上限取它所在月与当月中较晚的，以后月份的手动汇率才看得到、删得掉
+    const last = this.db.select({ date: fxOverrides.date }).from(fxOverrides).where(and(eq(fxOverrides.ledgerId, this.ledgerId), eq(fxOverrides.currency, currency))).orderBy(desc(fxOverrides.date)).limit(1).get();
+    return { currency, month, days, lastManual: last?.date ?? null };
   }
   /** 批量写入手动汇率：日期范围 + 单一汇率，或日期→汇率列表；任一条无效整批拒绝，单个事务写入 */
   setManualRates(currency: Currency, input: { from?: unknown; to?: unknown; rate?: unknown; items?: unknown }): Result<{ count: number }> {
@@ -830,9 +828,6 @@ export class LedgerService {
       const r = this.db.delete(fxOverrides).where(and(eq(fxOverrides.ledgerId, this.ledgerId), eq(fxOverrides.currency, currency), inArray(fxOverrides.date, list as string[]))).run();
       return { ok: true, message: t.result.ratesDeleted(r.changes), data: { count: r.changes } };
     });
-  }
-  listManualRates() {
-    return this.db.select().from(fxOverrides).where(eq(fxOverrides.ledgerId, this.ledgerId)).orderBy(desc(fxOverrides.date)).all();
   }
 
   // ───────────────────────── 账户 ─────────────────────────
