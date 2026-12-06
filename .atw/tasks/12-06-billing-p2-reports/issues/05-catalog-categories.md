@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 - [ ] 分类顺序：同层级内调整顺序并持久化；所有分类下拉（记一笔、草稿、交易筛选、订阅表单）按新顺序显示。
 - [ ] 移动子分类：只允许子分类移到同收支类型的大类；不允许大类变子类或反之。

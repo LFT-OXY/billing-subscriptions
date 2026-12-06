@@ -12,7 +12,7 @@
 | 订阅图标 | `SubIcon`（接近品牌的底色 + 首字，不用 logo；`layoutId` 用于钱包卡片 → 详情的共享元素） |
 | 取数区域的四种状态 | `SkeletonRows`（加载）、`EmptyState`（一句说明 + 一个操作）、`ErrorState`（原因 + 重试）、正常 |
 | 表单字段 | `Field`（label、必填标记、`error` 显示在字段下方、`hint`），下拉用 `Select`（原生下拉，手机走系统选择器） |
-| 危险操作二次确认 | `ConfirmDialog`（删除、退订、撤销导入、删除分类、删除手动汇率） |
+| 危险操作二次确认 | `ConfirmDialog`（删除、退订、撤销导入、删除无引用分类、删除手动汇率）；删除在用分类用带「迁到」下拉与计数的迁移弹窗（`src/pages/Catalog.tsx`），确认按钮 `variant="destructive"` |
 | 分段切换 | `Segmented` |
 
 ## Convention: 表单错误显示在字段旁

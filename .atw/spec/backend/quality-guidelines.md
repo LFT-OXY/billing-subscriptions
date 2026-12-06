@@ -12,6 +12,7 @@
 | 统计口径：转账不计、退款冲减原支出、余额调整不计入收支；月均支出只算已结束的月份，并从首笔交易所在月份算起（没有交易为空）；本月汇总复用同一函数，结果与改造前一致 | test | `server/domain/stats.test.ts`「趋势的合计与月均」（`:70` 账本中途开始）、`tests/reports.test.ts:55`、本月汇总前后对照 `tests/fixtures/month-summary-before.json` | 12-06-billing-p2-reports 工单 02（月均口径由用户 2026-12-06 拍板） | — |
 | 交易按分类筛选时，关联了原支出（`refundOf`）的退款按原支出的分类归集（原支出无分类时用退款自己的），与统计分类占比口径一致；列表另给 `refundCategoryLabel` 注明「按原支出：…」，退款自身分类不变 | test | `tests/reports.test.ts:227`「点分类打开的交易页能对上…」；实现 `server/services/ledger.ts:525`（筛选）、`:560`（提示）。口径另有一份在 `statItems`（`ledger.ts:1333`），改口径两处同改 | 12-06-billing-p2-reports 工单 03（用户 2026-12-06 选「保留并加提示」） | — |
 | 订阅成本折算（统计页）：月 = 金额 ÷ 间隔，年 ÷(12×间隔)，周 ×52÷12÷间隔，日 ×365÷12÷间隔，年均 = 月均 × 12；整数分只在每行最终结果取整一次，合计为各行取整后相加；试用按转正价、未到期的不续费计入、已退订已到期不计、从未取到汇率的不计入合计 | test | `server/domain/sub-cost.test.ts`「订阅成本：各周期折算成月均、年均（整数分）」；实现 `server/domain/sub-cost.ts`。已知分歧：订阅列表与总览仍用旧折算 `server/services/ledger.ts` 的 `listSubscriptions` / `subscriptionCosts()`（外币先取整、年均 = 取整月均 × 12、总览只算扣费中），两处数值可差几分到整笔，未统一 | 12-06-billing-p2-reports 工单 04 | — |
+| 分类列表（各处分类下拉的数据源）支出在前、收入在后，各自按同层 sort；调整顺序只在同层、同收支类型内重写 sort | test | `tests/categories.test.ts:45`–`:70`；实现 `server/services/ledger.ts:171` | 12-06-billing-p2-reports 工单 05 | — |
 | 恢复数据拒绝指向文件外的 UUID 与不合法设置 | test | `tests/review-fixes.test.ts` | 评审发现（P1） | — |
 | 恢复数据逐行校验字段取值（金额整数、币种与 kind/状态取值、日期合法），不合法整份拒绝不写入；只改写引用字段，指向已删除记录的可空引用恢复为空 | test | `tests/review-fixes.test.ts`「备份恢复：自己导出的文件一定能恢复，恢复时逐行校验」 | 评审复核遗留（P1） | — |
 | 删除数据目录文件前解析符号链接、限定 imports/ 与 backups/ | test | `tests/review-fixes.test.ts`「数据目录文件删除」 | 评审发现（P1） | — |
@@ -22,7 +23,7 @@
 | 需要换算却没有汇率时不记 0：自动记账推迟、确认草稿拒绝并说明缺哪种币种、金额变化不写；定时任务先拉汇率再核对 | test | `tests/review-fixes.test.ts`「没有汇率时不记 0 元」、`tests/jobs.test.ts`「同一轮里先拉汇率」 | 跨模型复查（P1）工单 02 | — |
 | 返回 `ok:false` 的拒绝不回滚事务：会被拒绝的检查放在任何写入之前 | test | `tests/review-fixes.test.ts`「缺汇率被拒绝的确认不留下任何写入」「批量确认里缺汇率的一条只留在草稿箱」 | 整任务审查（P1 修复） | — |
 | 新增引用列或日期列时同步 `REF_KEYS`/`DATE_COLUMNS` | Docs only | `database-guidelines.md`「恢复导出数据」 | 整任务审查判断项（P1 修复） | — |
-| 删除分类：交易、子分类、订阅还在用时拒绝（422，提示写明分类名和各类数量）；商户的分类清空、指向它的分类规则删除；删除后导出的备份能恢复 | test | `tests/review-fixes.test.ts`「删除分类：还在用就拒绝，删除后导出的备份能恢复」 | 12-06-billing-p1-defects 工单 01 | — |
+| 删除分类：交易、订阅、规则在用且未给目标时返回计数（409）不改任何数据；给目标时一个事务内迁移交易、订阅、商户默认分类、规则、待确认草稿后删除，迁移不改版本号；跨收支类型、自己或自己的子分类作目标被拒；有子分类的大类不能删（422）；迁移删除后导出的备份能恢复 | test | `tests/categories.test.ts`（:104–:195，含 :144 撤销导入、:162 提议不冲突）、`tests/review-fixes.test.ts`「删除分类」 | 12-06-billing-p1-defects 工单 01；12-06-billing-p2-reports 工单 05 改为迁移再删（用户 2026-12-06 定迁移不升版本号） | — |
 | 新增指向分类的列时，同步 `deleteCategory` 的拒绝或清理 | Docs only | `database-guidelines.md`「恢复导出数据」；检查在 `server/services/ledger.ts:211`（`deleteCategory`） | 12-06-billing-p1-defects 工单 01 | — |
 | 修改转账把转出或转入账户改成已归档账户时拒绝（与新建转账同一提示，字段 `accountId`/`toAccountId`），账户没变不拒绝；确认修改提议走同一检查；交易编辑表单对跨币种转账提交 `toAmount`（清空发 `null`，被拒字段为 `toAmount`） | test | `tests/review-fixes.test.ts`「修改转账：补填到账金额、拒绝改到已归档账户」 | 12-06-billing-p1-defects 工单 02 | — |
 | 「交易能否对上某期扣费」（支出、同一扣款账户、在匹配窗口内、命中关键词）只由 `fitsPeriod()` 判定；自动匹配、重新核对等调用方不再自己拼条件 | test | `server/domain/periods.test.ts`「一笔交易能否对上某期扣费」 | 工单 14（P1 验收） | — |
