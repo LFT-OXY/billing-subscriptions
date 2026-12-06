@@ -92,7 +92,7 @@ export const ui = {
     timezone: '时区', timezoneHint: '决定「今天」是哪一天，以及订阅何时到期', security: '安全', changePassword: '修改密码', currentPassword: '当前密码', newPassword: '新密码',
     totp: '两步验证（TOTP）', totpOn: '已开启', totpOff: '未开启', totpSetup: '开启两步验证', totpScan: '在验证器 App 里添加这个密钥，或打开下面的链接：', totpCode: '输入 App 里显示的 6 位验证码', totpEnable: '验证并开启', totpDisable: '关闭两步验证',
     data: '数据', exportJson: '导出全部数据（JSON）', exportJsonHint: '账户、交易、订阅及各期、草稿、规则和设置，可在空账号里原样恢复', exportMergeNote: '合并历史不随导出迁移', exportCsv: '导出交易（CSV）', restore: '从 JSON 恢复', restoreHint: '只能恢复到没有账户、交易和订阅的空账号', restoreMergeNote: '合并历史不随导出迁移，恢复后「最近合并」为空', restoreTitle: '从这个文件恢复？', restoreBody: '会把文件里的全部数据写入当前账号。',
-    fx: '汇率', fxLead: '每天自动拉取 USD、JPY 对人民币；可按天手动覆盖，也可批量填写', fxToday: (d: string) => `${d} 使用的汇率`, fxFrom: (d: string) => `来自 ${d}`, fxRateOf: (cur: string) => `1 ${cur} = ? 人民币`, fxNone: '还没有汇率数据',
+    fx: '汇率', fxLead: '每天自动拉取 USD、JPY 对人民币；可按天手动覆盖，也可批量填写', fxToday: (d: string) => `${d} 使用的汇率`, fxFrom: (d: string) => `来自 ${d}`, fxRateOf: (cur: string) => `1 ${cur} = ? 人民币`, fxNone: '还没有汇率数据', fxCurrentFailed: '当前汇率没能加载', fxCurrentRetry: '重试加载当前汇率',
     fxHistory: '每日汇率', fxCurrency: '币种', fxPrevMonth: '上个月', fxNextMonth: '下个月',
     fxSource: { auto: '自动', manual: '手动', missing: '缺失' } as Record<string, string>,
     fxUsing: (d: string) => `用 ${d}`, fxAutoWas: (r: number) => `自动 ${r}`,

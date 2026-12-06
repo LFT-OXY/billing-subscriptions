@@ -897,9 +897,11 @@ test('设置：当前汇率加载中显示骨架，失败时显示原因与重�
   let release!: () => void;
   const held = new Promise<void>((r) => { release = r; });
   let fail = true;
+  let failed = 0;
   await page.route('**/api/fx', async (route) => {
     if (route.request().method() !== 'GET') return route.continue();
     await held;
+    if (fail) failed++;
     if (fail) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { message: '汇率服务暂时不可用' } }) });
     return route.continue();
   });
@@ -911,19 +913,48 @@ test('设置：当前汇率加载中显示骨架，失败时显示原因与重�
   release();
   // 失败（含自动重试后）：原因 + 重试
   await expect(fx.getByRole('alert')).toContainText('汇率服务暂时不可用', { timeout: 15_000 });
-  const retry = fx.getByRole('button', { name: '重试' });
+  await expect(fx.getByRole('alert')).toContainText('当前汇率没能加载');
+  const retry = fx.getByRole('button', { name: '重试加载当前汇率' });
   await expect(retry).toBeVisible();
-  // 当前汇率失败时月视图与批量填写仍可用
+  // 当前汇率失败时月视图与批量填写仍可用：真的填一次并保存成功
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
-  await expect(page.locator(`[data-fx-month="${today.slice(0, 7)}"]`)).toBeVisible();
-  await expect(page.locator('#fx-from')).toBeEditable();
-  await expect(page.getByRole('radiogroup', { name: '币种' })).toBeVisible();
+  const ym = today.slice(0, 7);
+  await expect(page.locator(`[data-fx-month="${ym}"]`)).toBeVisible();
+  await page.locator('#fx-from').fill(`${ym}-01`);
+  await page.locator('#fx-to').fill(`${ym}-01`);
+  await page.getByLabel('1 USD = ? 人民币').fill('7.05');
+  const before = failed;
+  await page.getByRole('button', { name: '填入' }).click();
+  await expect(page.getByText('已保存 1 天的汇率')).toBeVisible();
+  await expect(page.locator(`[data-fx-day="${ym}-01"]`)).toContainText(/7\.05\s*手动/);
+  // 保存后会重新取当前汇率（首次 + 2 次自动重试），等这一轮也失败完再放行，免得它赶在点重试之前成功
+  await expect.poll(() => failed - before, { timeout: 15_000 }).toBeGreaterThanOrEqual(3);
+  await expect(retry).toBeVisible();
   // 重试成功后正常显示
   fail = false;
   await retry.click();
   await expect(fx.getByRole('alert')).toHaveCount(0);
   await expect(fx).toContainText('1 USD =');
   await expect(fx).toContainText('1 JPY =');
+});
+
+test('设置：月视图自己的请求失败时显示原因与重试，重试后恢复', async ({ page }) => {
+  await login(page);
+  let fail = true;
+  await page.route('**/api/fx/month?**', (route) => fail
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { message: '月汇率暂时取不到' } }) })
+    : route.continue());
+  await page.goto('/settings');
+  const err = page.getByRole('alert').filter({ hasText: '月汇率暂时取不到' });
+  await expect(err).toBeVisible({ timeout: 15_000 });
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  await expect(page.locator(`[data-fx-month="${today.slice(0, 7)}"]`)).toHaveCount(0);
+  fail = false;
+  await err.getByRole('button', { name: '重试' }).click();
+  await expect(err).toHaveCount(0);
+  await expect(page.locator(`[data-fx-month="${today.slice(0, 7)}"]`)).toBeVisible();
+  // 当前汇率不受影响
+  await expect(page.locator('[data-fx-current]')).toContainText('1 USD =');
 });
 
 test('手机：头像菜单进入「分类与商户」；分类与商户的「…」、商户与订阅成本的勾选框点击区不小于 44px', async ({ page }) => {

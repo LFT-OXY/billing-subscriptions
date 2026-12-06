@@ -176,7 +176,7 @@ function Fx({ today }: { today: string }) {
       <p className="mb-3 text-[14px] text-text-2">{st.fxLead}</p>
       {/* 当前汇率单独取数；失败只影响这一块，月视图与批量填写用 /api/me 的今天照常可用 */}
       <div className="mb-4" data-fx-current>
-        {q.isLoading ? <SkeletonRows rows={2} /> : q.isError ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : q.data && (
+        {q.isLoading ? <SkeletonRows rows={2} /> : q.isError ? <ErrorState error={q.error} title={st.fxCurrentFailed} retryLabel={st.fxCurrentRetry} onRetry={() => void q.refetch()} /> : q.data && (
           <ul>
             <li className="pb-1 text-[13px] text-text-2">{st.fxToday(q.data.date)}</li>
             {q.data.rates.map((r) => (
@@ -231,7 +231,7 @@ function FxMonth({ currency, today }: { currency: FxCur; today: string }) {
           <Button size="sm" variant="destructive" disabled={!sel.length} onClick={() => setConfirm(true)}><Trash2 aria-hidden />{st.fxDeleteSelected}</Button>
         </div>
       )}
-      {q.isLoading ? <SkeletonRows rows={5} /> : q.isError ? <ErrorState onRetry={() => void q.refetch()} /> : (
+      {q.isLoading ? <SkeletonRows rows={5} /> : q.isError ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : (
         <ul className="mt-1" data-fx-month={month}>
           {days.map((d) => editing === d.date
             ? <FxEditRow key={d.date} currency={currency} day={d} onClose={() => setEditing(null)} />
