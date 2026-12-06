@@ -691,22 +691,28 @@ test('分类与商户：拆出别名勾选迁移时，要迁走的笔数没算�
   const submit = dialog.getByRole('button', { name: '拆出', exact: true });
   await expect(move).toBeChecked();
 
-  // 加载中：勾选迁移时不可用，取消勾选后可用
+  // 加载中：写明正在计算，勾选迁移时不可用，取消勾选后可用
+  await expect(dialog).toContainText('同时迁走账单原文匹配这个别名的交易（正在计算要迁走的笔数…）');
   await expect(submit).toBeDisabled();
   await move.uncheck();
   await expect(submit).toBeEnabled();
   await move.check();
   await expect(submit).toBeDisabled();
 
-  // 失败：显示原因与重试，勾选迁移时仍不可用，取消勾选后可用
+  // 失败：勾选迁移时显示原因与重试且不可用；勾选框旁不再显示「…」
   release();
   const alert = dialog.getByRole('alert');
   await expect(alert).toContainText('笔数暂时算不出来');
   await expect(alert).toContainText('没能算出要迁走的笔数');
+  await expect(dialog.getByRole('checkbox', { name: '同时迁走账单原文匹配这个别名的交易' })).toBeVisible();
+  await expect(dialog).not.toContainText('…');
   await expect(submit).toBeDisabled();
+  // 不勾选迁移：完全不受预览影响，不显示失败提示，可以拆出
   await move.uncheck();
+  await expect(alert).toHaveCount(0);
   await expect(submit).toBeEnabled();
   await move.check();
+  await expect(alert).toBeVisible();
   await expect(submit).toBeDisabled();
 
   // 重试成功：显示笔数（手动记的不迁，0 笔），可以拆出

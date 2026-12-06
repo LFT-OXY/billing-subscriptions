@@ -467,12 +467,12 @@ function SplitDialog({ m, onClose }: { m: Merchant | null; onClose: () => void }
           <label className="flex cursor-pointer items-start gap-2.5 text-[15px]">
             <input type="checkbox" checked={move} onChange={(e) => setMove(e.target.checked)} className="mt-1 size-4 shrink-0 accent-[var(--accent-c)]" />
             <span className="min-w-0">
-              <span className="num" aria-live="polite">{mt.splitMove(preview.data?.txCount, preview.data?.draftCount)}</span>
+              <span className="num" aria-live="polite">{preview.isSuccess ? mt.splitMove(preview.data.txCount, preview.data.draftCount) : preview.isError ? mt.splitMoveUnknown : mt.splitMovePending}</span>
               {/* 弹窗玻璃底上 13px 的次要色对比不足 4.5:1，与合并弹窗一样加深一档 */}
               <span className="mt-0.5 block text-[13px] text-[color-mix(in_srgb,var(--text)_60%,var(--text-2))]">{mt.splitManual}</span>
             </span>
           </label>
-          {preview.isError && (
+          {move && preview.isError && (
             <div className="rounded-inner bg-inset">
               {/* 弹窗里收紧上下留白，桌面上出错时底部按钮仍在视口内 */}
               <ErrorState className="py-5" error={preview.error} title={mt.splitPreviewFailed} retryLabel={mt.splitPreviewRetry} onRetry={() => void preview.refetch()} />
