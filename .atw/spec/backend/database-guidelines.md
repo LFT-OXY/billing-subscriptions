@@ -24,6 +24,8 @@
 - 改 `server/db/schema.ts` 后运行 `pnpm db:generate`，提交 `server/db/migrations/` 下生成的 SQL 与 meta。
 - 服务启动时 `openDatabase()` 自动执行迁移；构建脚本把迁移目录复制到 `dist-server/server/db/migrations`。
 
+> **注意**：`merchant_merges`（商户合并记录，工单 07）把撤销所需的数据存成 JSON 快照（被并入商户原始行、原别名、原规则、被迁移交易与草稿 ID、新加别名 ID），不进全量导出（导出 / 恢复说明写明「合并历史不随导出迁移」），`keep_id` 不加外键（保留商户之后可能被删或被并入，撤销时由 `mergeKeepGone` 拒绝）。快照里的 ID 不在 `REF_KEYS` 管辖内，所以凡是会让快照里的引用失效的操作都要同步改写快照：目前是 `deleteCategory`（有目标改指、无目标清空默认分类并丢规则，`server/services/ledger.ts:314`）。给快照新增引用字段，或新增会删 / 改分类、商户的操作时，要同步检查这里。行为由 `tests/merchant-merge.test.ts:247`、`:305` 兜底。
+
 ## Common Mistake: 在 `inArray` 批量查询时漏掉账本条件
 
 **症状**：按 id 批量取关联记录（退款原支出、提议目标）时能读到别的账本的行。
