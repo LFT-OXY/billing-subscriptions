@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 - [ ] 图表系列色以设计变量提供，深色主题下收入色为 `#199e70`，支出色浅深相同 `#0A84FF`；组件内文字与数值只用文字色令牌。
 - [ ] 条形排行组件支持：按最大值等比条长、最小可见长度、百分比与金额列、可展开的子项（子项条为主色 55% 透明度）、整行可作为链接或按钮、键盘可达并带 `aria-expanded`。
