@@ -570,13 +570,14 @@ export class LedgerService {
       const keep = this.getMerchant(rec.keepId);
       if (newer.some((x) => x.keepId === rec.keepId || x.snapshot.merchants.some((m) => m.id === rec.keepId))) rule(t.rule.mergeUndoNewerFirst(keep?.name ?? rec.keepName));
       if (!keep) rule(t.rule.mergeKeepGone(rec.keepName));
-      // 一个名字只识别一个商户：恢复的名称与别名撞上保留商户以外的商户（名称或别名，不分大小写）就拒绝
+      // 一个名字只识别一个商户：恢复的名称与别名撞上别的商户（名称或别名，不分大小写）就拒绝；
+      // 保留商户按撤销后的样子比对——合并时加的别名会被移除，现在的名称与其余别名留下
+      const added = new Set(s.addedAliasIds);
+      const keepNames = new Set([keep!.name, ...this.aliasesOf(rec.keepId).filter((a) => !added.has(a.id)).map((a) => a.alias)].map((x) => x.toLowerCase()));
       for (const n of [...s.merchants.map((m) => m.name), ...s.aliases.map((a) => a.alias)]) {
-        const clash = this.merchantsUsingName(n).find((x) => x.id !== rec.keepId);
+        const clash = this.merchantsUsingName(n).find((x) => x.id !== rec.keepId) ?? (keepNames.has(n.toLowerCase()) ? keep! : undefined);
         if (clash) rule(t.rule.mergeUndoNameTaken(n, clash.name));
       }
-      // 保留商户合并后改成了被并入商户的名字：商户名在账本内唯一，同样拒绝
-      for (const m of s.merchants) if (keep!.name === m.name) rule(t.rule.mergeUndoNameTaken(m.name, keep!.name));
       const ledgerId = this.ledgerId;
       if (s.addedAliasIds.length) this.db.delete(merchantAliases).where(and(eq(merchantAliases.ledgerId, ledgerId), inArray(merchantAliases.id, s.addedAliasIds))).run();
       // 改指保留商户的规则：合并后没动过才收回；被改写过（又学到或改了分类）就留在保留商户，被并入商户用新 id 恢复原规则

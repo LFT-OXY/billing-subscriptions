@@ -289,6 +289,44 @@ describe('撤销合并：恢复的名字与规则不和合并后的改动冲突'
     expect(r?.message).toContain('饿了么');
     expect(merchant('三快')).toBeUndefined();
   });
+  // 工单 13：查重要覆盖保留商户撤销后的名称与剩余别名
+  it('保留商户合并后改名成被并入商户的别名：撤销被拒绝并说明撞上了保留商户，商户、别名、交易、记录都不变', () => {
+    const { L, spend, merchant, rejection } = setup();
+    const a = L.addMerchant({ name: '甲店' }).id;
+    const b = L.addMerchant({ name: '乙店', aliases: ['Bee'] }).id;
+    spend('乙店', '2026-12-03');
+    const id = L.mergeMerchants(a, [a, b]).data!.id;
+    expect(L.renameMerchant(a, 'Bee').ok).toBe(true);
+    const before = { m: L.listMerchants(), tx: L.listTransactions({}), h: L.listMerges() };
+    const r = rejection(() => L.undoMerge(id));
+    expect(r).toMatchObject({ status: 422 });
+    expect(r?.message).toContain('「Bee」');
+    expect({ m: L.listMerchants(), tx: L.listTransactions({}), h: L.listMerges() }).toEqual(before);
+    expect(merchant('乙店')).toBeUndefined();
+  });
+  it('保留商户只改大小写（改成 bee）也被拦下，什么都不改', () => {
+    const { L, merchant, rejection } = setup();
+    const a = L.addMerchant({ name: '甲店' }).id;
+    const b = L.addMerchant({ name: '乙店', aliases: ['Bee'] }).id;
+    const id = L.mergeMerchants(a, [a, b]).data!.id;
+    expect(L.renameMerchant(a, 'bee').ok).toBe(true);
+    const before = { m: L.listMerchants(), h: L.listMerges() };
+    const r = rejection(() => L.undoMerge(id));
+    expect(r).toMatchObject({ status: 422 });
+    expect(r?.message).toContain('「bee」');
+    expect({ m: L.listMerchants(), h: L.listMerges() }).toEqual(before);
+    expect(merchant('乙店')).toBeUndefined();
+  });
+  it('保留商户合并后改名为不相干的名字：撤销照常可用，保留商户保留新名字', () => {
+    const { L, merchant } = setup();
+    const a = L.addMerchant({ name: '甲店' }).id;
+    const b = L.addMerchant({ name: '乙店', aliases: ['Bee'] }).id;
+    const id = L.mergeMerchants(a, [a, b]).data!.id;
+    expect(L.renameMerchant(a, '甲记').ok).toBe(true);
+    expect(L.undoMerge(id).ok).toBe(true);
+    expect(merchant('乙店')?.aliases.map((x) => x.alias)).toEqual(['Bee']);
+    expect(merchant('甲记')?.aliases.map((x) => x.alias)).toEqual(['甲店']);
+  });
   it('改指保留商户的规则在合并后又学到了新分类：撤销时新规则留在保留商户，被并入商户恢复原规则', () => {
     const { L, cat, learn, rules } = setup();
     const keep = L.addMerchant({ name: '瑞幸咖啡' }).id;
