@@ -385,6 +385,7 @@ export function createApp(deps: AppDeps) {
     const q = c.req.query();
     return c.json(L(c).categoryShare(q.from ?? '', q.to ?? '', q.kind || 'expense'));
   });
+  authed.get('/stats/subscriptions', (c) => c.json(L(c).subscriptionCostReport()));
   authed.get('/stats/month', (c) => c.json(L(c).monthSummary(c.req.query('ym') || undefined)));
   authed.get('/fx', (c) => {
     const l = L(c);

@@ -13,6 +13,7 @@ import {
 } from '../db/schema.ts';
 import { classifyRow } from '../domain/classify.ts';
 import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cycle.ts';
+import { subscriptionCosts, type LatestRates, type SubCost } from '../domain/sub-cost.ts';
 import { blockers, isRefundOf, isSuspectedDuplicate } from '../domain/drafts.ts';
 import { exceedsTolerance, fitsPeriod, periodStatus } from '../domain/periods.ts';
 import { balanceEffect, summarizeByCategory, summarizeByMonth, trendMonths, trendTotals, type CategoryShare, type StatItem } from '../domain/stats.ts';
@@ -1315,6 +1316,18 @@ export class LedgerService {
     const list = this.listSubscriptions().filter((x) => x.status === 'active');
     const m = list.reduce((n, x) => n + x.monthlyCNY, 0);
     return { count: list.length, monthlyCNY: m, yearlyCNY: m * 12 };
+  }
+  /** 统计页「订阅成本」：扣费中（含未到期的不续费）订阅折合的月均、年均与合计；外币按最新汇率 */
+  subscriptionCostReport(): { asOf: string; items: SubCost[]; totals: { count: number; monthlyCNY: number; yearlyCNY: number } } {
+    const subs = this.db.select().from(subscriptions).where(and(eq(subscriptions.ledgerId, this.ledgerId), ne(subscriptions.status, 'cancelled'))).orderBy(asc(subscriptions.createdAt), sql`rowid`).all();
+    const rates: LatestRates = {};
+    for (const cur of new Set(subs.map((s) => s.currency))) {
+      if (cur !== 'CNY') rates[cur] = rateFor(this.db, this.ledgerId, cur, this.today);
+    }
+    const input = subs.map((s) => ({
+      id: s.id, name: s.name, icon: s.icon, amount: s.amount, currency: s.currency, cycle: { unit: s.cycleUnit, every: s.cycleEvery }, startDate: s.startDate, status: s.status, trialEnd: s.trialEnd, endsOn: s.endsOn,
+    }));
+    return { asOf: this.today, ...subscriptionCosts(input, rates, this.today) };
   }
   subscriptionDetail(id: string) {
     const x = this.listSubscriptions({ includeCancelled: true }).find((s) => s.id === id);

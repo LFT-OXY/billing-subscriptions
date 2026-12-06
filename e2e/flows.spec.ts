@@ -1,4 +1,4 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本
 import iconv from 'iconv-lite';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -308,4 +308,44 @@ test('统计：分类占比选时段、切收支、展开大类，用键盘进�
   await expect(page).toHaveURL(new RegExp(`/transactions\\?.*from=${thisMonth}-01.*to=${thisMonth}-${lastDay}.*categoryId=${cat('咖啡茶饮')}`));
   await expect(page.getByRole('button', { name: /占比咖啡/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /占比正餐/ })).toHaveCount(0);
+});
+
+test('统计：订阅成本按月均 / 年均排序，勾选排除后合计重算，点订阅进入详情', async ({ page }) => {
+  await login(page);
+  // 首次扣费日按今天往前推，不写死年月
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const accounts = (await (await page.request.get('/api/accounts')).json()).items as { id: string; currency: string }[];
+  const cash = accounts.find((a) => a.currency === 'CNY')!;
+  const addSub = async (name: string, amount: number, unit: string) =>
+    expect((await page.request.post('/api/subscriptions', { data: { name, amount, currency: 'CNY', accountId: cash.id, startDate: today, cycle: { unit, every: 1 } } })).ok()).toBe(true);
+  await addSub('成本房租', 350000, 'month');
+  await addSub('成本年付会员', 14900, 'year');
+
+  await page.goto('/reports');
+  const cost = page.locator('[data-subscription-cost]');
+  await expect(cost.getByRole('heading', { name: '订阅成本' })).toBeVisible();
+  // 前面的用例里退订的 iCloud 不计入
+  await expect(cost.getByText('2 个扣费中的订阅，每月合计')).toBeVisible();
+  await expect(cost.getByText('¥3,512.42')).toBeVisible();
+  await expect(cost.locator('[data-cost-row]').first()).toContainText('成本房租');
+  await expect(cost.locator('[data-cost-row]').first()).toContainText('年 ¥42,000.00');
+
+  await cost.getByRole('radio', { name: '年均' }).click();
+  await expect(page).toHaveURL(/cost=yearly/);
+  await expect(cost.getByText('2 个扣费中的订阅，每年合计')).toBeVisible();
+  await expect(cost.getByText('¥42,149.00')).toBeVisible();
+  await expect(cost.locator('[data-cost-row]').first()).toContainText('月 ¥3,500.00');
+
+  // 临时排除房租：合计只剩年付会员；全部计入后恢复
+  await cost.getByRole('checkbox', { name: '计入合计：成本房租' }).uncheck();
+  await expect(cost.getByText('1 个扣费中的订阅，每年合计')).toBeVisible();
+  await expect(cost.getByText('¥149.00').first()).toBeVisible();
+  await expect(cost.getByText('已排除 1 个')).toBeVisible();
+  await cost.getByRole('button', { name: '全部计入' }).click();
+  await expect(cost.getByText('¥42,149.00')).toBeVisible();
+  await expect(cost.getByRole('checkbox', { name: '计入合计：成本房租' })).toBeChecked();
+
+  await cost.getByRole('link', { name: /成本年付会员/ }).click();
+  await expect(page).toHaveURL(/\/subscriptions\/[\w-]+$/);
+  await expect(page.getByRole('heading', { name: '成本年付会员' })).toBeVisible();
 });

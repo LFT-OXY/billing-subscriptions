@@ -61,6 +61,12 @@ export interface Trend {
 }
 export interface ShareNode { id: string | null; name: string; value: number }
 export interface CategoryShare { from: string; to: string; kind: 'expense' | 'income'; total: number; fxFallback: boolean; categories: (ShareNode & { children: ShareNode[] })[] }
+/** 统计页「订阅成本」的一行；monthlyCNY / yearlyCNY 为 null 表示缺少汇率、未计入合计 */
+export interface SubscriptionCost {
+  id: string; name: string; icon: string; amount: number; currency: Currency; cycle: Subscription['cycle']; startDate: string; status: Subscription['status'];
+  trialEnd: string | null; endsOn: string | null; monthlyCNY: number | null; yearlyCNY: number | null; trial: boolean; fxDate: string | null; missingRate: boolean;
+}
+export interface SubscriptionCosts { asOf: string; items: SubscriptionCost[]; totals: { count: number; monthlyCNY: number; yearlyCNY: number } }
 export interface Overview {
   today: string; upcoming: PeriodView[]; upcomingTotal: number; attention: PeriodView[]; recentChecks: PeriodView[]; drafts: { summary: DraftSummary; counts: DraftCounts };
   month: MonthSummary; accounts: Account[]; netWorth: number; subscriptionCount: number; costs: { count: number; monthlyCNY: number; yearlyCNY: number }; unreadReminders: number; empty: boolean;

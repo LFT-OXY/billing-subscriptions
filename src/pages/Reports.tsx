@@ -4,11 +4,11 @@ import { BarChart3, Download, Info, Table2 } from 'lucide-react';
 import { cn } from 'cn';
 import { buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Card, CardTitle, EmptyState, ErrorState, Money, PageHeader, Segmented, SkeletonRows } from '@/components/common';
-import { RankBars, type RankItem } from '@/components/RankBars';
+import { Card, CardTitle, EmptyState, ErrorState, Money, PageHeader, Segmented, SkeletonRows, StatusTag, SubIcon } from '@/components/common';
+import { RankBars, rankBarWidths, type RankItem } from '@/components/RankBars';
 import { formatMoney, t } from '@/lib/i18n';
-import { useCategoryShare, useTrend } from '@/lib/queries';
-import type { CategoryShare, Trend } from '@/lib/types';
+import { useCategoryShare, useSubscriptionCosts, useTrend } from '@/lib/queries';
+import type { CategoryShare, SubscriptionCost, SubscriptionCosts, Trend } from '@/lib/types';
 import { addMonths, monthEnd } from '@shared/dates.ts';
 
 const r = t.ui.reports;
@@ -18,7 +18,8 @@ const monthTitle = (ym: string) => r.monthFull(...ymParts(ym));
 const TOP_CATEGORIES = 5;
 
 // 地址参数：range（12m 或年份）、view（chart / table）、month（选中的月份）；
-// 分类占比：kind（income，默认支出）、period（month / last / custom，默认今年）、from 与 to（自选起止）；刷新和分享后保持原样
+// 分类占比：kind（income，默认支出）、period（month / last / custom，默认今年）、from 与 to（自选起止）；
+// 订阅成本：cost（yearly 按年均排，默认月均）；刷新和分享后保持原样。订阅成本的排除勾选只是临时的，不进地址
 export function Reports() {
   const [params, setParams] = useSearchParams();
   const range = params.get('range') ?? '12m';
@@ -51,9 +52,9 @@ export function Reports() {
           <div className="grid min-w-0 gap-5">
             <TrendCard d={d} view={params.get('view') === 'table' ? 'table' : 'chart'} onView={(v) => set('view', v === 'chart' ? null : v)}
               selected={pickMonth(d, params.get('month'))} onSelect={(ym) => set('month', ym)} />
-            {/* 右栏留给订阅成本（工单 04） */}
             <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
               <ShareCard asOf={d.asOf} params={params} set={set} />
+              <CostCard sort={params.get('cost') === 'yearly' ? 'yearly' : 'monthly'} onSort={(v) => set('cost', v === 'monthly' ? null : v)} />
             </div>
             <p className="flex items-start gap-2 px-1 text-[13px] text-text-2"><Info className="mt-0.5 size-4 shrink-0" aria-hidden />{r.basis}</p>
           </div>
@@ -331,5 +332,109 @@ function ShareBody({ d }: { d: CategoryShare }) {
       <RankBars key={`${d.kind}-${d.from}-${d.to}`} items={items} total={d.total} />
       {d.fxFallback && <p className="mt-2 flex items-center gap-1.5 text-[13px] text-warn-text"><Info className="size-3.5 shrink-0" aria-hidden />{sh.fxFallback}</p>}
     </>
+  );
+}
+
+type CostSort = 'monthly' | 'yearly';
+const COST_KEY = { monthly: 'monthlyCNY', yearly: 'yearlyCNY' } as const;
+const mdParts = (iso: string) => [Number(iso.slice(5, 7)), Number(iso.slice(8, 10))] as const;
+
+function CostCard({ sort, onSort }: { sort: CostSort; onSort: (v: CostSort) => void }) {
+  const c = r.cost;
+  const q = useSubscriptionCosts();
+  // 临时排除：只在本页重算合计，不落库、不进地址
+  const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => new Set());
+  const toggle = (id: string) => setExcluded((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+  return (
+    <Card data-subscription-cost>
+      <CardTitle extra={<Segmented label={c.sortLabel} value={sort} onChange={onSort} options={[{ value: 'monthly', label: c.monthly }, { value: 'yearly', label: c.yearly }]} />}>{c.title}</CardTitle>
+      {q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
+        : !q.data ? <SkeletonRows rows={5} />
+        : <CostBody d={q.data} sort={sort} excluded={excluded} onToggle={toggle} onIncludeAll={() => setExcluded(new Set())} />}
+      <p className="mt-3 text-[13px] text-text-2">{c.note}</p>
+    </Card>
+  );
+}
+
+function CostBody({ d, sort, excluded, onToggle, onIncludeAll }: { d: SubscriptionCosts; sort: CostSort; excluded: ReadonlySet<string>; onToggle: (id: string) => void; onIncludeAll: () => void }) {
+  const c = r.cost;
+  const key = COST_KEY[sort];
+  if (!d.items.length) return <p className="py-2 text-[14px] text-text-2">{c.empty}</p>;
+  // 缺少汇率的没有金额，排在最后
+  const items = [...d.items].sort((a, b) => (b[key] ?? -1) - (a[key] ?? -1));
+  const counted = items.filter((x) => x[key] != null && !excluded.has(x.id));
+  const total = counted.reduce((n, x) => n + x[key]!, 0);
+  const off = items.filter((x) => !x.missingRate && excluded.has(x.id)).length;
+  const widths = rankBarWidths(items.map((x) => x[key] ?? 0));
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
+        <div>
+          <p className="text-[14px] text-text-2">{c.total(counted.length, sort === 'yearly')}</p>
+          <Money value={total} rolling className="block text-[clamp(28px,2.6vw,36px)] leading-tight font-bold" />
+        </div>
+        {off > 0 && (
+          <p className="text-[14px] text-text-2">{c.excluded(off)} · <button type="button" className="rounded-[6px] font-medium text-accent-text outline-none focus-visible:ring-3 focus-visible:ring-ring/50" onClick={onIncludeAll}>{c.includeAll}</button></p>
+        )}
+      </div>
+      <ul className="grid gap-0.5">
+        {items.map((x, i) => <CostRow key={x.id} x={x} sort={sort} width={widths[i]} included={!excluded.has(x.id)} onToggle={() => onToggle(x.id)} />)}
+      </ul>
+    </>
+  );
+}
+
+/** 周期 + 扣费日：每月写几日，每年写几月几日，按周、按天只写周期 */
+function cycleText(x: SubscriptionCost) {
+  const label = t.cycleLabel(x.cycle.every, x.cycle.unit);
+  const [m, day] = mdParts(x.startDate);
+  if (x.cycle.unit === 'month') return `${label} · ${r.cost.monthDay(day)}`;
+  if (x.cycle.unit === 'year') return `${label} · ${r.cost.yearDay(m, day)}`;
+  return label;
+}
+
+function CostRow({ x, sort, width, included, onToggle }: { x: SubscriptionCost; sort: CostSort; width: number; included: boolean; onToggle: () => void }) {
+  const c = r.cost;
+  const value = x[COST_KEY[sort]];
+  const other = sort === 'yearly' ? x.monthlyCNY : x.yearlyCNY;
+  const dim = x.missingRate || !included;
+  return (
+    <li data-cost-row={x.id} className="grid grid-cols-[1.75rem_minmax(0,1fr)] items-center gap-1">
+      {/* 缺少汇率的本来就不计入合计，不给勾选 */}
+      {x.missingRate ? <span aria-hidden /> : (
+        <label className="grid size-7 cursor-pointer place-items-center rounded-[8px] hover:bg-fill">
+          <input type="checkbox" className="size-4 accent-[var(--accent-c)]" checked={included} onChange={onToggle} aria-label={c.include(x.name)} />
+        </label>
+      )}
+      <Link to={`/subscriptions/${x.id}`} className="grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 rounded-[12px] px-1.5 py-2 outline-offset-2 transition-colors duration-150 hover:bg-fill focus-visible:outline-2">
+        <SubIcon name={x.name} icon={x.icon} className={cn('transition-opacity duration-150', dim && 'opacity-55')} />
+        <span className="min-w-0">
+          {/* 名称不截断：放不下时状态标签换到下一行 */}
+          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            <span className={cn('min-w-0 text-[15px] font-medium break-words', dim && 'text-text-2')}>{x.name}</span>
+            {x.trial && <StatusTag tone="warning" status="trial" label={c.trial} />}
+            {x.endsOn && <StatusTag tone="neutral" label={c.noRenew(...mdParts(x.endsOn))} />}
+          </span>
+          {value != null && (
+            <span className="mt-1 block h-2">
+              <span data-rank-bar={x.id} className={cn('block h-full rounded-full bg-chart-expense transition-opacity duration-150', width > 0 && 'min-w-5', dim && 'opacity-30')} style={{ width: `${width}%` }} />
+            </span>
+          )}
+          <span className="num mt-0.5 block text-[13px] text-text-2">
+            {cycleText(x)}{x.fxDate && ` · ${c.fx(x.currency, ...mdParts(x.fxDate))}`}
+            {x.missingRate && <span className="text-warn-text"> · {c.missingRate}</span>}
+          </span>
+        </span>
+        <span className={cn('text-right whitespace-nowrap', dim && 'text-text-2')}>
+          {value == null ? <span className="block text-[15px] font-semibold">—</span> : <Money value={value} className="block text-[15px] font-semibold" />}
+          {other != null && <span className="num block text-[13px] text-text-2">{sort === 'yearly' ? c.perMonth(formatMoney(other)) : c.perYear(formatMoney(other))}</span>}
+        </span>
+      </Link>
+    </li>
   );
 }

@@ -319,3 +319,89 @@ describe('分类占比接口', () => {
     }
   });
 });
+
+describe('订阅成本：服务层', () => {
+  function costLedger() {
+    const env = createTestEnv('2026-12-06');
+    const L = env.ledger;
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: toMinor(10000), openingDate: '2025-01-01' }).data!.id;
+    const add = (name: string, amount: number, currency: 'CNY' | 'USD' | 'JPY', extra: Record<string, unknown> = {}) =>
+      L.addSubscription({ name, amount, currency, accountId: acc, startDate: '2026-11-20', cycle: { unit: 'month', every: 1 }, ...extra }).data!;
+    return { env, L, add };
+  }
+  it('扣费中的订阅折合成每月、每年人民币；外币按最新汇率并给出汇率日期；从未取到汇率的不计入合计', () => {
+    const { env, L, add } = costLedger();
+    env.setRate('USD', '2026-11-01', 7.0);
+    env.setRate('USD', '2026-12-05', 7.2);
+    const rent = add('房租', toMinor(3500), 'CNY');
+    const gpt = add('ChatGPT Plus', 2000, 'USD');
+    const ns = add('Nintendo Switch Online', 2400, 'JPY', { cycle: { unit: 'year', every: 1 } });
+    const r = L.subscriptionCostReport();
+    expect(r.asOf).toBe('2026-12-06');
+    expect(r.items.map((x) => x.id)).toEqual([rent.id, gpt.id, ns.id]);
+    expect(r.items[1]).toMatchObject({ name: 'ChatGPT Plus', currency: 'USD', monthlyCNY: 14400, yearlyCNY: 172800, fxDate: '2026-12-05', missingRate: false });
+    expect(r.items[2]).toMatchObject({ monthlyCNY: null, missingRate: true });
+    expect(r.totals).toEqual({ count: 2, monthlyCNY: toMinor(3500) + 14400, yearlyCNY: toMinor(42000) + 172800 });
+  });
+  it('不续费的到期前计入并带到期日，到期后不计；已退订的不计', () => {
+    const { env, L, add } = costLedger();
+    const video = add('腾讯视频 VIP', 2500, 'CNY', { startDate: '2026-11-26' });
+    const gone = add('爱奇艺', 1900, 'CNY');
+    L.setSubscriptionStatus(video.id, 'no-renew', video.version);
+    L.setSubscriptionStatus(gone.id, 'cancelled', gone.version);
+    const r = L.subscriptionCostReport();
+    expect(r.items.map((x) => x.id)).toEqual([video.id]);
+    expect(r.items[0]).toMatchObject({ status: 'no-renew', endsOn: '2026-12-26', monthlyCNY: 2500 });
+    env.clock.set('2026-12-27');
+    expect(L.subscriptionCostReport()).toMatchObject({ items: [], totals: { count: 0, monthlyCNY: 0, yearlyCNY: 0 } });
+  });
+  it('试用中的按转正价计，并标试用中', () => {
+    const { L, add } = costLedger();
+    add('网易云音乐', 1500, 'CNY', { trialEnd: '2026-12-20', trialAmount: 0 });
+    expect(L.subscriptionCostReport().items[0]).toMatchObject({ monthlyCNY: 1500, yearlyCNY: 18000, trial: true });
+  });
+});
+
+describe('订阅成本接口', () => {
+  it('只算当前用户自己的订阅；未登录 401', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'bs-subcost-'));
+    const app = createApp({ db: openDatabase(':memory:'), config: { dataDir: dir, trustProxy: false, cookieSecure: 'auto', maxUploadBytes: 1024 * 1024 }, now: () => new Date('2026-12-06T02:00:00Z') });
+    const client = () => {
+      let cookie = '';
+      const req = async (method: string, url: string, body?: unknown) => {
+        const h: Record<string, string> = { origin: 'http://localhost', 'content-type': 'application/json' };
+        if (cookie) h.cookie = cookie;
+        const res = await app.request(url, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+        const set = res.headers.get('set-cookie');
+        if (set) cookie = set.split(';')[0];
+        return { status: res.status, data: (await res.json()) as any };
+      };
+      return { get: (u: string) => req('GET', u), post: (u: string, b: unknown = {}) => req('POST', u, b) };
+    };
+    try {
+      const admin = client();
+      await admin.post('/api/setup', { username: 'admin', password: 'admin password 123' });
+      const user = async (name: string) => {
+        await admin.post('/api/admin/users', { username: name, password: `${name} password 123`, role: 'user' });
+        const c = client();
+        await c.post('/api/auth/login', { username: name, password: `${name} password 123` });
+        return c;
+      };
+      const a = await user('alice');
+      const b = await user('bob');
+      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 10000 })).data.data;
+      expect((await a.post('/api/subscriptions', { name: '房租', amount: 350000, currency: 'CNY', accountId: acc.id, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } })).status).toBe(200);
+      const ra = await a.get('/api/stats/subscriptions');
+      expect(ra.status).toBe(200);
+      expect(ra.data.totals).toEqual({ count: 1, monthlyCNY: 350000, yearlyCNY: 4200000 });
+      expect(ra.data.items).toHaveLength(1);
+      expect(ra.data.items[0]).toMatchObject({ name: '房租', monthlyCNY: 350000 });
+      const rb = await b.get('/api/stats/subscriptions');
+      expect(rb.status).toBe(200);
+      expect(rb.data).toMatchObject({ items: [], totals: { count: 0, monthlyCNY: 0, yearlyCNY: 0 } });
+      expect((await client().get('/api/stats/subscriptions')).status).toBe(401);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
