@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 来源：跨模型复查报告 `.atw/tasks/12-06-billing-p2-reports/cross-model-review/2026-12-07-005537.md`，第 1 组「要改」第 1 条。证据：`server/services/ledger.ts` `editTransaction`（约 976 行起）对 categoryId 不做存在性校验；`src/pages/Transactions.tsx:163` 编辑表单总带上打开时的分类；工单 05 迁移不升版本号后旧表单不会得到 409。
 

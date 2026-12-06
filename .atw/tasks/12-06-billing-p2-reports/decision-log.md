@@ -115,3 +115,11 @@
 | 2026-12-07T01:23:15+08:00 | 验收 | 用户选定跨模型复查发现：要改 2 条、要你定 3 条按推荐定、值得考虑 4 条顺手修；记成工单 12–18，prd.md 改用户故事 57、64 与 UI 验收空状态，受影响的 6 条验收标准取消勾选 | 用户：「按你的推荐来」 | .atw/tasks/12-06-billing-p2-reports/cross-model-review/2026-12-07-005537.md 末尾「用户选定要改的」；.atw/tasks/12-06-billing-p2-reports/issues/12-18 | 任务退回 implement，等用户运行 /atw-implement-all |
 | 2026-12-07T01:23:16+08:00 | 验收 | 不改、记作后续：最近合并只列 10 条、同日规则次序、粘贴空列 | 影响面小，用户同意推荐 | .atw/tasks/12-06-billing-p2-reports/cross-model-review/2026-12-07-005537.md | 留作后续任务 |
 | 2026-12-07T01:29:12+08:00 | 开跑 | 无人值守逐张审查：按 12→18 顺序做 7 张修复工单；没有 ready-for-human 票；新开分支 billing-p2-reports | 用户运行 /atw-implement-all --review-each --afk；当前在基线分支 main，按 --afk 规则先开任务分支 | .atw/tasks/12-06-billing-p2-reports/task.json；.atw/tasks/12-06-billing-p2-reports/issues/12-18 | 收尾日志复查交给设置里的 pi magpie/auto/gpt-6.2-astra（effort max，按名字认出是 OpenAI 家） |
+| 2026-12-07T01:39:45+08:00 | 12 实现 | 编辑交易/订阅时分类没改就不校验 | 不让历史上收支类型不一致的数据卡住只改备注的保存，与账户没变照常保存同口径 | server/services/ledger.ts:996；server/services/ledger.ts:1605；d12cbdf | 旧表单带回已删分类 ID 仍会被拦（ID 不同于当前值） |
+| 2026-12-07T01:39:46+08:00 | 12 实现 | 草稿行内改分类（updateDraft）不校验，只在确认时校验 | 避免用户改收支类型途中被挡 | d12cbdf | 确认路径已校验 |
+| 2026-12-07T01:39:47+08:00 | 12 实现 | 偏离说明：截图未用 shoot.mjs，改用临时 Playwright 脚本与临时数据目录 /tmp/t12-data | 需在弹窗打开时由别处迁移删除分类，shoot.mjs 做不到 | .atw/tasks/12-06-billing-p2-reports/screenshots/ | 缺 shoot.mjs 的可读性检查 |
+| 2026-12-07T01:39:48+08:00 | 12 实现 | 偏离说明：截图时用 pkill -f dist-server/server/index.js 停临时服务一次，后改按端口停 | 实现助手停临时服务 | d12cbdf | 可能顺带停掉本机同构建服务；未删数据 |
+| 2026-12-07T01:39:49+08:00 | 12 实现 | 未打开表单 fieldErrors，字段旁错误外仍弹轻提示（手机上遮住备注框） | 这些表单还有字段没映射到界面，打开会吞错误 | src/pages/Drafts.tsx；d12cbdf | 拿不准：原有行为，未改 |
+| 2026-12-07T01:49:37+08:00 | 12 修复 | 失效分类显示禁用占位「请选择分类」，不显示「名称（已删除）」 | 刷新后拿不到旧名字，字段旁提示已说请重新选择 | src/components/common.tsx:147；e1c680a | 复查确认已修 |
+| 2026-12-07T01:49:38+08:00 | 12 修复 | 分类被拒时作废整个 ['ledger'] 查询来刷新分类列表 | 实现助手取最简做法 | src/lib/queries.ts:50 | 拿不准：范围偏大，多刷新几个查询 |
+| 2026-12-07T01:49:39+08:00 | 12 关单 | 工单 12 关单：提交 d12cbdf、e1c680a | 审查一轮、修复一轮、复查一次 | d12cbdf；e1c680a；.atw/spec/backend/quality-guidelines.md；.atw/spec/frontend/component-guidelines.md | Standards：1 硬违规（批量确认整批被拒）+5 判断题；Spec：1 实现有误（同处）+3 小缺口；Visual：4 缺陷。修复轮 6 条复查全部已修；放行判断题：草稿行有分类阻止项时确认按钮仍可点、draftBlockers 逐条查分类、订阅草稿报错只弹轻提示、类型未检查、文案近重复、报错样式重复；规范已回写；无等你处理条目；测试 385/385、e2e 19/19 来自实现助手报告与 screenshots/logs/12-fix-*.log |

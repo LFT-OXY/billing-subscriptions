@@ -14,4 +14,5 @@
 | 状态不能只靠颜色：导入步骤条已完成步骤有对勾与读屏「已完成」 | test（部分：只覆盖导入步骤条） | `e2e/flows.spec.ts:75`；实现 `src/pages/Import.tsx:76` | design-system.md、12-06-billing-p1-ui-polish | — |
 | 图表系列色（`--chart-expense` / `--chart-income`，`bg-chart-*`）只用于图形，文字与数值用文字色令牌 | test | `tests/conventions.test.ts`「图表系列色只用于图形…」（盲区：JSX 行内 `style={{ color: 'var(--chart-…)' }}` 带引号的写法匹配不上） | design-system.md「数据图表」、12-06-billing-p2-reports 工单 01 | — |
 | 手机上小控件点击区 ≥44px（「…」、勾选框、别名「×」、规则删除），视觉大小不变、只在手机放大 | test（部分：分类与商户页、规则删除、订阅成本勾选框） | `e2e/flows.spec.ts` 手机用例（规则删除 :722，其余见「手机：头像菜单进入分类与商户」用例）；写法见 design-system.md「手机点击区」 | 12-06-billing-p2-reports 工单 09、11 | — |
+| 表单只映射部分服务端字段错误时 `fieldErrors` 传字段名列表，不整体打开；字段有报错时弹窗主按钮禁用、改字段后恢复；失效的下拉选中值显示占位不显示旧名 | test（部分：交易编辑分类） | `e2e/flows.spec.ts:911`；实现 `src/lib/queries.ts:47`、`src/components/common.tsx:147`；写法见 component-guidelines.md「表单错误显示在字段旁」 | 12-06-billing-p2-reports 工单 12 审查 | — |
 | 1440 与 390 视口对照视觉基线 | Docs only | 取证用 atw-ui 截图工具 `--compare`，尚未做成自动化测试 | PRD 测试决策、P1 评审复核遗留 | — |

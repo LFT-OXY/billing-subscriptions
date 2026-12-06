@@ -17,7 +17,7 @@
 
 ## Convention: 表单错误显示在字段旁
 
-接口返回 `{ error: { message, field } }` 时，页面把 `field` 映射到对应 `Field` 的 `error`；没有 field 的错误走轻提示。行内编辑（如分类与商户页的改名、加别名）同样适用：拒绝原因显示在输入框下方并标无效，不能只弹轻提示（工单 06 审查）。错误已显示在字段旁时不再弹轻提示：调用 `useLedgerAction` 时打开 `fieldErrors`（`src/lib/queries.ts:29`；目前改名、加别名、拆分、新建规则四处打开，其余页面尚未把服务端字段错误映射到字段，仍弹轻提示）。输入框报错态边框用 `--warn`（`src/components/ui/input.tsx`，CLI 生成文件，`shadcn add --overwrite` 后要重新套）。字段名与接口一致（`amount`、`toAccountId`、`toAmount`、`cycleEvery`…）。
+接口返回 `{ error: { message, field } }` 时，页面把 `field` 映射到对应 `Field` 的 `error`；没有 field 的错误走轻提示。行内编辑（如分类与商户页的改名、加别名）同样适用：拒绝原因显示在输入框下方并标无效，不能只弹轻提示（工单 06 审查）。错误已显示在字段旁时不再弹轻提示：调用 `useLedgerAction` 时传 `fieldErrors`（`src/lib/queries.ts:47`）——`true` 屏蔽所有带 field 的轻提示，只用在表单把每个可能的字段都映射了的地方（改名、加别名、拆分、新建规则）；表单只映射了部分字段时传字段名列表（如交易编辑、记一笔、订阅表单、草稿行传 `['categoryId']`），没映射的字段错误照常弹，不能整体打开把它们吞掉（工单 12）。字段有服务端报错时，弹窗主按钮禁用，用户改了该字段后清掉报错、按钮恢复（工单 12，`e2e/flows.spec.ts:911`）。两列表单网格加 `items-start`，一侧报错只让自己那格变高，不把另一侧输入框推下。下拉的选中值不在选项里（分类已删除或迁移、收支类型对不上）时，`CategoryOptions` 显示禁用占位「请选择分类」，不显示旧名字（`src/components/common.tsx:147`）。输入框报错态边框用 `--warn`（`src/components/ui/input.tsx`，CLI 生成文件，`shadcn add --overwrite` 后要重新套）。字段名与接口一致（`amount`、`toAccountId`、`toAmount`、`cycleEvery`…）。
 
 ## Convention: 动效
 
