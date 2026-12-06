@@ -58,18 +58,27 @@ describe('趋势的合计与月均', () => {
     item({ kind: 'expense', valueCNY: 900, date: '2026-12-02' }),
   ], ['2026-10', '2026-11', '2026-12']);
   it('合计含未结束的当月；余额调整不计入支出、收入与结余', () => {
-    expect(trendTotals(series, '2026-12')).toMatchObject({ expense: 3900, income: 3000, net: -900 });
+    expect(trendTotals(series, '2026-12', '2026-10')).toMatchObject({ expense: 3900, income: 3000, net: -900 });
   });
   it('月均支出不含未结束的当月', () => {
-    expect(trendTotals(series, '2026-12')).toMatchObject({ avgExpense: 1500, fullMonths: 2 });
+    expect(trendTotals(series, '2026-12', '2026-10')).toMatchObject({ avgExpense: 1500, fullMonths: 2 });
   });
   it('当月之后的月份同样不进月均；没有已结束的月份时月均为空', () => {
-    expect(trendTotals(series, '2026-11')).toMatchObject({ avgExpense: 1000, fullMonths: 1 });
-    expect(trendTotals(series, '2026-10')).toMatchObject({ avgExpense: null, fullMonths: 0 });
+    expect(trendTotals(series, '2026-11', '2026-10')).toMatchObject({ avgExpense: 1000, fullMonths: 1 });
+    expect(trendTotals(series, '2026-10', '2026-10')).toMatchObject({ avgExpense: null, fullMonths: 0 });
+  });
+  it('账本中途开始：月均只从首笔交易所在的月份算起', () => {
+    // 范围 10–12 月，首笔交易在 11 月：已结束且已开始记账的只有 11 月
+    expect(trendTotals(series, '2026-12', '2026-11')).toMatchObject({ avgExpense: 2000, fullMonths: 1 });
+    // 首笔交易早于范围：范围内已结束的月份都算
+    expect(trendTotals(series, '2026-12', '2025-03')).toMatchObject({ avgExpense: 1500, fullMonths: 2 });
+  });
+  it('没有任何交易时月均为空', () => {
+    expect(trendTotals(series, '2026-12', null)).toMatchObject({ avgExpense: null, fullMonths: 0 });
   });
   it('月均四舍五入到分', () => {
     const s = summarizeByMonth([item({ kind: 'expense', valueCNY: 100, date: '2026-01-01' }), item({ kind: 'expense', valueCNY: 1, date: '2026-02-01' }), item({ kind: 'expense', valueCNY: 1, date: '2026-03-01' })], ['2026-01', '2026-02', '2026-03']);
-    expect(trendTotals(s, '2026-12').avgExpense).toBe(34);
+    expect(trendTotals(s, '2026-12', '2026-01').avgExpense).toBe(34);
   });
 });
 

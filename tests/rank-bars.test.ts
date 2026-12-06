@@ -75,15 +75,15 @@ describe('条形排行组件', () => {
     expect(html).toMatch(/data-rank-bar="food"[^>]*style="width:100%"/);
     expect(html).toMatch(/data-rank-bar="rent"[^>]*style="width:50%"/);
   });
-  it('很小的条最短也有 12px（不短于条高），零值不画条', () => {
+  it('很小的条最短也有 20px，不会看成圆点；零值不画条', () => {
     const items: RankItem[] = [
       { key: 'big', label: 'Big', value: 1_000_000 },
       { key: 'tiny', label: 'Tiny', value: 1 },
       { key: 'zero', label: 'Zero', value: 0 },
     ];
     const { html } = doc(render({ items, showPercent: false }));
-    expect(html).toMatch(/data-rank-bar="tiny"[^>]*class="[^"]*\bmin-w-3\b/);
-    expect(html).not.toMatch(/data-rank-bar="zero"[^>]*class="[^"]*\bmin-w-3\b/);
+    expect(html).toMatch(/data-rank-bar="tiny"[^>]*class="[^"]*\bmin-w-5\b/);
+    expect(html).not.toMatch(/data-rank-bar="zero"[^>]*class="[^"]*\bmin-w-5\b/);
   });
   it('可以不显示百分比列', () => {
     const { html } = doc(render({ items: CATS, showPercent: false }));
@@ -94,6 +94,13 @@ describe('条形排行组件', () => {
     const rows = (html: string) => html.match(/<span class="([^"]*)"><span data-rank-bar="rent"/)?.[1] ?? '';
     expect(rows(render({ items: CATS, showPercent: false }))).not.toMatch(/max-md:order-last/);
     expect(rows(render({ items: CATS }))).toMatch(/max-md:order-last/);
+  });
+  it('小号名称（月度明细用）：14px 常规字重；默认仍是 15px 中粗', () => {
+    const label = (html: string) => html.match(/<span class="([^"]*)">Rent<\/span>/)?.[1] ?? '';
+    const small = label(render({ items: CATS, showPercent: false, labelSize: 'sm' }));
+    expect(small).toMatch(/text-\[14px\]/);
+    expect(small).not.toMatch(/font-medium/);
+    expect(label(render({ items: CATS }))).toMatch(/text-\[15px\].*font-medium/);
   });
   it('有子项的行是带 aria-expanded 的按钮，默认收起、不渲染子项', () => {
     const d = doc(render({ items: CATS }));

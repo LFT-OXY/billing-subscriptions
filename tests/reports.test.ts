@@ -52,12 +52,13 @@ describe('月度趋势：近 12 个月', () => {
 });
 
 describe('月度趋势：自然年', () => {
-  it('某一年的 1–12 月；已过去的年份每个月都算已结束', () => {
+  it('某一年的 1–12 月；已过去的年份没有未结束的月份，月均从首笔交易所在月份算起', () => {
     const { L } = simpleLedger();
     const r = L.monthlyTrend(2025);
     expect(r.months.map((m) => m.month)).toEqual(['2025-01', '2025-02', '2025-03', '2025-04', '2025-05', '2025-06', '2025-07', '2025-08', '2025-09', '2025-10', '2025-11', '2025-12']);
     expect(r.months.some((m) => m.partial)).toBe(false);
-    expect(r.totals).toMatchObject({ expense: toMinor(100), avgExpense: Math.round(toMinor(100) / 12), fullMonths: 12 });
+    // 首笔交易在 2025-06：月均按 6–12 月共 7 个月平均，¥100 ÷ 7 = ¥14.29
+    expect(r.totals).toMatchObject({ expense: toMinor(100), avgExpense: 1429, fullMonths: 7 });
   });
   it('可选的年份从最早一笔交易所在年到今年，新的在前', () => {
     const { L } = simpleLedger();

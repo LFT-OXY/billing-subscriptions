@@ -32,12 +32,14 @@ export function rankBarWidths(values: number[]): number[] {
 
 const share = (v: number, of: number) => (of > 0 ? `${((v / of) * 100).toFixed(1)}%` : '—');
 
-export function RankBars({ items, currency = 'CNY', total, showPercent = true, defaultExpanded = [], className }: {
+export function RankBars({ items, currency = 'CNY', total, showPercent = true, labelSize = 'md', defaultExpanded = [], className }: {
   items: RankItem[];
   currency?: Currency;
   /** 百分比的分母，默认是各项之和 */
   total?: number;
   showPercent?: boolean;
+  /** 名称字号：md 为 15px 中粗（默认）；sm 为 14px 常规，用于月度明细这类次级排行 */
+  labelSize?: 'md' | 'sm';
   defaultExpanded?: string[];
   className?: string;
 }) {
@@ -57,8 +59,8 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, d
       : expandable ? 'grid-cols-[1rem_minmax(0,1fr)_auto] md:grid-cols-[1rem_minmax(0,7.5rem)_minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_auto]',
   );
   const barCell = cn(wrapNarrow && 'max-md:order-last', wrapNarrow && (expandable ? 'max-md:col-start-2 max-md:col-end-[-1]' : 'max-md:col-span-full'));
-  // 条最短 12px（不短于条高），否则会被画成竖着的小圆点；零值不画
-  const barCls = (v: number, tone: string) => cn('block h-full rounded-full', tone, widthOf(v) > 0 && 'min-w-3');
+  // 条最短 20px，否则很小的值会被画成圆点；零值不画
+  const barCls = (v: number, tone: string) => cn('block h-full rounded-full', tone, widthOf(v) > 0 && 'min-w-5');
   const nums = (v: number, of: number, sub?: boolean) => (
     <span className="num flex items-baseline justify-end gap-2.5 text-right">
       {showPercent && <span className="w-[3.25rem] text-[13px] text-text-2">{share(v, of)}</span>}
@@ -76,7 +78,7 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, d
         const content = (
           <>
             {expandable && (subs.length ? <ChevronDown className={cn('size-4 text-text-2 transition-transform duration-150', !isOpen && '-rotate-90')} aria-hidden /> : <span />)}
-            <span className="truncate text-[15px] font-medium text-text">{item.label}</span>
+            <span className={cn('truncate text-text', labelSize === 'sm' ? 'text-[14px]' : 'text-[15px] font-medium')}>{item.label}</span>
             <span className={cn(barCell, 'h-2.5')}><span data-rank-bar={item.key} className={barCls(item.value, 'bg-chart-expense')} style={{ width: `${widthOf(item.value)}%` }} /></span>
             {nums(item.value, sum)}
           </>

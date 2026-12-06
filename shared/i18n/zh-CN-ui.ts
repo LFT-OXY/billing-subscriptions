@@ -105,7 +105,7 @@ export const ui = {
     span: (fromY: number, fromM: number, toY: number, toM: number) => (fromY === toY ? `${fromY} 年 ${fromM} 月 – ${toM} 月` : `${fromY} 年 ${fromM} 月 – ${toY} 年 ${toM} 月`),
     rangeLabel: '时间范围', last12: '近 12 个月', year: (y: number) => `${y} 年`,
     trend: '月度收支', viewLabel: '显示方式', chart: '图表', table: '表格',
-    expense: '支出（已扣退款）', income: '收入', net: '结余', avgExpense: '月均支出', avgExcludes: (m: number) => `不含未结束的 ${m} 月`,
+    expense: '支出（已扣退款）', income: '收入', net: '结余', avgExpense: '月均支出', avgExcludes: (m: number) => `不含未结束的 ${m} 月`, avgBasis: (n: number) => `按 ${n} 个月平均`,
     legendExpense: '支出', legendIncome: '收入', clickHint: '点柱子查看该月明细',
     chartAria: '每月收入与支出柱状图，表格视图可读取全部数值',
     monthShort: (m: number) => `${m}月`, monthFull: (y: number, m: number) => `${y} 年 ${m} 月`, asOf: (d: number) => `截至 ${d} 日`, notEnded: '未结束',

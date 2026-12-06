@@ -1352,7 +1352,7 @@ export class LedgerService {
     const first = this.db.select({ d: sql<string | null>`min(${transactions.date})` }).from(transactions).where(eq(transactions.ledgerId, this.ledgerId)).get()?.d ?? null;
     const firstYear = first ? Math.min(Number(first.slice(0, 4)), thisYear) : thisYear;
     const years = Array.from({ length: thisYear - firstYear + 1 }, (_, i) => thisYear - i);
-    return { range, months: series, totals: trendTotals(series, current), asOf: today, years, empty: !first };
+    return { range, months: series, totals: trendTotals(series, current, first ? monthOf(first) : null), asOf: today, years, empty: !first };
   }
 
   // ───────────────────────── 提醒 ─────────────────────────

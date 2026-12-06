@@ -54,11 +54,14 @@ export function summarizeByMonth(items: StatItem[], months: string[]): MonthSumm
     };
   });
 }
-/** 趋势合计：支出（已扣退款）、收入、结余含未结束的当月；月均支出只算已结束的月份（早于 currentMonth） */
-export function trendTotals(series: Pick<MonthSummary, 'month' | 'expense' | 'income'>[], currentMonth: string) {
+/**
+ * 趋势合计：支出（已扣退款）、收入、结余含未结束的当月。
+ * 月均支出只算已结束的月份（早于 currentMonth），并从首笔交易所在的月份（firstMonth）算起；没有交易时为空。
+ */
+export function trendTotals(series: Pick<MonthSummary, 'month' | 'expense' | 'income'>[], currentMonth: string, firstMonth: string | null) {
   const expense = series.reduce((n, m) => n + m.expense, 0);
   const income = series.reduce((n, m) => n + m.income, 0);
-  const full = series.filter((m) => m.month < currentMonth);
+  const full = firstMonth == null ? [] : series.filter((m) => m.month < currentMonth && m.month >= firstMonth);
   const avgExpense = full.length ? Math.round(full.reduce((n, m) => n + m.expense, 0) / full.length) : null;
   return { expense, income, net: income - expense, avgExpense, fullMonths: full.length };
 }

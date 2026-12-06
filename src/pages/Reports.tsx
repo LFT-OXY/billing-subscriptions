@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { BarChart3, Download, Info, Table2 } from 'lucide-react';
 import { cn } from 'cn';
@@ -78,7 +78,8 @@ function TrendCard({ d, view, onView, selected, onSelect }: { d: Trend; view: 'c
         <Stat label={r.expense} value={d.totals.expense} />
         <Stat label={r.income} value={d.totals.income} />
         <Stat label={r.net} value={d.totals.net} />
-        <Stat label={r.avgExpense} value={d.totals.avgExpense} hint={partial ? r.avgExcludes(ymParts(partial.month)[1]) : undefined} />
+        <Stat label={r.avgExpense} value={d.totals.avgExpense}
+          hint={d.totals.fullMonths ? [r.avgBasis(d.totals.fullMonths), partial && r.avgExcludes(ymParts(partial.month)[1])].filter(Boolean).join(' · ') : undefined} />
       </dl>
       {view === 'chart' ? <TrendChart months={d.months} asOf={d.asOf} selected={selected} onSelect={onSelect} /> : <TrendTable months={d.months} selected={selected} onSelect={onSelect} />}
       <MonthDetail m={sel} asOf={d.asOf} />
@@ -180,9 +181,9 @@ function TrendChart({ months, asOf, selected, onSelect }: { months: Month[]; asO
             <div data-chart-tip className="pointer-events-none absolute top-0 w-[168px] rounded-[12px] bg-card px-3 py-2 text-[13px] shadow-pop hairline"
               style={{ left: Math.min(Math.max(pad.l + slot * hover! + slot / 2 - 84, 0), w - 168) }}>
               <p className="font-semibold">{monthTitle(tip.month)}{tip.partial && <span className="font-normal text-text-2"> · {r.asOf(Number(asOf.slice(8)))}</span>}</p>
-              <p className="num flex justify-between"><span className="text-text-2">{r.legendExpense}</span>{formatMoney(tip.expense)}</p>
-              <p className="num flex justify-between"><span className="text-text-2">{r.legendIncome}</span>{formatMoney(tip.income)}</p>
-              <p className="num flex justify-between"><span className="text-text-2">{r.net}</span>{formatMoney(tip.income - tip.expense)}</p>
+              <p className="flex justify-between"><span className="text-text-2">{r.legendExpense}</span><Money value={tip.expense} /></p>
+              <p className="flex justify-between"><span className="text-text-2">{r.legendIncome}</span><Money value={tip.income} /></p>
+              <p className="flex justify-between"><span className="text-text-2">{r.net}</span><Money value={tip.income - tip.expense} /></p>
             </div>
           )}
         </>}
@@ -198,7 +199,8 @@ function Bar({ x, y, w, h, fill }: { x: number; y: number; w: number; h: number;
   return <path d={`M${x},${y + h} V${y + rad} Q${x},${y} ${x + rad},${y} H${x + w - rad} Q${x + w},${y} ${x + w},${y + rad} V${y + h} Z`} fill={fill} />;
 }
 
-const dash = (v: number, show: string) => (v ? show : '—');
+/** 为零时显示破折号 */
+const dash = (v: number, show: ReactNode) => (v ? show : '—');
 
 function TrendTable({ months, selected, onSelect }: { months: Month[]; selected: string; onSelect: (ym: string) => void }) {
   const c = r.cols;
@@ -216,12 +218,12 @@ function TrendTable({ months, selected, onSelect }: { months: Month[]; selected:
                   {r.monthShort(ymParts(m.month)[1])}{m.partial && <span className="text-text-2"> · {r.notEnded}</span>}
                 </button>
               </th>
-              <td className="px-2 text-right">{formatMoney(m.expense)}</td>
-              <td className="px-2 text-right text-text-2">{formatMoney(m.subscription)}</td>
-              <td className="px-2 text-right text-text-2">{dash(m.refund, formatMoney(-m.refund))}</td>
-              <td className="px-2 text-right">{formatMoney(m.income)}</td>
-              <td className="px-2 text-right text-text-2">{dash(m.adjustment, formatMoney(m.adjustment, 'CNY', { sign: true }))}</td>
-              <td className="px-2 text-right font-medium">{formatMoney(m.income - m.expense)}</td>
+              <td className="px-2 text-right"><Money value={m.expense} /></td>
+              <td className="px-2 text-right text-text-2"><Money value={m.subscription} /></td>
+              <td className="px-2 text-right text-text-2">{dash(m.refund, <Money value={-m.refund} />)}</td>
+              <td className="px-2 text-right"><Money value={m.income} /></td>
+              <td className="px-2 text-right text-text-2">{dash(m.adjustment, <Money value={m.adjustment} sign />)}</td>
+              <td className="px-2 text-right font-medium"><Money value={m.income - m.expense} /></td>
             </tr>
           ))}
         </tbody>
@@ -243,21 +245,21 @@ function MonthDetail({ m, asOf }: { m: Month; asOf: string }) {
       <div>
         <h3 className="text-[17px] font-semibold">{monthTitle(m.month)}{m.partial && <span className="text-[14px] font-normal text-text-2"> · {r.asOf(Number(asOf.slice(8)))}</span>}</h3>
         <dl className="num mt-2 grid gap-1.5 text-[14px]">
-          <Row k={dt.expense} v={formatMoney(m.expense)} strong />
-          <Row k={dt.subscription} v={formatMoney(m.subscription)} />
-          <Row k={dt.refund} v={dash(m.refund, formatMoney(-m.refund))} />
-          <Row k={dt.income} v={formatMoney(m.income)} strong />
-          <Row k={dt.adjustment} v={dash(m.adjustment, formatMoney(m.adjustment, 'CNY', { sign: true }))} />
+          <Row k={dt.expense} v={<Money value={m.expense} />} strong />
+          <Row k={dt.subscription} v={<Money value={m.subscription} />} />
+          <Row k={dt.refund} v={dash(m.refund, <Money value={-m.refund} />)} />
+          <Row k={dt.income} v={<Money value={m.income} />} strong />
+          <Row k={dt.adjustment} v={dash(m.adjustment, <Money value={m.adjustment} sign />)} />
         </dl>
         {m.fxFallback && <p className="mt-2 flex items-center gap-1.5 text-[13px] text-warn-text"><Info className="size-3.5 shrink-0" aria-hidden />{dt.fxFallback}</p>}
       </div>
       <div className="min-w-0">
         <p className="mb-2 text-[14px] font-medium text-text-2">{dt.topCategories}</p>
-        {top.length ? <RankBars items={top} showPercent={false} /> : <p className="py-2 text-[14px] text-text-2">{dt.noExpense}</p>}
+        {top.length ? <RankBars items={top} showPercent={false} labelSize="sm" /> : <p className="py-2 text-[14px] text-text-2">{dt.noExpense}</p>}
       </div>
     </div>
   );
 }
-const Row = ({ k, v, strong }: { k: string; v: string; strong?: boolean }) => (
+const Row = ({ k, v, strong }: { k: string; v: ReactNode; strong?: boolean }) => (
   <div className="flex justify-between gap-3"><dt className="text-text-2">{k}</dt><dd className={cn(strong && 'font-semibold')}>{v}</dd></div>
 );
