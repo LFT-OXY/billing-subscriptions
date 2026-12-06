@@ -315,8 +315,8 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
               // 深色下选中底色淡一档：8% 时 13px 次要文字只有 4.48:1
               return (
                 <li key={m.id} data-merchant={m.name} className={cn('flex items-start gap-3 rounded-inner px-2 py-3', on ? 'bg-accent-c/8 dark:bg-accent-c/5' : 'border-b border-sep last:border-b-0')}>
-                  {/* 勾选框外包 44px 点击区，负外边距让勾选框仍在原位 */}
-                  <label className="-mx-3.5 -mt-2.5 -mb-3.5 grid size-11 shrink-0 cursor-pointer place-items-center">
+                  {/* 手机上勾选框外包 44px 点击区，负外边距让勾选框仍在原位 */}
+                  <label className="mt-1 grid shrink-0 cursor-pointer place-items-center max-md:-mx-3.5 max-md:-mt-2.5 max-md:-mb-3.5 max-md:size-11">
                     <input type="checkbox" checked={on} onChange={() => toggle(m.id)} aria-label={mt.pick(m.name)} className="size-4 accent-[var(--accent-c)]" />
                   </label>
                   <div className="min-w-0 flex-1">
@@ -326,13 +326,15 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
                         <span className="num text-[13px] text-text-2">{mt.meta(m.txCount, m.lastDate && mt.lastDate(m.lastDate, m.lastDate.slice(0, 4) === year))}</span>
                       </div>
                     )}
-                    <ul className="mt-1.5 flex flex-wrap items-center gap-1.5" aria-label={mt.aliasName}>
+                    {/* 手机上行距加到 10px，正好放下「×」上下各伸出的点击区，不压到下一行 */}
+                    <ul className="mt-1.5 flex flex-wrap items-center gap-1.5 max-md:gap-y-2.5" aria-label={mt.aliasName}>
                       {m.aliases.map((a) => (
                         <li key={a.id} className="inline-flex max-w-full items-center rounded-full bg-fill py-0.5 pr-0.5 pl-2 text-[13px]">
                           <span className="min-w-0 break-all">{a.alias}</span>
                           <button type="button" aria-label={mt.removeAlias(a.alias)} title={mt.removeAlias(a.alias)} disabled={removeAlias.isPending}
                             onClick={() => removeAlias.mutate({ id: m.id, aliasId: a.id })}
-                            className="ml-0.5 grid size-5 shrink-0 place-items-center rounded-full text-text-2 outline-none hover:bg-sep hover:text-text focus-visible:ring-3 focus-visible:ring-ring/50">
+                            // 手机上用伪元素把点击区补到 44px（左伸进别名文字、右不越过胶囊间距），胶囊大小不变
+                            className="relative ml-0.5 grid size-5 shrink-0 place-items-center rounded-full text-text-2 outline-none hover:bg-sep hover:text-text focus-visible:ring-3 focus-visible:ring-ring/50 max-md:after:absolute max-md:after:-inset-y-3 max-md:after:-right-1.5 max-md:after:-left-[18px] max-md:after:content-['']">
                             <X className="size-3" aria-hidden />
                           </button>
                         </li>
@@ -470,7 +472,7 @@ function SplitDialog({ m, onClose }: { m: Merchant | null; onClose: () => void }
           </label>
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={onClose}>{t.ui.common.cancel}</Button>
-            <Button type="submit" disabled={!aliasId || !value.trim() || split.isPending}><Split aria-hidden />{mt.splitDo}</Button>
+            <Button type="submit" disabled={!aliasId || !value.trim() || split.isPending || !!error}><Split aria-hidden />{mt.splitDo}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

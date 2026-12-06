@@ -210,6 +210,14 @@ test('统计：从顶部胶囊进入，「统计」高亮；点某月展开明�
   await expect(nav.getByRole('link', { name: '统计' })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('img', { name: /每月收入与支出柱状图/ })).toBeVisible();
   await expect(page.getByText('支出', { exact: true }).first()).toBeVisible();
+  // 未选中月份的柱子降透明度，横坐标文字不跟着变淡（否则浅色只有约 2.1:1）
+  // 页面切换有淡入，轮询到稳定
+  const tick = page.getByRole('img', { name: /每月收入与支出柱状图/ }).locator('text').filter({ hasText: /^1月$/ });
+  await expect.poll(() => tick.evaluate((el) => {
+    let o = 1;
+    for (let n: Element | null = el; n; n = n.parentElement) o *= Number(getComputedStyle(n).opacity);
+    return o;
+  })).toBe(1);
 
   // 盒马（买菜，属餐饮）记在 2026-12-05：选中 12 月，明细里出现「餐饮」
   await page.getByRole('button', { name: /^2026 年 12 月：/ }).click();
@@ -610,8 +618,12 @@ test('分类与商户：从商户拆出别名（看将迁走的笔数与手动�
   // 轻提示与字段报错同一刻出现，这里立刻数一次，不等它自己消失
   expect(await page.locator('div.fixed[aria-live="polite"]').getByText('已经有叫「饿了么」的商户，请换一个名字').count()).toBe(0);
   expect(await settledTop()).toBe(top);
+  // 有报错时「拆出」禁用（与移动、迁移弹窗没选好时一致）；改了名字报错清掉后恢复
+  await expect(dialog.getByRole('button', { name: '拆出' })).toBeDisabled();
 
   await dialog.getByLabel('新商户名称').fill('叮咚生鲜');
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: '拆出' })).toBeEnabled();
   await dialog.getByRole('button', { name: '拆出' }).click();
   await expect(page.getByText('已从「叮咚买菜」拆出「Dingdong」，新商户「叮咚生鲜」，1 笔交易已迁过去')).toBeVisible();
   await expect(dialog).toHaveCount(0);
@@ -880,6 +892,14 @@ test('手机：头像菜单进入「分类与商户」；分类与商户的「�
   await page.mouse.click(box.x + 3, box.y + box.height / 2);
   await expect(pick).toBeChecked();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // 别名胶囊里的「×」：胶囊不变大，按钮中心左、上、下 21px 处点到的仍是它（44px 点击区）
+  const removeBtn = page.locator('[data-merchant] button[aria-label^="删除别名"]').first();
+  const chip = (await removeBtn.locator('xpath=..').boundingBox())!;
+  expect(chip.height).toBeLessThanOrEqual(28);
+  const rb = (await removeBtn.boundingBox())!;
+  const [cx, cy] = [rb.x + rb.width / 2, rb.y + rb.height / 2];
+  const hits = await removeBtn.evaluate((btn, pts) => pts.map(([x, y]) => document.elementFromPoint(x, y)?.closest('button') === btn), [[cx - 21, cy], [cx, cy - 21], [cx, cy + 21]]);
+  expect(hits).toEqual([true, true, true]);
 
   await page.getByRole('button', { name: '账号菜单' }).last().click();
   await page.getByRole('menuitem', { name: '统计' }).click();

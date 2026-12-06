@@ -165,10 +165,13 @@ function TrendChart({ months, asOf, selected, onSelect }: { months: Month[]; asO
               const cx = pad.l + slot * i + slot / 2;
               const isSel = m.month === selected;
               return (
-                <g key={m.month} opacity={isSel || hover === i ? 1 : 0.55} className="transition-opacity duration-150">
-                  {isSel && <rect x={pad.l + slot * i + 2} y={pad.t} width={slot - 4} height={ih} rx={10} fill="var(--fill)" />}
-                  <Bar x={cx - bw - 1} y={y(m.expense)} w={bw} h={y(0) - y(m.expense)} fill="var(--chart-expense)" />
-                  <Bar x={cx + 1} y={y(m.income)} w={bw} h={y(0) - y(m.income)} fill="var(--chart-income)" />
+                <g key={m.month}>
+                  <g opacity={isSel || hover === i ? 1 : 0.55} className="transition-opacity duration-150">
+                    {isSel && <rect x={pad.l + slot * i + 2} y={pad.t} width={slot - 4} height={ih} rx={10} fill="var(--fill)" />}
+                    <Bar x={cx - bw - 1} y={y(m.expense)} w={bw} h={y(0) - y(m.expense)} fill="var(--chart-expense)" />
+                    <Bar x={cx + 1} y={y(m.income)} w={bw} h={y(0) - y(m.income)} fill="var(--chart-income)" />
+                  </g>
+                  {/* 月份文字不随柱子降透明度，否则对比度不足 4.5:1 */}
                   <text x={cx} y={h - 8} textAnchor="middle" className={cn('num text-[12px]', isSel ? 'fill-text font-semibold' : 'fill-text-2')}>
                     {narrow ? ymParts(m.month)[1] : r.monthShort(ymParts(m.month)[1])}
                   </text>
