@@ -122,7 +122,7 @@ export const ui = {
     },
     cost: {
       title: '订阅成本', sortLabel: '排序方式', monthly: '月均', yearly: '年均',
-      total: (n: number, yearly: boolean) => `${n} 个扣费中的订阅，${yearly ? '每年' : '每月'}合计`,
+      total: (n: number, yearly: boolean) => `${n} 个计入的订阅，${yearly ? '每年' : '每月'}合计`,
       perYear: (money: string) => `年 ${money}`, perMonth: (money: string) => `月 ${money}`,
       monthDay: (d: number) => `${d} 日`, yearDay: (m: number, d: number) => `${m} 月 ${d} 日`,
       fx: (cur: string, m: number, d: number) => `${cur} 按 ${m} 月 ${d} 日汇率估算`,

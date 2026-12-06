@@ -5,7 +5,8 @@ import { cn } from 'cn';
 import { Money } from '@/components/common';
 import type { Currency } from '@/lib/i18n';
 
-// 横向条形排行（design-system.md「数据图表」）：统计页的月度明细、分类占比、订阅成本共用。
+// 横向条形排行（design-system.md「数据图表」）：统计页的月度明细、分类占比用整个 RankBars；
+// 订阅成本的行要放图标、状态标签、勾选框，自己排版，只复用单根条 RankBar 与比例尺 rankBarWidths。
 // 单一系列，条只用支出色（系统蓝），子项用它 55% 透明度；文字与数值只用文字色令牌。
 
 export type RankItem = {
@@ -32,6 +33,18 @@ export function rankBarWidths(values: number[]): number[] {
   return values.map((v) => (v > 0 && max > 0 ? Math.max(MIN_VISIBLE, Math.round((v / max) * 1000) / 10) : 0));
 }
 
+/**
+ * 单根条：按 max 等比，填满父元素的高度；非零最短 20px（12px 在手机上看着像圆点），零值条长为 0。
+ * tone="sub" 为子项（主色 55% 透明度）；dim 为暂不计入的行（变淡）。
+ */
+export function RankBar({ id, value, max, tone = 'main', dim }: { id: string; value: number; max: number; tone?: 'main' | 'sub'; dim?: boolean }) {
+  const w = rankBarWidths([max, value])[1];
+  return (
+    <span data-rank-bar={id} className={cn('block h-full rounded-full transition-opacity duration-150', tone === 'sub' ? 'bg-chart-expense/55' : 'bg-chart-expense', w > 0 && 'min-w-5', dim && 'opacity-30')}
+      style={{ width: `${w}%` }} />
+  );
+}
+
 /** 占比保留 1 位小数；大于 0 但不到 0.1% 的写「<0.1%」，避免旁边画着条却写 0.0% */
 const share = (v: number, of: number) => {
   if (of <= 0) return '—';
@@ -56,7 +69,6 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, l
   const expandable = items.some((x) => x.children?.length);
   // 子项与大类共用同一把尺子（大类最大值），条长才可比
   const max = Math.max(0, ...items.map((x) => x.value));
-  const widthOf = (v: number) => rankBarWidths([max, v])[1];
   // 每行同一套列：[展开箭头] 名称 | 条 | 百分比 | 金额，保证跨行对齐；
   // 窄屏放不下四列，条换到名称下面一行，避免被挤成零宽；不显示百分比时三列放得下，窄屏也保持一行
   const wrapNarrow = showPercent;
@@ -66,8 +78,6 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, l
       : expandable ? 'grid-cols-[1rem_minmax(0,1fr)_auto] md:grid-cols-[1rem_minmax(0,7.5rem)_minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_auto]',
   );
   const barCell = cn(wrapNarrow && 'max-md:order-last', wrapNarrow && (expandable ? 'max-md:col-start-2 max-md:col-end-[-1]' : 'max-md:col-span-full'));
-  // 条最短 20px，否则很小的值会被画成圆点；零值不画
-  const barCls = (v: number, tone: string) => cn('block h-full rounded-full', tone, widthOf(v) > 0 && 'min-w-5');
   const nums = (v: number, of: number, sub?: boolean) => (
     <span className="num flex items-baseline justify-end gap-2.5 text-right">
       {showPercent && <span className="w-[3.25rem] text-[13px] text-text-2">{share(v, of)}</span>}
@@ -86,7 +96,7 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, l
           <>
             {expandable && (subs.length ? <ChevronDown className={cn('size-4 text-text-2 transition-transform duration-150', !isOpen && '-rotate-90')} aria-hidden /> : <span />)}
             <span className={cn('truncate text-text', labelSize === 'sm' ? 'text-[14px]' : 'text-[15px] font-medium')}>{item.label}</span>
-            <span className={cn(barCell, 'h-2.5')}><span data-rank-bar={item.key} className={barCls(item.value, 'bg-chart-expense')} style={{ width: `${widthOf(item.value)}%` }} /></span>
+            <span className={cn(barCell, 'h-2.5')}><RankBar id={item.key} value={item.value} max={max} /></span>
             {nums(item.value, sum)}
           </>
         );
@@ -116,7 +126,7 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, l
                     <>
                       {expandable && <span />}
                       <span className="truncate pl-2 text-[14px] text-text-2">{s.label}</span>
-                      <span className={cn(barCell, 'h-2')}><span data-rank-bar={s.key} className={barCls(s.value, 'bg-chart-expense/55')} style={{ width: `${widthOf(s.value)}%` }} /></span>
+                      <span className={cn(barCell, 'h-2')}><RankBar id={s.key} value={s.value} max={max} tone="sub" /></span>
                       {nums(s.value, item.value, true)}
                     </>
                   );

@@ -325,20 +325,20 @@ test('统计：订阅成本按月均 / 年均排序，勾选排除后合计重�
   const cost = page.locator('[data-subscription-cost]');
   await expect(cost.getByRole('heading', { name: '订阅成本' })).toBeVisible();
   // 前面的用例里退订的 iCloud 不计入
-  await expect(cost.getByText('2 个扣费中的订阅，每月合计')).toBeVisible();
+  await expect(cost.getByText('2 个计入的订阅，每月合计')).toBeVisible();
   await expect(cost.getByText('¥3,512.42')).toBeVisible();
   await expect(cost.locator('[data-cost-row]').first()).toContainText('成本房租');
   await expect(cost.locator('[data-cost-row]').first()).toContainText('年 ¥42,000.00');
 
   await cost.getByRole('radio', { name: '年均' }).click();
   await expect(page).toHaveURL(/cost=yearly/);
-  await expect(cost.getByText('2 个扣费中的订阅，每年合计')).toBeVisible();
+  await expect(cost.getByText('2 个计入的订阅，每年合计')).toBeVisible();
   await expect(cost.getByText('¥42,149.00')).toBeVisible();
   await expect(cost.locator('[data-cost-row]').first()).toContainText('月 ¥3,500.00');
 
   // 临时排除房租：合计只剩年付会员；全部计入后恢复
   await cost.getByRole('checkbox', { name: '计入合计：成本房租' }).uncheck();
-  await expect(cost.getByText('1 个扣费中的订阅，每年合计')).toBeVisible();
+  await expect(cost.getByText('1 个计入的订阅，每年合计')).toBeVisible();
   await expect(cost.getByText('¥149.00').first()).toBeVisible();
   await expect(cost.getByText('已排除 1 个')).toBeVisible();
   await cost.getByRole('button', { name: '全部计入' }).click();

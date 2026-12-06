@@ -7,7 +7,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { RankBars, rankBarWidths, type RankItem } from '@/components/RankBars';
+import { RankBar, RankBars, rankBarWidths, type RankItem } from '@/components/RankBars';
 
 const css = readFileSync(path.resolve(import.meta.dirname, '../src/index.css'), 'utf8');
 // 取某个选择器块里声明的变量值
@@ -145,5 +145,22 @@ describe('条形排行组件', () => {
     const { html } = doc(render({ items: CATS, defaultExpanded: ['food'] }));
     expect(html).not.toMatch(/text-chart-/);
     expect(html).toMatch(/text-text/);
+  });
+});
+
+describe('单根条 RankBar（订阅成本这类自己排版的行复用条形与比例尺）', () => {
+  const bar = (props: Parameters<typeof RankBar>[0]) => renderToStaticMarkup(createElement(RankBar, props));
+  it('按最大值等比，主色，非零最短 20px', () => {
+    expect(bar({ id: 'a', value: 50, max: 200 })).toMatch(/data-rank-bar="a"[^>]*class="[^"]*bg-chart-expense(?!\/)[^"]*\bmin-w-5\b[^"]*"[^>]*style="width:25%"/);
+  });
+  it('零值不画（条长 0、没有最短长度）', () => {
+    const html = bar({ id: 'z', value: 0, max: 200 });
+    expect(html).toMatch(/style="width:0%"/);
+    expect(html).not.toMatch(/min-w-5/);
+  });
+  it('子项用主色 55% 透明度；排除时变淡', () => {
+    expect(bar({ id: 's', value: 10, max: 20, tone: 'sub' })).toMatch(/bg-chart-expense\/55/);
+    expect(bar({ id: 'd', value: 10, max: 20, dim: true })).toMatch(/\bopacity-30\b/);
+    expect(bar({ id: 'n', value: 10, max: 20 })).not.toMatch(/opacity-30/);
   });
 });

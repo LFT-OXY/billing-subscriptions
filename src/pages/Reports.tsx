@@ -5,7 +5,7 @@ import { cn } from 'cn';
 import { buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardTitle, EmptyState, ErrorState, Money, PageHeader, Segmented, SkeletonRows, StatusTag, SubIcon } from '@/components/common';
-import { RankBars, rankBarWidths, type RankItem } from '@/components/RankBars';
+import { RankBar, RankBars, type RankItem } from '@/components/RankBars';
 import { formatMoney, t } from '@/lib/i18n';
 import { useCategoryShare, useSubscriptionCosts, useTrend } from '@/lib/queries';
 import type { CategoryShare, SubscriptionCost, SubscriptionCosts, Trend } from '@/lib/types';
@@ -370,7 +370,8 @@ function CostBody({ d, sort, excluded, onToggle, onIncludeAll }: { d: Subscripti
   const counted = items.filter((x) => x[key] != null && !excluded.has(x.id));
   const total = counted.reduce((n, x) => n + x[key]!, 0);
   const off = items.filter((x) => !x.missingRate && excluded.has(x.id)).length;
-  const widths = rankBarWidths(items.map((x) => x[key] ?? 0));
+  // 条形共用一把尺子（最大值），排除某行时比例不变
+  const max = Math.max(0, ...items.map((x) => x[key] ?? 0));
   return (
     <>
       <div className="mb-3 flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
@@ -383,7 +384,7 @@ function CostBody({ d, sort, excluded, onToggle, onIncludeAll }: { d: Subscripti
         )}
       </div>
       <ul className="grid gap-0.5">
-        {items.map((x, i) => <CostRow key={x.id} x={x} sort={sort} width={widths[i]} included={!excluded.has(x.id)} onToggle={() => onToggle(x.id)} />)}
+        {items.map((x) => <CostRow key={x.id} x={x} sort={sort} max={max} included={!excluded.has(x.id)} onToggle={() => onToggle(x.id)} />)}
       </ul>
     </>
   );
@@ -398,7 +399,7 @@ function cycleText(x: SubscriptionCost) {
   return label;
 }
 
-function CostRow({ x, sort, width, included, onToggle }: { x: SubscriptionCost; sort: CostSort; width: number; included: boolean; onToggle: () => void }) {
+function CostRow({ x, sort, max, included, onToggle }: { x: SubscriptionCost; sort: CostSort; max: number; included: boolean; onToggle: () => void }) {
   const c = r.cost;
   const value = x[COST_KEY[sort]];
   const other = sort === 'yearly' ? x.monthlyCNY : x.yearlyCNY;
@@ -422,7 +423,7 @@ function CostRow({ x, sort, width, included, onToggle }: { x: SubscriptionCost; 
           </span>
           {value != null && (
             <span className="mt-1 block h-2">
-              <span data-rank-bar={x.id} className={cn('block h-full rounded-full bg-chart-expense transition-opacity duration-150', width > 0 && 'min-w-5', dim && 'opacity-30')} style={{ width: `${width}%` }} />
+              <RankBar id={x.id} value={value} max={max} dim={dim} />
             </span>
           )}
           <span className="num mt-0.5 block text-[13px] text-text-2">
