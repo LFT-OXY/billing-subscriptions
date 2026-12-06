@@ -1,0 +1,254 @@
+// 分类完整管理（工单 12-06-billing-p2-reports #05）：调整顺序、移动子分类、迁移并删除。服务层用内存 SQLite，接口层用临时库。
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { toMinor } from '../shared/money.ts';
+import { openDatabase } from '../server/db/index.ts';
+import { createApp } from '../server/http/app.ts';
+import { RuleError } from '../server/services/errors.ts';
+import { createTestEnv } from './fixtures/env.ts';
+
+function setup() {
+  const env = createTestEnv('2026-12-05');
+  const L = env.ledger;
+  const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
+  const id = (k: string) => L.categoryIdByKey(k)!;
+  const names = (parentId: string | null, kind: 'expense' | 'income' = 'expense') =>
+    L.listCategories().filter((c) => c.parentId === parentId && c.kind === kind).map((c) => c.name);
+  const rejection = (fn: () => unknown) => {
+    try {
+      fn();
+    } catch (e) {
+      if (e instanceof RuleError) return { status: e.status, message: e.message };
+      throw e;
+    }
+    return null;
+  };
+  const spend = (categoryId: string, amount = 20, merchantName = '星巴克') =>
+    L.addTransaction({ kind: 'expense', amount: toMinor(amount), accountId: card, date: '2026-12-02', merchantName, categoryId }).data!;
+  const subOn = (categoryId: string) =>
+    L.addSubscription({ name: '咖啡月卡', amount: toMinor(30), currency: 'CNY', accountId: card, startDate: '2026-12-20', cycle: { unit: 'month', every: 1 }, categoryId }).data!;
+  // 确认草稿时把分类改成 categoryId，学到「面包房 → categoryId」的规则；生成的交易改到别的分类，不占交易引用
+  const ruleOn = (categoryId: string, elsewhere: string) => {
+    L.addMerchant({ name: '面包房' });
+    const d = L.submitTransactionDraft('ai', { kind: 'expense', date: '2026-12-03', amount: toMinor(12), accountId: card, merchantName: '面包房' }).data!;
+    expect(L.confirmDraft(d.id, { categoryId }).ok).toBe(true);
+    const tx = L.listTransactions({}).find((x) => x.merchantName === '面包房')!;
+    L.editTransaction(tx.id, { categoryId: elsewhere }, tx.version);
+  };
+  const rulesOf = () => L.exportAll().data.categoryRules.map((r) => r.categoryId);
+  return { env, L, card, id, names, rejection, spend, subOn, ruleOn, rulesOf };
+}
+
+describe('分类顺序：同层级内调整并持久化', () => {
+  it('调整大类顺序后，分类列表（各处下拉的数据源）按新顺序返回', () => {
+    const { L, id, names } = setup();
+    const order = ['insurance', 'food', 'digital', 'transport', 'shopping', 'housing'].map(id);
+    expect(L.reorderCategories(order).ok).toBe(true);
+    expect(names(null)).toEqual(['保险', '餐饮', '数字订阅', '交通', '购物', '居住']);
+  });
+  it('调整同一大类下子分类的顺序，其他大类的子分类顺序不变', () => {
+    const { L, id, names } = setup();
+    expect(L.reorderCategories(['food-dining', 'food-coffee', 'food-delivery', 'food-grocery'].map(id)).ok).toBe(true);
+    expect(names(id('food'))).toEqual(['正餐', '咖啡茶饮', '外卖', '买菜']);
+    expect(names(id('transport'))).toEqual(['地铁公交', '打车', '单车']);
+  });
+  it('调整顺序后新建的子分类排在同层最后', () => {
+    const { L, id, names } = setup();
+    L.reorderCategories(['food-dining', 'food-coffee', 'food-delivery', 'food-grocery'].map(id));
+    L.addCategory({ name: '烘焙', parentId: id('food') });
+    expect(names(id('food'))).toEqual(['正餐', '咖啡茶饮', '外卖', '买菜', '烘焙']);
+  });
+  it('混入不同层级、不同收支类型、或少了同层分类时被拒绝，顺序不变', () => {
+    const { L, id, names, rejection } = setup();
+    const before = names(null);
+    expect(rejection(() => L.reorderCategories(['food', 'transport', 'shopping', 'housing', 'digital', 'insurance', 'food-coffee'].map(id)))?.status).toBe(422);
+    expect(rejection(() => L.reorderCategories(['food', 'transport', 'shopping', 'housing', 'digital', 'insurance', 'income'].map(id)))?.status).toBe(422);
+    expect(rejection(() => L.reorderCategories(['transport', 'food'].map(id)))?.status).toBe(422);
+    expect(names(null)).toEqual(before);
+  });
+});
+
+describe('移动子分类：只能移到同收支类型的大类', () => {
+  it('子分类移到另一个大类后排在该大类最后，它的交易按新大类统计', () => {
+    const { L, id, names, spend } = setup();
+    spend(id('food-coffee'), 30);
+    spend(id('food-dining'), 70);
+    expect(L.moveCategory(id('food-coffee'), id('transport')).ok).toBe(true);
+    expect(names(id('transport'))).toEqual(['地铁公交', '打车', '单车', '咖啡茶饮']);
+    expect(names(id('food'))).not.toContain('咖啡茶饮');
+    const share = L.categoryShare('2026-12-01', '2026-12-31', 'expense').categories;
+    expect(share.find((c) => c.id === id('transport'))).toMatchObject({ value: toMinor(30), children: [{ id: id('food-coffee'), name: '咖啡茶饮', value: toMinor(30) }] });
+    expect(share.find((c) => c.id === id('food'))?.value).toBe(toMinor(70));
+  });
+  it('大类不能变成子类，子类不能变成大类，不能移到子分类下或收入大类下；被拒后位置不变', () => {
+    const { L, id, rejection } = setup();
+    const parentOf = (k: string) => L.listCategories().find((c) => c.id === id(k))!.parentId;
+    expect(rejection(() => L.moveCategory(id('insurance'), id('food')))?.status).toBe(422);
+    expect(rejection(() => L.moveCategory(id('food-coffee'), null))?.status).toBe(422);
+    expect(rejection(() => L.moveCategory(id('food-coffee'), id('transport-taxi')))?.status).toBe(422);
+    expect(rejection(() => L.moveCategory(id('food-coffee'), id('income')))?.status).toBe(422);
+    expect([parentOf('insurance'), parentOf('food-coffee')]).toEqual([null, id('food')]);
+  });
+});
+
+describe('删除分类：没在用直接删，在用时先迁到目标分类', () => {
+  it('没有交易、订阅、规则在用的分类直接删除', () => {
+    const { L, id } = setup();
+    expect(L.deleteCategory(id('food-grocery')).ok).toBe(true);
+    expect(L.listCategories().map((c) => c.id)).not.toContain(id('food-grocery'));
+  });
+  it('有交易、订阅或规则在用且没给目标时，返回各类数量，什么都不改', () => {
+    const { L, id, spend, subOn, ruleOn, rulesOf } = setup();
+    const cat = id('food-coffee');
+    spend(cat);
+    spend(cat, 25, '瑞幸');
+    subOn(cat);
+    ruleOn(cat, id('food-dining'));
+    const r = L.deleteCategory(cat);
+    expect(r.ok).toBe(false);
+    expect(r.data).toEqual({ usage: { transactions: 2, subscriptions: 1, rules: 1 } });
+    expect(r.message).toBe('分类「咖啡茶饮」还有 2 条交易、1 个订阅、1 条规则在用，请选一个分类把它们迁过去再删除');
+    expect(L.listCategories().map((c) => c.id)).toContain(cat);
+    expect(rulesOf()).toEqual([cat]);
+  });
+  it('给了目标时，交易、订阅、商户默认分类、规则、待确认草稿都改指目标，然后删除', () => {
+    const { L, card, id, spend, subOn, ruleOn, rulesOf } = setup();
+    const cat = id('food-coffee');
+    const target = id('food-dining');
+    const tx = spend(cat);
+    const sub = subOn(cat);
+    ruleOn(cat, id('food-grocery'));
+    L.addMerchant({ name: '咖啡馆', categoryId: cat });
+    const draft = L.submitTransactionDraft('ai', { kind: 'expense', date: '2026-12-04', amount: toMinor(18), accountId: card, merchantName: '路边咖啡', categoryId: cat }).data!.id;
+    const proposal = L.proposeModify('ai', spend(id('food-grocery'), 9, '菜场').id, { categoryId: cat }, '').data!.id;
+    const r = L.deleteCategory(cat, target);
+    expect(r.ok).toBe(true);
+    expect(L.listCategories().map((c) => c.id)).not.toContain(cat);
+    expect(L.getTransaction(tx.id)!.categoryId).toBe(target);
+    expect(L.listSubscriptions().find((s) => s.id === sub.id)!.categoryId).toBe(target);
+    expect(L.listMerchants().find((m) => m.name === '咖啡馆')!.categoryId).toBe(target);
+    expect(rulesOf()).toEqual([target]);
+    const drafts = L.listDrafts();
+    expect(drafts.find((d) => d.id === draft)!.payload.categoryId).toBe(target);
+    expect((drafts.find((d) => d.id === proposal)!.payload.after as { categoryId: string }).categoryId).toBe(target);
+  });
+  it('目标跨收支类型、是自己、或是自己的子分类时被拒绝，什么都不改', () => {
+    const { L, id, spend, rejection } = setup();
+    const tx = spend(id('food-coffee'));
+    expect(rejection(() => L.deleteCategory(id('food-coffee'), id('income-salary')))?.status).toBe(422);
+    expect(rejection(() => L.deleteCategory(id('food-coffee'), id('food-coffee')))?.status).toBe(422);
+    expect(rejection(() => L.deleteCategory(id('food'), id('food-coffee')))?.status).toBe(422);
+    expect(L.getTransaction(tx.id)!.categoryId).toBe(id('food-coffee'));
+    expect(L.listCategories().map((c) => c.id)).toEqual(expect.arrayContaining([id('food'), id('food-coffee')]));
+  });
+  it('有子分类的大类不能删除，提示先移走或删除子分类', () => {
+    const { L, id, rejection } = setup();
+    expect(rejection(() => L.deleteCategory(id('housing'), id('food')))).toEqual({ status: 422, message: '「居住」下还有 2 个子分类，先把它们移到别的大类或删除' });
+    expect(rejection(() => L.deleteCategory(id('housing')))?.status).toBe(422);
+  });
+  it('往返：迁移并删除后导出的备份能在空账号恢复，交易、订阅、规则的分类与导出前一致', () => {
+    const { env, L, id, spend, subOn, ruleOn } = setup();
+    const cat = id('food-coffee');
+    spend(cat);
+    subOn(cat);
+    ruleOn(cat, id('food-grocery'));
+    expect(L.deleteCategory(cat, id('food-dining')).ok).toBe(true);
+    const target = createTestEnv('2026-12-05', { db: env.db, username: 'bob' }).ledger;
+    expect(target.restoreAll(L.exportAll()).ok).toBe(true);
+    const view = (X: typeof L) => {
+      const name = new Map(X.listCategories().map((c) => [c.id, c.name]));
+      return {
+        tx: X.listTransactions({}).map((x) => [x.merchantName, x.categoryLabel]).sort(),
+        subs: X.listSubscriptions().map((s) => [s.name, name.get(s.categoryId!)]),
+        rules: X.exportAll().data.categoryRules.map((r) => name.get(r.categoryId as string)),
+      };
+    };
+    expect(view(L)).toEqual({ tx: [['星巴克', '餐饮 / 正餐'], ['面包房', '餐饮 / 买菜']], subs: [['咖啡月卡', '正餐']], rules: ['正餐'] });
+    expect(view(target)).toEqual(view(L));
+  });
+});
+
+describe('分类接口：只作用于自己的账本', () => {
+  async function server() {
+    const dir = mkdtempSync(path.join(tmpdir(), 'bs-cat-'));
+    const app = createApp({ db: openDatabase(':memory:'), config: { dataDir: dir, trustProxy: false, cookieSecure: 'auto', maxUploadBytes: 1024 * 1024 }, now: () => new Date('2026-12-05T02:00:00Z') });
+    const client = () => {
+      let cookie = '';
+      const req = async (method: string, url: string, body?: unknown) => {
+        const h: Record<string, string> = { origin: 'http://localhost', 'content-type': 'application/json' };
+        if (cookie) h.cookie = cookie;
+        const res = await app.request(url, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+        const set = res.headers.get('set-cookie');
+        if (set) cookie = set.split(';')[0];
+        return { status: res.status, data: (await res.json()) as any };
+      };
+      return { get: (u: string) => req('GET', u), post: (u: string, b: unknown = {}) => req('POST', u, b), put: (u: string, b: unknown = {}) => req('PUT', u, b), del: (u: string) => req('DELETE', u) };
+    };
+    const admin = client();
+    await admin.post('/api/setup', { username: 'admin', password: 'admin password 123' });
+    const user = async (name: string) => {
+      await admin.post('/api/admin/users', { username: name, password: `${name} password 123`, role: 'user' });
+      const c = client();
+      await c.post('/api/auth/login', { username: name, password: `${name} password 123` });
+      return c;
+    };
+    return { dir, user };
+  }
+  it('列表带每个分类的交易、订阅、规则数量；B 改不动、移不动、删不了 A 的分类，也不能把 A 的分类当迁移目标', async () => {
+    const s = await server();
+    try {
+      const a = await s.user('alice');
+      const b = await s.user('bob');
+      const catsOf = async (c: typeof a) => (await c.get('/api/categories')).data.items as { id: string; name: string; parentId: string | null; usage: { transactions: number } }[];
+      const aCats = await catsOf(a);
+      const coffee = aCats.find((c) => c.name === '咖啡茶饮')!;
+      const dining = aCats.find((c) => c.name === '正餐')!;
+      const transport = aCats.find((c) => c.name === '交通')!;
+      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 10000 })).data.data;
+      expect((await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '咖啡', categoryId: coffee.id })).status).toBe(200);
+      expect((await catsOf(a)).find((c) => c.id === coffee.id)!.usage).toEqual({ transactions: 1, subscriptions: 0, rules: 0 });
+
+      expect((await b.put(`/api/categories/${coffee.id}`, { name: '改掉' })).status).toBe(404);
+      expect((await b.post(`/api/categories/${coffee.id}/move`, { parentId: transport.id })).status).toBe(404);
+      expect((await b.post('/api/categories/reorder', { ids: aCats.filter((c) => !c.parentId && c.name !== '收入').map((c) => c.id) })).status).toBe(404);
+      expect((await b.del(`/api/categories/${coffee.id}`)).status).toBe(404);
+      const bDining = (await catsOf(b)).find((c) => c.name === '正餐')!;
+      const bCoffee = (await catsOf(b)).find((c) => c.name === '咖啡茶饮')!;
+      expect((await b.del(`/api/categories/${bCoffee.id}?targetId=${dining.id}`)).status).toBe(404);
+      expect((await catsOf(b)).map((c) => c.id)).toContain(bCoffee.id);
+      expect(bDining.id).not.toBe(dining.id);
+
+      // A 自己：在用且没给目标返回 409 与数量；给目标后删除
+      const r = await a.del(`/api/categories/${coffee.id}`);
+      expect(r.status).toBe(409);
+      expect(r.data.data).toEqual({ usage: { transactions: 1, subscriptions: 0, rules: 0 } });
+      expect((await a.del(`/api/categories/${coffee.id}?targetId=${dining.id}`)).status).toBe(200);
+      expect((await a.get('/api/transactions')).data.items[0].categoryId).toBe(dining.id);
+      expect((await catsOf(a)).find((c) => c.name === '咖啡茶饮')).toBeUndefined();
+      expect((await catsOf(b)).find((c) => c.name === '咖啡茶饮')).toBeDefined();
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+  it('调整顺序与移动子分类的接口照常可用', async () => {
+    const s = await server();
+    try {
+      const a = await s.user('alice');
+      const cats = (await a.get('/api/categories')).data.items as { id: string; name: string; parentId: string | null; kind: string }[];
+      const tops = cats.filter((c) => !c.parentId && c.kind === 'expense');
+      const reversed = [...tops].reverse();
+      expect((await a.post('/api/categories/reorder', { ids: reversed.map((c) => c.id) })).status).toBe(200);
+      const after = (await a.get('/api/categories')).data.items as typeof cats;
+      expect(after.filter((c) => !c.parentId && c.kind === 'expense').map((c) => c.name)).toEqual(reversed.map((c) => c.name));
+      const coffee = cats.find((c) => c.name === '咖啡茶饮')!;
+      const transport = cats.find((c) => c.name === '交通')!;
+      expect((await a.post(`/api/categories/${coffee.id}/move`, { parentId: transport.id })).status).toBe(200);
+      expect(((await a.get('/api/categories')).data.items as typeof cats).find((c) => c.id === coffee.id)!.parentId).toBe(transport.id);
+      expect((await a.post('/api/categories/reorder', { ids: 'x' })).status).toBe(422);
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+});

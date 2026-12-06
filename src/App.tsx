@@ -8,6 +8,7 @@ import { QuickAddProvider } from '@/components/QuickAdd';
 import { SkeletonRows } from '@/components/common';
 import { Accounts } from '@/pages/Accounts';
 import { Invite, Login, Setup } from '@/pages/Auth';
+import { Catalog } from '@/pages/Catalog';
 import { Drafts } from '@/pages/Drafts';
 import { Import } from '@/pages/Import';
 import { Onboarding } from '@/pages/Onboarding';
@@ -64,6 +65,7 @@ export function App() {
             <Route path="/drafts" element={<Drafts />} />
             <Route path="/transactions" element={<Transactions />} />
             <Route path="/reports" element={<Reports />} />
+            <Route path="/catalog" element={<Catalog />} />
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/import" element={<Import />} />
             <Route path="/settings" element={<Settings />} />

@@ -187,6 +187,15 @@ export class LedgerService {
     if (!c) return null;
     return c.parentId ? (map.get(c.parentId) ?? c) : c;
   }
+  private getCategory(id: string) {
+    return this.db.select().from(categories).where(and(eq(categories.id, id), eq(categories.ledgerId, this.ledgerId))).get();
+  }
+  /** 同层（同一大类下，或同收支类型的大类之间）排在最后的位置 */
+  private nextSort(parentId: string | null, kind: 'expense' | 'income') {
+    const max = this.db.select({ m: sql<number | null>`max(${categories.sort})` }).from(categories)
+      .where(and(eq(categories.ledgerId, this.ledgerId), parentId ? eq(categories.parentId, parentId) : and(isNull(categories.parentId), eq(categories.kind, kind)))).get()?.m;
+    return (max ?? -1) + 1;
+  }
   addCategory(input: { name: string; parentId?: string | null; kind?: 'expense' | 'income' }): Result<{ id: string }> {
     return this.atomic(() => {
       const name = input.name?.trim() || rule(t.rule.nameRequired, 'name');
@@ -197,7 +206,7 @@ export class LedgerService {
         kind = p.kind;
       }
       const id = randomUUID();
-      this.db.insert(categories).values({ id, ledgerId: this.ledgerId, name, parentId: input.parentId ?? null, kind, sort: 1000 + Date.now() % 100000 }).run();
+      this.db.insert(categories).values({ id, ledgerId: this.ledgerId, name, parentId: input.parentId ?? null, kind, sort: this.nextSort(input.parentId ?? null, kind) }).run();
       return { ok: true, message: t.result.done, data: { id } };
     });
   }
@@ -207,18 +216,85 @@ export class LedgerService {
     if (!res.changes) notFound(t.rule.categoryNotFound);
     return { ok: true, message: t.result.done };
   }
-  deleteCategory(id: string): Result {
+  /** 每个分类直接挂着的交易、订阅、规则数量（大类不含子分类的） */
+  private categoryUsage() {
+    const count = (table: typeof transactions | typeof subscriptions | typeof categoryRules, col: SQLiteColumn) =>
+      new Map(this.db.select({ id: col, n: sql<number>`count(*)` }).from(table).where(eq(table.ledgerId, this.ledgerId)).groupBy(col).all().map((r) => [r.id as string, r.n]));
+    const tx = count(transactions, transactions.categoryId);
+    const subs = count(subscriptions, subscriptions.categoryId);
+    const rules = count(categoryRules, categoryRules.categoryId);
+    return (id: string) => ({ transactions: tx.get(id) ?? 0, subscriptions: subs.get(id) ?? 0, rules: rules.get(id) ?? 0 });
+  }
+  listCategoriesWithUsage() {
+    const usage = this.categoryUsage();
+    return this.listCategories().map((c) => ({ ...c, usage: usage(c.id) }));
+  }
+  /** 同一层级内按给定顺序写入排序；必须正好是这一层的全部分类 */
+  reorderCategories(ids: string[]): Result {
     return this.atomic(() => {
-      const cat = this.db.select().from(categories).where(and(eq(categories.id, id), eq(categories.ledgerId, this.ledgerId))).get() ?? notFound(t.rule.categoryNotFound);
-      // 数据库里指向分类的列全部在这里处理：交易、子分类、订阅还在用就拒绝；商户、分类规则是确认草稿时生成的默认值，没有修改入口，随删除清理
-      const count = (table: typeof transactions | typeof categories | typeof subscriptions, col: SQLiteColumn) =>
-        this.db.select({ n: sql<number>`count(*)` }).from(table).where(and(eq(table.ledgerId, this.ledgerId), eq(col, id))).get()!.n;
-      const refs = { transactions: count(transactions, transactions.categoryId), children: count(categories, categories.parentId), subscriptions: count(subscriptions, subscriptions.categoryId) };
-      if (refs.transactions || refs.children || refs.subscriptions) rule(t.rule.categoryInUse(cat.name, refs));
-      this.db.update(merchants).set({ categoryId: null }).where(and(eq(merchants.ledgerId, this.ledgerId), eq(merchants.categoryId, id))).run();
-      this.db.delete(categoryRules).where(and(eq(categoryRules.ledgerId, this.ledgerId), eq(categoryRules.categoryId, id))).run();
-      this.db.delete(categories).where(and(eq(categories.id, cat.id), eq(categories.ledgerId, this.ledgerId))).run();
+      if (!Array.isArray(ids) || !ids.length || ids.some((x) => typeof x !== 'string')) rule(t.rule.categoryReorderScope, 'ids');
+      const all = this.listCategories();
+      const byId = new Map(all.map((c) => [c.id, c]));
+      const first = byId.get(ids[0]) ?? notFound(t.rule.categoryNotFound);
+      for (const x of ids) if (!byId.has(x)) notFound(t.rule.categoryNotFound);
+      const siblings = all.filter((c) => c.parentId === first.parentId && (first.parentId || c.kind === first.kind));
+      const same = new Set(ids);
+      if (same.size !== ids.length || same.size !== siblings.length || siblings.some((c) => !same.has(c.id))) rule(t.rule.categoryReorderScope, 'ids');
+      ids.forEach((x, i) => this.db.update(categories).set({ sort: i }).where(and(eq(categories.id, x), eq(categories.ledgerId, this.ledgerId))).run());
       return { ok: true, message: t.result.done };
+    });
+  }
+  /** 把子分类移到同收支类型的另一个大类下，排在最后 */
+  moveCategory(id: string, parentId: string | null): Result {
+    return this.atomic(() => {
+      const cat = this.getCategory(id) ?? notFound(t.rule.categoryNotFound);
+      if (!cat.parentId) rule(t.rule.categoryMoveOnlyChild, 'parentId');
+      if (typeof parentId !== 'string' || !parentId) rule(t.rule.categoryMoveOnlyChild, 'parentId');
+      const parent = this.getCategory(parentId as string) ?? notFound(t.rule.categoryNotFound);
+      if (parent.parentId) rule(t.rule.categoryDepth, 'parentId');
+      if (parent.kind !== cat.kind) rule(t.rule.categoryMoveTarget, 'parentId');
+      if (parent.id !== cat.parentId) {
+        this.db.update(categories).set({ parentId: parent.id, sort: this.nextSort(parent.id, parent.kind) }).where(and(eq(categories.id, cat.id), eq(categories.ledgerId, this.ledgerId))).run();
+      }
+      return { ok: true, message: t.result.categoryMoved(cat.name, parent.name) };
+    });
+  }
+  /**
+   * 删除分类。有子分类时拒绝；有交易、订阅或规则在用而没给目标时不删，返回 ok:false 与各类数量（在任何写入之前）。
+   * 给了目标时在同一事务里把交易、订阅、商户默认分类、规则、待确认草稿改指目标再删除；没给目标时商户默认分类清空、草稿里的分类置空。
+   */
+  deleteCategory(id: string, targetId?: string | null): Result<{ usage: { transactions: number; subscriptions: number; rules: number } }> {
+    return this.atomic(() => {
+      const cat = this.getCategory(id) ?? notFound(t.rule.categoryNotFound);
+      const target = targetId ? (this.getCategory(targetId) ?? notFound(t.rule.categoryNotFound)) : null;
+      if (target) {
+        if (target.id === cat.id || target.parentId === cat.id) rule(t.rule.categoryTargetSelf, 'targetId');
+        if (target.kind !== cat.kind) rule(t.rule.categoryTargetKind, 'targetId');
+      }
+      const children = this.db.select({ n: sql<number>`count(*)` }).from(categories).where(and(eq(categories.ledgerId, this.ledgerId), eq(categories.parentId, cat.id))).get()!.n;
+      if (children) rule(t.rule.categoryHasChildren(cat.name, children));
+      const usage = this.categoryUsage()(cat.id);
+      if (!target && (usage.transactions || usage.subscriptions || usage.rules)) return { ok: false, message: t.rule.categoryInUse(cat.name, usage), data: { usage } };
+      const to = target?.id ?? null;
+      const mine = (col: SQLiteColumn, table: typeof transactions | typeof subscriptions | typeof merchants | typeof categoryRules) => and(eq(table.ledgerId, this.ledgerId), eq(col, cat.id));
+      if (to) {
+        // 交易、订阅带版本号：被迁移也算一次修改，旧表单再提交会得到 409
+        this.db.update(transactions).set({ categoryId: to, version: sql`${transactions.version} + 1`, updatedAt: nowIso() }).where(mine(transactions.categoryId, transactions)).run();
+        this.db.update(subscriptions).set({ categoryId: to, version: sql`${subscriptions.version} + 1` }).where(mine(subscriptions.categoryId, subscriptions)).run();
+        this.db.update(categoryRules).set({ categoryId: to }).where(mine(categoryRules.categoryId, categoryRules)).run();
+      }
+      this.db.update(merchants).set({ categoryId: to }).where(mine(merchants.categoryId, merchants)).run();
+      // 待确认草稿：交易 / 订阅草稿的 categoryId，修改提议的 after.categoryId
+      for (const d of this.pendingDrafts()) {
+        const p = d.payload as { categoryId?: string | null; after?: Record<string, unknown> };
+        const hitSelf = p.categoryId === cat.id;
+        const hitAfter = p.after?.categoryId === cat.id;
+        if (!hitSelf && !hitAfter) continue;
+        const payload = { ...p, ...(hitSelf ? { categoryId: to } : {}), ...(hitAfter ? { after: { ...p.after, categoryId: to } } : {}) };
+        this.db.update(drafts).set({ payload }).where(and(eq(drafts.id, d.id), eq(drafts.ledgerId, this.ledgerId))).run();
+      }
+      this.db.delete(categories).where(and(eq(categories.id, cat.id), eq(categories.ledgerId, this.ledgerId))).run();
+      return { ok: true, message: target ? t.result.categoryMigrated(cat.name, this.categoryPath(target.id)) : t.result.categoryDeleted(cat.name) };
     });
   }
 

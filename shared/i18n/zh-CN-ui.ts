@@ -1,6 +1,6 @@
 // 界面文字（zh-CN）。组件里不直接写中文，一律从这里取。
 export const ui = {
-  nav: { overview: '总览', subscriptions: '订阅', drafts: '草稿箱', transactions: '交易', reports: '统计', accounts: '账户', import: '导入账单', settings: '设置', reminders: '提醒', logout: '退出登录', quickAdd: '记一笔', search: '搜索', searchPlaceholder: '搜索商户或备注', menu: '账号菜单', main: '主导航' },
+  nav: { overview: '总览', subscriptions: '订阅', drafts: '草稿箱', transactions: '交易', reports: '统计', catalog: '分类与商户', accounts: '账户', import: '导入账单', settings: '设置', reminders: '提醒', logout: '退出登录', quickAdd: '记一笔', search: '搜索', searchPlaceholder: '搜索商户或备注', menu: '账号菜单', main: '主导航' },
   common: {
     save: '保存', cancel: '取消', close: '关闭', confirm: '确认', delete: '删除', edit: '编辑', back: '返回', retry: '重试', loading: '加载中', all: '全部', none: '无',
     optional: '选填', required: '必填', more: '更多', done: '完成', skip: '跳过', next: '下一步', add: '添加', remove: '移除', reset: '清除筛选', apply: '应用',
@@ -92,7 +92,7 @@ export const ui = {
     totp: '两步验证（TOTP）', totpOn: '已开启', totpOff: '未开启', totpSetup: '开启两步验证', totpScan: '在验证器 App 里添加这个密钥，或打开下面的链接：', totpCode: '输入 App 里显示的 6 位验证码', totpEnable: '验证并开启', totpDisable: '关闭两步验证',
     data: '数据', exportJson: '导出全部数据（JSON）', exportJsonHint: '账户、交易、订阅及各期、草稿、规则和设置，可在空账号里原样恢复', exportCsv: '导出交易（CSV）', restore: '从 JSON 恢复', restoreHint: '只能恢复到没有账户、交易和订阅的空账号', restoreTitle: '从这个文件恢复？', restoreBody: '会把文件里的全部数据写入当前账号。',
     fx: '汇率', fxLead: '每天自动拉取 USD、JPY 对人民币；可手动覆盖某一天', fxToday: (d: string) => `${d} 使用的汇率`, fxFrom: (d: string) => `来自 ${d}`, fxManual: '手动', fxOverride: '手动覆盖', fxDate: '日期', fxRate: '1 外币 = ? 人民币', fxNone: '还没有汇率数据',
-    categories: '分类', categoriesLead: '内置常用两级分类，可以改名、增删', addCategory: '添加分类', addSub: '添加子分类', deleteCategoryTitle: (n: string) => `删除分类「${n}」？`, deleteCategoryBody: '还有交易、子分类或订阅在用的分类不能删除；商户和分类规则里的这个分类会一起清除。', deleteRateTitle: '删除这条手动汇率？', deleteRateBody: '删除后这一天改用自动拉取的汇率。', rename: '改名', newCategory: '新分类',
+    categories: '分类与商户', categoriesLead: '两级分类、商户和「商户 → 分类」规则在单独的页面管理', openCatalog: '打开', deleteRateTitle: '删除这条手动汇率？', deleteRateBody: '删除后这一天改用自动拉取的汇率。',
     later: '后续版本', notify: '通知渠道（Telegram、Bark）', mcp: 'AI 助手接入（MCP）',
     admin: '管理', users: '账号', usersLead: '管理员只能看到账号信息，看不到任何人的账本内容', addUser: '直接创建账号', role: '角色', roles: { admin: '管理员', user: '成员' } as Record<string, string>,
     statusActive: '正常', statusDisabled: '已停用', disable: '停用', enable: '启用', deleteUser: '删除', deleteUserTitle: '删除这个账号？', deleteUserBody: '账号和它的整个账本都会删除，不能恢复。', lastLogin: '上次登录', never: '从未', you: '你',
@@ -131,6 +131,21 @@ export const ui = {
       empty: '没有扣费中的订阅', note: '取消勾选可临时不计入合计；年付订阅按 12 个月平摊；已退订、已到期的不计入。',
     },
     basis: '统计口径：转账不计入收支；退款冲减原支出；余额调整单列，不计入收支；外币按交易日汇率折合人民币，用了替代日期汇率的月份在明细里标注。',
+  },
+  catalog: {
+    title: '分类与商户', subtitle: '分类、商户和「商户 → 分类」规则决定导入和记账时自动选哪个分类', tabsLabel: '管理内容',
+    tabs: { categories: '分类', merchants: '商户', rules: '规则' } as Record<string, string>,
+    laterTitle: (what: string) => `${what}管理`, laterLead: '这部分在后续版本提供。',
+    tree: '两级分类', kindLabel: '收支', expense: '支出分类', income: '收入分类',
+    lead: '拖动左侧手柄或用「更多操作」调整顺序；子分类可以移到别的大类。删除还在使用的分类时，先把它的交易、订阅和规则迁到另一个分类。',
+    meta: (children: number, count: number) => `${children} 个子分类 · ${count} 笔`, count: (n: number) => `${n} 笔`,
+    addSub: '子分类', addTop: '新建大类', newName: '分类名称', more: (n: string) => `「${n}」的更多操作`, toggle: (n: string) => `展开或收起「${n}」`, drag: (n: string) => `拖动调整「${n}」的顺序`,
+    rename: '改名', moveUp: '上移', moveDown: '下移', moveTo: '移到其他大类…', del: '删除…', empty: '还没有分类', emptyLead: '新建一个大类，再在它下面添加子分类。',
+    moveTitle: (n: string) => `把「${n}」移到`, moveField: '目标大类', move: '移动', movePick: '选择大类',
+    deleteTitle: (n: string) => `删除「${n}」？`, deleteBody: '没有交易、订阅或规则在用这个分类，删除后不能恢复。',
+    migrateTitle: (n: string) => `删除「${n}」`,
+    migrateBody: (u: { transactions: number; subscriptions: number; rules: number }) => `这个分类还在使用：${u.transactions} 笔交易、${u.subscriptions} 个订阅、${u.rules} 条规则。删除前把它们迁到另一个分类，商户的默认分类和待确认的草稿也会一起改过去。`,
+    migrateTo: '迁到', migratePick: '选择分类', migrate: '迁移并删除',
   },
   reminders: { title: '提醒', empty: '没有新的提醒', markAll: '全部标为已读', unread: (n: number) => `${n} 条未读` },
 };

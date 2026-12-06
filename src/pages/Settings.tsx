@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, Download, KeyRound, Pencil, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { Link } from 'react-router';
+import { ChevronRight, Copy, Download, KeyRound, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -8,8 +9,8 @@ import { Card, CardTitle, ConfirmDialog, Field, PageHeader, Segmented, Select, S
 import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
-import { useCategories, useLedgerAction, useMe } from '@/lib/queries';
-import type { Category, Me } from '@/lib/types';
+import { useLedgerAction, useMe } from '@/lib/queries';
+import type { Me } from '@/lib/types';
 
 const st = t.ui.settings;
 const TIMEZONES = ['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Tokyo', 'Asia/Singapore', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Australia/Sydney', 'UTC'];
@@ -50,7 +51,7 @@ export function Settings() {
         </div>
         <div className="grid gap-5">
           <Fx />
-          <Categories />
+          <CatalogEntry />
           <Card>
             <Row label={st.notify}><StatusTag tone="neutral" label={st.later} /></Row>
             <Row label={st.mcp}><StatusTag tone="neutral" label={st.later} /></Row>
@@ -202,61 +203,13 @@ function Fx() {
   );
 }
 
-function Categories() {
-  const q = useCategories();
-  const [editing, setEditing] = useState<{ id?: string; parentId?: string | null; name: string; kind?: 'expense' | 'income' } | null>(null);
-  const [kind, setKind] = useState<'expense' | 'income'>('expense');
-  const save = useLedgerAction(() => (editing?.id ? api.put<Result>(`/api/categories/${editing.id}`, { name: editing.name }) : api.post<Result>('/api/categories', { name: editing!.name, parentId: editing!.parentId ?? null, kind })), { onDone: () => setEditing(null) });
-  const [delCat, setDelCat] = useState<Category | null>(null);
-  const del = useLedgerAction((id: string) => api.del<Result>(`/api/categories/${id}`), { onDone: () => setDelCat(null) });
-  const list = (q.data?.items ?? []).filter((c) => c.kind === kind);
-  const parents = list.filter((c) => !c.parentId);
-  const editor = (c: Partial<Category> & { parentId?: string | null }) =>
-    editing && editing.id === c.id && editing.parentId === (c.id ? editing.parentId : c.parentId) ? (
-      <form className="flex flex-1 gap-2" onSubmit={(e) => { e.preventDefault(); save.mutate(undefined); }}>
-        <Input autoFocus className="h-9" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} aria-label={st.newCategory} />
-        <Button size="sm" type="submit" disabled={!editing.name.trim()}>{t.ui.common.save}</Button>
-        <Button size="sm" type="button" variant="secondary" onClick={() => setEditing(null)}>{t.ui.common.cancel}</Button>
-      </form>
-    ) : null;
+/** 分类管理已迁到「分类与商户」页，这里只留入口 */
+function CatalogEntry() {
   return (
     <Card>
-      <CardTitle extra={<Segmented label={st.categories} value={kind} onChange={setKind} options={[{ value: 'expense', label: t.kind.expense }, { value: 'income', label: t.kind.income }]} />}>{st.categories}</CardTitle>
-      <p className="mb-2 text-[14px] text-text-2">{st.categoriesLead}</p>
-      <ul className="max-h-[420px] overflow-y-auto">
-        {parents.map((p) => (
-          <li key={p.id} className="border-t border-sep py-2 first:border-t-0">
-            <div className="flex items-center gap-2">
-              {editor({ id: p.id, parentId: editing?.parentId }) ?? (
-                <>
-                  <span className="flex-1 font-semibold">{p.name}</span>
-                  <Button size="icon-sm" variant="ghost" aria-label={st.rename} onClick={() => setEditing({ id: p.id, name: p.name })}><Pencil aria-hidden /></Button>
-                  <Button size="icon-sm" variant="ghost" aria-label={st.addSub} onClick={() => setEditing({ parentId: p.id, name: '' })}><Plus aria-hidden /></Button>
-                  <Button size="icon-sm" variant="ghost" aria-label={t.ui.common.delete} onClick={() => setDelCat(p)}><Trash2 aria-hidden /></Button>
-                </>
-              )}
-            </div>
-            <ul className="mt-1 ml-4 grid gap-0.5">
-              {list.filter((c) => c.parentId === p.id).map((c) => (
-                <li key={c.id} className="flex items-center gap-2 text-[15px]">
-                  {editor({ id: c.id, parentId: editing?.parentId }) ?? (
-                    <>
-                      <span className="flex-1 text-text-2">{c.name}</span>
-                      <Button size="icon-sm" variant="ghost" aria-label={st.rename} onClick={() => setEditing({ id: c.id, name: c.name })}><Pencil aria-hidden /></Button>
-                      <Button size="icon-sm" variant="ghost" aria-label={t.ui.common.delete} onClick={() => setDelCat(c)}><Trash2 aria-hidden /></Button>
-                    </>
-                  )}
-                </li>
-              ))}
-              {editing && !editing.id && editing.parentId === p.id && <li className="flex">{editor({ parentId: p.id })}</li>}
-            </ul>
-          </li>
-        ))}
-      </ul>
-      {editing && !editing.id && editing.parentId == null ? <div className="mt-2 flex">{editor({ parentId: null })}</div> : (
-        <Button variant="secondary" size="sm" className="mt-3" onClick={() => setEditing({ parentId: null, name: '' })}><Plus aria-hidden />{st.addCategory}</Button>
-      )}
-      <ConfirmDialog open={!!delCat} onOpenChange={(o) => !o && setDelCat(null)} title={st.deleteCategoryTitle(delCat?.name ?? '')} body={st.deleteCategoryBody} confirmLabel={t.ui.common.delete} onConfirm={() => delCat && del.mutate(delCat.id)} />
+      <Row label={st.categories} hint={st.categoriesLead}>
+        <Link to="/catalog?tab=categories" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>{st.openCatalog}<ChevronRight aria-hidden /></Link>
+      </Row>
     </Card>
   );
 }

@@ -71,7 +71,8 @@ export interface Overview {
   today: string; upcoming: PeriodView[]; upcomingTotal: number; attention: PeriodView[]; recentChecks: PeriodView[]; drafts: { summary: DraftSummary; counts: DraftCounts };
   month: MonthSummary; accounts: Account[]; netWorth: number; subscriptionCount: number; costs: { count: number; monthlyCNY: number; yearlyCNY: number }; unreadReminders: number; empty: boolean;
 }
-export interface Category { id: string; name: string; parentId: string | null; kind: 'expense' | 'income'; sort: number; builtinKey: string | null }
+export interface CategoryUsage { transactions: number; subscriptions: number; rules: number }
+export interface Category { id: string; name: string; parentId: string | null; kind: 'expense' | 'income'; sort: number; builtinKey: string | null; usage: CategoryUsage }
 export interface Merchant { id: string; name: string; categoryId: string | null; aliases: string[] }
 export interface Batch {
   id: string; platform: string; format: string; fileName: string; rowCount: number; draftCount: number; skippedClosed: number; skippedDuplicate: number; needsManual: number;

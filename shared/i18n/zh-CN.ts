@@ -105,15 +105,21 @@ export const zhCN = {
     trialAmountInvalid: '试用价格不能小于 0',
     repaymentDayRange: '还款日要在 1–28 之间',
     categoryNotFound: '分类不存在',
-    categoryInUse: (name: string, refs: { transactions: number; children: number; subscriptions: number }) => {
+    categoryInUse: (name: string, usage: { transactions: number; subscriptions: number; rules: number }) => {
       const parts = [
-        refs.transactions && `${refs.transactions} 条交易`,
-        refs.children && `${refs.children} 个子分类`,
-        refs.subscriptions && `${refs.subscriptions} 个订阅`,
+        usage.transactions && `${usage.transactions} 条交易`,
+        usage.subscriptions && `${usage.subscriptions} 个订阅`,
+        usage.rules && `${usage.rules} 条规则`,
       ].filter(Boolean);
-      return `分类「${name}」还被 ${parts.join('、')}使用，不能删除`;
+      return `分类「${name}」还有 ${parts.join('、')}在用，请选一个分类把它们迁过去再删除`;
     },
+    categoryHasChildren: (name: string, n: number) => `「${name}」下还有 ${n} 个子分类，先把它们移到别的大类或删除`,
+    categoryTargetSelf: '不能迁到要删除的分类自己或它的子分类',
+    categoryTargetKind: '只能迁到同为支出或同为收入的分类',
     categoryDepth: '只支持两级分类',
+    categoryReorderScope: '只能在同一层级、同一收支类型内调整顺序，并且要包含这一层的全部分类',
+    categoryMoveOnlyChild: '只有子分类可以移到别的大类；大类不能变成子分类',
+    categoryMoveTarget: '只能移到同为支出或同为收入的大类下',
     restoreNeedsEmpty: '只能在空账本里恢复：请先确认这个账号里没有账户、交易和订阅',
     restoreInvalid: '文件不是本应用导出的数据，或已损坏',
     uploadTooLarge: '文件太大（上限 10 MB）',
@@ -137,6 +143,9 @@ export const zhCN = {
     refundLinked: (date: string) => `，已关联 ${date} 的原支出`,
     learned: (merchant: string, cat: string) => `，并记住「${merchant}」以后归为「${cat}」`,
     merchantCreated: (m: string) => `，已新建商户「${m}」`,
+    categoryMigrated: (name: string, target: string) => `已删除「${name}」，它的交易、订阅和规则已迁到「${target}」`,
+    categoryDeleted: (name: string) => `已删除「${name}」`,
+    categoryMoved: (name: string, parent: string) => `已把「${name}」移到「${parent}」`,
     confirmAll: (ok: number, left: number) => `批量确认 ${ok} 条${left ? `；${left} 条有问题要单独处理，仍在草稿箱` : ''}`,
     discarded: (title: string) => `已丢弃：${title}`,
     dupDiscarded: (title: string) => `已丢弃重复的一条：${title}`,

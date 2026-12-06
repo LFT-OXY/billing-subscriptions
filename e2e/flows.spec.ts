@@ -1,4 +1,4 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理
 import iconv from 'iconv-lite';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -348,4 +348,81 @@ test('统计：订阅成本按月均 / 年均排序，勾选排除后合计重�
   await cost.getByRole('link', { name: /成本年付会员/ }).click();
   await expect(page).toHaveURL(/\/subscriptions\/[\w-]+$/);
   await expect(page.getByRole('heading', { name: '成本年付会员' })).toBeVisible();
+});
+
+test('分类与商户：头像菜单进入，标签写进地址刷新不丢；新建、改名、调整顺序（记一笔下拉跟着变）、迁移并删除在用分类、直接删除没用的分类', async ({ page }) => {
+  await login(page);
+  await page.goto('/settings');
+  await expect(page.getByRole('link', { name: '打开' })).toHaveAttribute('href', '/catalog?tab=categories');
+  await page.getByRole('button', { name: '账号菜单' }).first().click();
+  await page.getByRole('menuitem', { name: '分类与商户' }).click();
+  await expect(page).toHaveURL(/\/catalog$/);
+  await expect(page.getByRole('heading', { name: '分类与商户', level: 1 })).toBeVisible();
+  const tabs = page.getByRole('radiogroup', { name: '管理内容' });
+  await tabs.getByRole('radio', { name: '商户' }).click();
+  await expect(page).toHaveURL(/tab=merchants/);
+  await page.reload();
+  await expect(tabs.getByRole('radio', { name: '商户' })).toHaveAttribute('aria-checked', 'true');
+  await tabs.getByRole('radio', { name: '分类' }).click();
+  await expect(page).toHaveURL(/tab=categories/);
+
+  const tree = page.locator('[data-category-tree]');
+  const topOrder = () => tree.locator(':scope > li[data-category]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.category));
+  const row = (name: string) => page.locator(`[data-category="${name}"]`).locator('[data-cat-row]').first();
+  const menuOf = async (name: string, item: string) => {
+    await page.getByRole('button', { name: `「${name}」的更多操作` }).click();
+    await page.getByRole('menuitem', { name: item }).click();
+  };
+  // 新建大类与子分类
+  await page.getByRole('button', { name: '新建大类' }).click();
+  await page.getByLabel('分类名称').fill('宠物');
+  await page.getByRole('button', { name: '保存' }).click();
+  await expect.poll(topOrder).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '保险', '宠物']);
+  await row('宠物').getByRole('button', { name: '子分类' }).click();
+  await page.getByLabel('分类名称').fill('猫粮');
+  await page.getByRole('button', { name: '保存' }).click();
+  await expect(page.locator('[data-category="猫粮"]')).toBeVisible();
+  // 改名
+  await menuOf('猫粮', '改名');
+  await page.getByLabel('分类名称').fill('猫粮罐头');
+  await page.getByRole('button', { name: '保存' }).click();
+  await expect(page.locator('[data-category="猫粮罐头"]')).toContainText('0 笔');
+  // 调整顺序：上移后刷新仍在，记一笔的分类下拉按新顺序
+  await menuOf('宠物', '上移');
+  await expect.poll(topOrder).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '宠物', '保险']);
+  await page.reload();
+  await expect.poll(topOrder).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '宠物', '保险']);
+  await page.getByRole('button', { name: '记一笔' }).first().click();
+  const groups = await page.getByRole('dialog').getByLabel('分类').locator('optgroup').evaluateAll((els) => els.map((e) => (e as HTMLOptGroupElement).label));
+  expect(groups.slice(0, 7)).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '宠物', '保险']);
+  await page.keyboard.press('Escape');
+
+  // 在用的分类：要求选目标，迁移后删除
+  const cats = (await (await page.request.get('/api/categories')).json()).items as { id: string; name: string }[];
+  const acc = ((await (await page.request.get('/api/accounts')).json()).items as { id: string; currency: string }[]).find((a) => a.currency === 'CNY')!;
+  const food = cats.find((c) => c.name === '猫粮罐头')!.id;
+  const pet = cats.find((c) => c.name === '宠物')!.id;
+  const tx = (await (await page.request.post('/api/transactions', { data: { kind: 'expense', amount: 4500, accountId: acc.id, merchantName: '宠物店', categoryId: food } })).json()).data;
+  await page.reload();
+  await expect(page.locator('[data-category="猫粮罐头"]')).toContainText('1 笔');
+  await menuOf('猫粮罐头', '删除…');
+  const dialog = page.locator('[data-migrate-dialog]');
+  await expect(dialog.getByText('这个分类还在使用：1 笔交易、0 个订阅、0 条规则')).toBeVisible();
+  const confirm = dialog.getByRole('button', { name: '迁移并删除' });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel('迁到').selectOption(pet);
+  await confirm.click();
+  await expect(page.getByText('已删除「猫粮罐头」，它的交易、订阅和规则已迁到「宠物」')).toBeVisible();
+  await expect(page.locator('[data-category="猫粮罐头"]')).toHaveCount(0);
+  expect((await (await page.request.get(`/api/transactions/${tx.id}`)).json()).categoryId).toBe(pet);
+  await expect(page.locator('[data-category="宠物"]')).toContainText('0 个子分类 · 1 笔');
+
+  // 没人用的分类：二次确认后直接删除
+  await page.getByRole('button', { name: '新建大类' }).click();
+  await page.getByLabel('分类名称').fill('临时');
+  await page.getByRole('button', { name: '保存' }).click();
+  await menuOf('临时', '删除…');
+  await page.getByRole('alertdialog').getByRole('button', { name: '删除' }).click();
+  await expect(page.getByText('已删除「临时」')).toBeVisible();
+  await expect.poll(topOrder).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '宠物', '保险']);
 });

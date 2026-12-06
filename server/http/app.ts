@@ -303,10 +303,16 @@ export function createApp(deps: AppDeps) {
   });
   authed.post('/transactions/:id/undo-auto-post', (c) => c.json(L(c).undoAutoPost(c.req.param('id'))));
 
-  authed.get('/categories', (c) => c.json({ items: L(c).listCategories() }));
+  authed.get('/categories', (c) => c.json({ items: L(c).listCategoriesWithUsage() }));
   authed.post('/categories', async (c) => c.json(L(c).addCategory(await body(c))));
+  authed.post('/categories/reorder', async (c) => c.json(L(c).reorderCategories((await body<{ ids: string[] }>(c)).ids)));
   authed.put('/categories/:id', async (c) => c.json(L(c).renameCategory(c.req.param('id'), String((await body<{ name: unknown }>(c)).name ?? ''))));
-  authed.delete('/categories/:id', (c) => c.json(L(c).deleteCategory(c.req.param('id'))));
+  authed.post('/categories/:id/move', async (c) => c.json(L(c).moveCategory(c.req.param('id'), (await body<{ parentId: string | null }>(c)).parentId)));
+  authed.delete('/categories/:id', (c) => {
+    // 在用而没给迁移目标：409，带交易、订阅、规则数量，界面据此要求选目标
+    const r = L(c).deleteCategory(c.req.param('id'), c.req.query('targetId') || null);
+    return c.json(r, r.ok ? 200 : 409);
+  });
   authed.get('/merchants', (c) => c.json({ items: L(c).listMerchants() }));
 
   const uploadLimit = bodyLimit({ maxSize: config.maxUploadBytes, onError: (c) => c.json({ error: { message: t.rule.uploadTooLarge } }, 413) });

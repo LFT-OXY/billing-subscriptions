@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import { motion } from 'motion/react';
-import { BarChart3, Bell, CalendarCheck, Download, Inbox, LayoutGrid, List, LogOut, Plus, Repeat, Search, Settings, Wallet, X } from 'lucide-react';
+import { BarChart3, Bell, CalendarCheck, Download, Inbox, LayoutGrid, List, LogOut, Plus, Repeat, Search, Settings, Tags, Wallet, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -20,7 +20,7 @@ const TABS = [
   { to: '/reports', key: 'reports', label: n.reports, icon: BarChart3 },
 ] as const;
 const PAGE_NAMES: [RegExp, string][] = [
-  [/^\/subscriptions/, n.subscriptions], [/^\/drafts/, n.drafts], [/^\/transactions/, n.transactions], [/^\/reports/, n.reports], [/^\/accounts/, n.accounts], [/^\/import/, n.import], [/^\/settings/, n.settings], [/^\/$/, n.overview],
+  [/^\/subscriptions/, n.subscriptions], [/^\/drafts/, n.drafts], [/^\/transactions/, n.transactions], [/^\/reports/, n.reports], [/^\/catalog/, n.catalog], [/^\/accounts/, n.accounts], [/^\/import/, n.import], [/^\/settings/, n.settings], [/^\/$/, n.overview],
 ];
 const activeTab = (path: string) => (path === '/' ? 'overview' : TABS.find((x) => x.to !== '/' && path.startsWith(x.to))?.key ?? null);
 
@@ -98,6 +98,7 @@ function AvatarMenu({ username, onLogout }: { username: string; onLogout: () => 
         <DropdownMenuItem onClick={() => navigate('/import')}><Download aria-hidden />{n.import}</DropdownMenuItem>
         {/* 手机底部标签栏只放 4 项，「统计」从这里进；桌面在顶部胶囊里 */}
         <DropdownMenuItem className="md:hidden" onClick={() => navigate('/reports')}><BarChart3 aria-hidden />{n.reports}</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => navigate('/catalog')}><Tags aria-hidden />{n.catalog}</DropdownMenuItem>
         <DropdownMenuItem onClick={() => navigate('/settings')}><Settings aria-hidden />{n.settings}</DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={onLogout}><LogOut aria-hidden />{n.logout}</DropdownMenuItem>

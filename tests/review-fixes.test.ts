@@ -464,7 +464,7 @@ describe('确认修改提议走与直接修改相同的校验', () => {
   });
 });
 
-describe('删除分类：还在用就拒绝，删除后导出的备份能恢复', () => {
+describe('删除分类：还在用就要求先选迁移目标，删除后导出的备份能恢复', () => {
   const setup = () => {
     const env = createTestEnv('2026-12-05');
     const L = env.ledger;
@@ -494,39 +494,43 @@ describe('删除分类：还在用就拒绝，删除后导出的备份能恢复'
     return { env, L, card, cat, other, catIds, rejection, subOn, ruleOn, rulesOf };
   };
 
-  it('被交易使用的分类删除被拒绝（422），提示写明分类名和交易数量，分类还在', () => {
-    const { L, card, cat, catIds, rejection } = setup();
+  // P2 工单 05 起「在用即拒绝」改为「先选目标迁移」：在用且没给目标时不删，返回 ok:false 与各类数量（不再抛 422）
+  it('被交易使用的分类没给目标时不删，提示写明分类名和交易数量，分类还在', () => {
+    const { L, card, cat, catIds } = setup();
     L.addTransaction({ kind: 'expense', amount: toMinor(20), accountId: card, merchantName: '星巴克', categoryId: cat });
     L.addTransaction({ kind: 'expense', amount: toMinor(25), accountId: card, merchantName: '瑞幸', categoryId: cat });
-    expect(rejection(cat)).toEqual({ status: 422, message: '分类「咖啡」还被 2 条交易使用，不能删除' });
+    expect(L.deleteCategory(cat)).toMatchObject({ ok: false, message: '分类「咖啡」还有 2 条交易在用，请选一个分类把它们迁过去再删除' });
     expect(catIds()).toContain(cat);
   });
-  it('有子分类的分类删除被拒绝，提示写明子分类数量', () => {
+  it('有子分类的分类删除被拒绝（422），提示写明子分类数量', () => {
     const { L, cat, rejection } = setup();
     L.addCategory({ name: '手冲', parentId: cat });
-    expect(rejection(cat)).toEqual({ status: 422, message: '分类「咖啡」还被 1 个子分类使用，不能删除' });
+    expect(rejection(cat)).toEqual({ status: 422, message: '「咖啡」下还有 1 个子分类，先把它们移到别的大类或删除' });
   });
-  it('被订阅使用的分类删除被拒绝，提示写明订阅数量', () => {
-    const { cat, rejection, subOn } = setup();
+  it('被订阅使用的分类没给目标时不删，提示写明订阅数量', () => {
+    const { L, cat, subOn } = setup();
     subOn(cat);
-    expect(rejection(cat)).toEqual({ status: 422, message: '分类「咖啡」还被 1 个订阅使用，不能删除' });
+    expect(L.deleteCategory(cat)).toMatchObject({ ok: false, message: '分类「咖啡」还有 1 个订阅在用，请选一个分类把它们迁过去再删除' });
   });
   it('同时被几类记录使用时，提示逐类列出数量', () => {
-    const { L, card, cat, rejection, subOn } = setup();
+    const { L, card, cat, subOn, ruleOn } = setup();
     L.addTransaction({ kind: 'expense', amount: toMinor(20), accountId: card, merchantName: '星巴克', categoryId: cat });
-    L.addCategory({ name: '手冲', parentId: cat });
     subOn(cat);
-    expect(rejection(cat)).toEqual({ status: 422, message: '分类「咖啡」还被 1 条交易、1 个子分类、1 个订阅使用，不能删除' });
+    ruleOn(cat);
+    expect(L.deleteCategory(cat)).toMatchObject({ ok: false, message: '分类「咖啡」还有 1 条交易、1 个订阅、1 条规则在用，请选一个分类把它们迁过去再删除' });
   });
-  it('只被商户和分类规则使用的分类可以删除：商户的分类清空，指向它的规则删除', () => {
+  it('只被商户默认分类使用的分类直接删除：商户的分类清空；被分类规则使用时要先选迁移目标', () => {
     const { L, cat, catIds, ruleOn, rulesOf } = setup();
     L.addMerchant({ name: '咖啡馆', categoryId: cat });
     ruleOn(cat);
     expect(rulesOf(L)).toEqual([cat]);
-    expect(L.deleteCategory(cat).ok).toBe(true);
-    expect(catIds()).not.toContain(cat);
-    expect(L.listMerchants().find((m) => m.name === '咖啡馆')!.categoryId).toBeNull();
-    expect(rulesOf(L)).toEqual([]);
+    expect(L.deleteCategory(cat)).toMatchObject({ ok: false, data: { usage: { transactions: 0, subscriptions: 0, rules: 1 } } });
+    expect(rulesOf(L)).toEqual([cat]);
+    const only = L.addCategory({ name: '只给商户用' }).data!.id;
+    L.addMerchant({ name: '茶馆', categoryId: only });
+    expect(L.deleteCategory(only).ok).toBe(true);
+    expect(catIds()).not.toContain(only);
+    expect(L.listMerchants().find((m) => m.name === '茶馆')!.categoryId).toBeNull();
   });
   it('没人用的分类直接删除', () => {
     const { L, cat, catIds } = setup();
@@ -534,23 +538,22 @@ describe('删除分类：还在用就拒绝，删除后导出的备份能恢复'
     expect(catIds()).not.toContain(cat);
   });
   it('把交易和订阅的分类改走后，同一个分类可以删除', () => {
-    const { L, card, cat, other, catIds, rejection, subOn } = setup();
+    const { L, card, cat, other, catIds, subOn } = setup();
     const tx = L.addTransaction({ kind: 'expense', amount: toMinor(20), accountId: card, merchantName: '星巴克', categoryId: cat }).data!;
     const sub = subOn(cat);
-    expect(rejection(cat)).not.toBeNull();
+    expect(L.deleteCategory(cat).ok).toBe(false);
     L.editTransaction(tx.id, { categoryId: other }, tx.version);
     L.updateSubscription(sub.id, { categoryId: other }, sub.version);
     expect(L.deleteCategory(cat).ok).toBe(true);
     expect(catIds()).not.toContain(cat);
   });
-  it('往返：删除被拒、改走订阅后删除，导出的备份能在空账号恢复，规则、订阅、商户的分类与导出前一致', () => {
-    const { env, L, cat, other, rejection, subOn, ruleOn, rulesOf } = setup();
+  it('往返：没给目标时不删、迁到「杂项」后删除，导出的备份能在空账号恢复，规则、订阅、商户的分类与导出前一致', () => {
+    const { env, L, cat, other, subOn, ruleOn, rulesOf } = setup();
     L.addMerchant({ name: '咖啡馆', categoryId: cat });
     ruleOn(cat);
-    const sub = subOn(cat);
-    expect(rejection(cat)).toEqual({ status: 422, message: '分类「咖啡」还被 1 个订阅使用，不能删除' });
-    L.updateSubscription(sub.id, { categoryId: other }, sub.version);
-    expect(L.deleteCategory(cat).ok).toBe(true);
+    subOn(cat);
+    expect(L.deleteCategory(cat)).toMatchObject({ ok: false, message: '分类「咖啡」还有 1 个订阅、1 条规则在用，请选一个分类把它们迁过去再删除' });
+    expect(L.deleteCategory(cat, other).ok).toBe(true);
 
     const target = createTestEnv('2026-12-05', { db: env.db, username: 'bob' }).ledger;
     expect(target.restoreAll(L.exportAll()).ok).toBe(true);
@@ -564,7 +567,7 @@ describe('删除分类：还在用就拒绝，删除后导出的备份能恢复'
         rules: rulesOf(X).map((c) => n(c as string | null)),
       };
     };
-    expect(view(L)).toEqual({ subs: [['咖啡月卡', '杂项']], merchants: [['咖啡馆', null], ['面包房', null]], rules: [] });
+    expect(view(L)).toEqual({ subs: [['咖啡月卡', '杂项']], merchants: [['咖啡馆', '杂项'], ['面包房', null]], rules: ['杂项'] });
     expect(view(target)).toEqual(view(L));
   });
 });
