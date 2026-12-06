@@ -892,6 +892,40 @@ test('设置：汇率按币种和月份看每天的来源；范围填写、逐�
   await expect(future).toHaveCount(0);
 });
 
+test('设置：当前汇率加载中显示骨架，失败时显示原因与重试，重试成功后正常显示；其间月视图与批量填写照常可用', async ({ page }) => {
+  await login(page);
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  let fail = true;
+  await page.route('**/api/fx', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    await held;
+    if (fail) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { message: '汇率服务暂时不可用' } }) });
+    return route.continue();
+  });
+  await page.goto('/settings');
+  const fx = page.locator('[data-fx-current]');
+  // 加载中：骨架
+  await expect(fx.locator('[aria-busy="true"]')).toBeVisible();
+  await expect(fx).not.toContainText('1 USD =');
+  release();
+  // 失败（含自动重试后）：原因 + 重试
+  await expect(fx.getByRole('alert')).toContainText('汇率服务暂时不可用', { timeout: 15_000 });
+  const retry = fx.getByRole('button', { name: '重试' });
+  await expect(retry).toBeVisible();
+  // 当前汇率失败时月视图与批量填写仍可用
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  await expect(page.locator(`[data-fx-month="${today.slice(0, 7)}"]`)).toBeVisible();
+  await expect(page.locator('#fx-from')).toBeEditable();
+  await expect(page.getByRole('radiogroup', { name: '币种' })).toBeVisible();
+  // 重试成功后正常显示
+  fail = false;
+  await retry.click();
+  await expect(fx.getByRole('alert')).toHaveCount(0);
+  await expect(fx).toContainText('1 USD =');
+  await expect(fx).toContainText('1 JPY =');
+});
+
 test('手机：头像菜单进入「分类与商户」；分类与商户的「…」、商户与订阅成本的勾选框点击区不小于 44px', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);

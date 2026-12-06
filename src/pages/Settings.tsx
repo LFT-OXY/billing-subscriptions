@@ -53,7 +53,7 @@ export function Settings() {
           <Data />
         </div>
         <div className="grid gap-5">
-          <Fx />
+          <Fx today={me.data.today} />
           <CatalogEntry />
           <Card>
             <Row label={st.notify}><StatusTag tone="neutral" label={st.later} /></Row>
@@ -167,32 +167,33 @@ type FxCur = 'USD' | 'JPY';
 const FX_MAX = 366;
 const FX_TONE = { auto: 'neutral', manual: 'accent', missing: 'warning' } as const;
 
-function Fx() {
+function Fx({ today }: { today: string }) {
   const q = useQuery({ queryKey: ['ledger', 'fx'], queryFn: () => api.get<{ date: string; rates: { currency: string; rate: number | null; rateDate: string | null; fallback: boolean }[] }>('/api/fx') });
   const [currency, setCurrency] = useState<FxCur>('USD');
   return (
     <Card>
       <CardTitle>{st.fx}</CardTitle>
       <p className="mb-3 text-[14px] text-text-2">{st.fxLead}</p>
-      {q.data && (
-        <ul className="mb-4">
-          <li className="pb-1 text-[13px] text-text-2">{st.fxToday(q.data.date)}</li>
-          {q.data.rates.map((r) => (
-            <li key={r.currency} className="num flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-sep py-2.5 text-[15px] first:border-t-0">
-              <span className="whitespace-nowrap">1 {r.currency} = {r.rate ?? '—'} CNY</span>
-              {r.rateDate ? <StatusTag tone={r.fallback ? 'warning' : 'neutral'} label={r.fallback ? `${t.ui.tx.fxFallback} · ${st.fxFrom(r.rateDate)}` : st.fxFrom(r.rateDate)} /> : <span className="text-[13px] text-text-2">{st.fxNone}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
-      {q.data && <>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-sep pt-4">
-          <p className="text-[16px] font-medium">{st.fxHistory}</p>
-          <Segmented label={st.fxCurrency} value={currency} onChange={setCurrency} options={(['USD', 'JPY'] as const).map((c) => ({ value: c, label: `${c} · ${t.currency[c]}` }))} />
-        </div>
-        <FxMonth key={currency} currency={currency} today={q.data.date} />
-        <FxBatch currency={currency} />
-      </>}
+      {/* 当前汇率单独取数；失败只影响这一块，月视图与批量填写用 /api/me 的今天照常可用 */}
+      <div className="mb-4" data-fx-current>
+        {q.isLoading ? <SkeletonRows rows={2} /> : q.isError ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : q.data && (
+          <ul>
+            <li className="pb-1 text-[13px] text-text-2">{st.fxToday(q.data.date)}</li>
+            {q.data.rates.map((r) => (
+              <li key={r.currency} className="num flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-sep py-2.5 text-[15px] first:border-t-0">
+                <span className="whitespace-nowrap">1 {r.currency} = {r.rate ?? '—'} CNY</span>
+                {r.rateDate ? <StatusTag tone={r.fallback ? 'warning' : 'neutral'} label={r.fallback ? `${t.ui.tx.fxFallback} · ${st.fxFrom(r.rateDate)}` : st.fxFrom(r.rateDate)} /> : <span className="text-[13px] text-text-2">{st.fxNone}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-sep pt-4">
+        <p className="text-[16px] font-medium">{st.fxHistory}</p>
+        <Segmented label={st.fxCurrency} value={currency} onChange={setCurrency} options={(['USD', 'JPY'] as const).map((c) => ({ value: c, label: `${c} · ${t.currency[c]}` }))} />
+      </div>
+      <FxMonth key={currency} currency={currency} today={today} />
+      <FxBatch currency={currency} />
     </Card>
   );
 }
