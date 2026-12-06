@@ -92,7 +92,7 @@ export const ui = {
     totp: '两步验证（TOTP）', totpOn: '已开启', totpOff: '未开启', totpSetup: '开启两步验证', totpScan: '在验证器 App 里添加这个密钥，或打开下面的链接：', totpCode: '输入 App 里显示的 6 位验证码', totpEnable: '验证并开启', totpDisable: '关闭两步验证',
     data: '数据', exportJson: '导出全部数据（JSON）', exportJsonHint: '账户、交易、订阅及各期、草稿、规则和设置，可在空账号里原样恢复', exportCsv: '导出交易（CSV）', restore: '从 JSON 恢复', restoreHint: '只能恢复到没有账户、交易和订阅的空账号', restoreTitle: '从这个文件恢复？', restoreBody: '会把文件里的全部数据写入当前账号。',
     fx: '汇率', fxLead: '每天自动拉取 USD、JPY 对人民币；可手动覆盖某一天', fxToday: (d: string) => `${d} 使用的汇率`, fxFrom: (d: string) => `来自 ${d}`, fxManual: '手动', fxOverride: '手动覆盖', fxDate: '日期', fxRate: '1 外币 = ? 人民币', fxNone: '还没有汇率数据',
-    categories: '分类', categoriesLead: '内置常用两级分类，可以改名、增删', addCategory: '添加分类', addSub: '添加子分类', deleteCategoryTitle: (n: string) => `删除分类「${n}」？`, deleteCategoryBody: '只能删除没有交易、也没有子分类的分类。', deleteRateTitle: '删除这条手动汇率？', deleteRateBody: '删除后这一天改用自动拉取的汇率。', rename: '改名', newCategory: '新分类',
+    categories: '分类', categoriesLead: '内置常用两级分类，可以改名、增删', addCategory: '添加分类', addSub: '添加子分类', deleteCategoryTitle: (n: string) => `删除分类「${n}」？`, deleteCategoryBody: '还有交易、子分类或订阅在用的分类不能删除；商户和分类规则里的这个分类会一起清除。', deleteRateTitle: '删除这条手动汇率？', deleteRateBody: '删除后这一天改用自动拉取的汇率。', rename: '改名', newCategory: '新分类',
     later: '后续版本', notify: '通知渠道（Telegram、Bark）', mcp: 'AI 助手接入（MCP）',
     admin: '管理', users: '账号', usersLead: '管理员只能看到账号信息，看不到任何人的账本内容', addUser: '直接创建账号', role: '角色', roles: { admin: '管理员', user: '成员' } as Record<string, string>,
     statusActive: '正常', statusDisabled: '已停用', disable: '停用', enable: '启用', deleteUser: '删除', deleteUserTitle: '删除这个账号？', deleteUserBody: '账号和它的整个账本都会删除，不能恢复。', lastLogin: '上次登录', never: '从未', you: '你',

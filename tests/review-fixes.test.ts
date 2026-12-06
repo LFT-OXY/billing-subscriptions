@@ -463,3 +463,108 @@ describe('确认修改提议走与直接修改相同的校验', () => {
     expect([view().matchedTxId, view().actual, view().label]).toEqual([tx.id, toMinor(25), '金额变化 ¥15.00 → ¥25.00']);
   });
 });
+
+describe('删除分类：还在用就拒绝，删除后导出的备份能恢复', () => {
+  const setup = () => {
+    const env = createTestEnv('2026-12-05');
+    const L = env.ledger;
+    const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const cat = L.addCategory({ name: '咖啡' }).data!.id;
+    const other = L.addCategory({ name: '杂项' }).data!.id;
+    const catIds = () => L.listCategories().map((c) => c.id);
+    const rejection = (id: string) => {
+      try {
+        L.deleteCategory(id);
+      } catch (e) {
+        if (e instanceof RuleError) return { status: e.status, message: e.message };
+        throw e;
+      }
+      return null;
+    };
+    const subOn = (categoryId: string) => L.addSubscription({ name: '咖啡月卡', amount: toMinor(30), currency: 'CNY', accountId: card, startDate: '2026-12-20', cycle: { unit: 'month', every: 1 }, categoryId }).data!;
+    // 确认草稿时把分类改成 categoryId，学到「面包房 → categoryId」的规则；生成的交易改到别的分类，不占引用
+    const ruleOn = (categoryId: string) => {
+      L.addMerchant({ name: '面包房' });
+      const d = L.submitTransactionDraft('ai', { kind: 'expense', date: '2026-12-03', amount: toMinor(12), accountId: card, merchantName: '面包房' }).data!;
+      expect(L.confirmDraft(d.id, { categoryId }).ok).toBe(true);
+      const tx = L.listTransactions({}).find((x) => x.merchantName === '面包房')!;
+      L.editTransaction(tx.id, { categoryId: other }, tx.version);
+    };
+    const rulesOf = (L2: typeof L) => L2.exportAll().data.categoryRules.map((r) => r.categoryId);
+    return { env, L, card, cat, other, catIds, rejection, subOn, ruleOn, rulesOf };
+  };
+
+  it('被交易使用的分类删除被拒绝（422），提示写明分类名和交易数量，分类还在', () => {
+    const { L, card, cat, catIds, rejection } = setup();
+    L.addTransaction({ kind: 'expense', amount: toMinor(20), accountId: card, merchantName: '星巴克', categoryId: cat });
+    L.addTransaction({ kind: 'expense', amount: toMinor(25), accountId: card, merchantName: '瑞幸', categoryId: cat });
+    expect(rejection(cat)).toEqual({ status: 422, message: '分类「咖啡」还被 2 条交易使用，不能删除' });
+    expect(catIds()).toContain(cat);
+  });
+  it('有子分类的分类删除被拒绝，提示写明子分类数量', () => {
+    const { L, cat, rejection } = setup();
+    L.addCategory({ name: '手冲', parentId: cat });
+    expect(rejection(cat)).toEqual({ status: 422, message: '分类「咖啡」还被 1 个子分类使用，不能删除' });
+  });
+  it('被订阅使用的分类删除被拒绝，提示写明订阅数量', () => {
+    const { cat, rejection, subOn } = setup();
+    subOn(cat);
+    expect(rejection(cat)).toEqual({ status: 422, message: '分类「咖啡」还被 1 个订阅使用，不能删除' });
+  });
+  it('同时被几类记录使用时，提示逐类列出数量', () => {
+    const { L, card, cat, rejection, subOn } = setup();
+    L.addTransaction({ kind: 'expense', amount: toMinor(20), accountId: card, merchantName: '星巴克', categoryId: cat });
+    L.addCategory({ name: '手冲', parentId: cat });
+    subOn(cat);
+    expect(rejection(cat)).toEqual({ status: 422, message: '分类「咖啡」还被 1 条交易、1 个子分类、1 个订阅使用，不能删除' });
+  });
+  it('只被商户和分类规则使用的分类可以删除：商户的分类清空，指向它的规则删除', () => {
+    const { L, cat, catIds, ruleOn, rulesOf } = setup();
+    L.addMerchant({ name: '咖啡馆', categoryId: cat });
+    ruleOn(cat);
+    expect(rulesOf(L)).toEqual([cat]);
+    expect(L.deleteCategory(cat).ok).toBe(true);
+    expect(catIds()).not.toContain(cat);
+    expect(L.listMerchants().find((m) => m.name === '咖啡馆')!.categoryId).toBeNull();
+    expect(rulesOf(L)).toEqual([]);
+  });
+  it('没人用的分类直接删除', () => {
+    const { L, cat, catIds } = setup();
+    expect(L.deleteCategory(cat).ok).toBe(true);
+    expect(catIds()).not.toContain(cat);
+  });
+  it('把交易和订阅的分类改走后，同一个分类可以删除', () => {
+    const { L, card, cat, other, catIds, rejection, subOn } = setup();
+    const tx = L.addTransaction({ kind: 'expense', amount: toMinor(20), accountId: card, merchantName: '星巴克', categoryId: cat }).data!;
+    const sub = subOn(cat);
+    expect(rejection(cat)).not.toBeNull();
+    L.editTransaction(tx.id, { categoryId: other }, tx.version);
+    L.updateSubscription(sub.id, { categoryId: other }, sub.version);
+    expect(L.deleteCategory(cat).ok).toBe(true);
+    expect(catIds()).not.toContain(cat);
+  });
+  it('往返：删除被拒、改走订阅后删除，导出的备份能在空账号恢复，规则、订阅、商户的分类与导出前一致', () => {
+    const { env, L, cat, other, rejection, subOn, ruleOn, rulesOf } = setup();
+    L.addMerchant({ name: '咖啡馆', categoryId: cat });
+    ruleOn(cat);
+    const sub = subOn(cat);
+    expect(rejection(cat)).toEqual({ status: 422, message: '分类「咖啡」还被 1 个订阅使用，不能删除' });
+    L.updateSubscription(sub.id, { categoryId: other }, sub.version);
+    expect(L.deleteCategory(cat).ok).toBe(true);
+
+    const target = createTestEnv('2026-12-05', { db: env.db, username: 'bob' }).ledger;
+    expect(target.restoreAll(L.exportAll()).ok).toBe(true);
+    // 恢复后 id 全部重新生成，按名称比较
+    const view = (X: typeof L) => {
+      const name = new Map(X.listCategories().map((c) => [c.id, c.name]));
+      const n = (id: string | null) => (id ? (name.get(id) ?? '<缺失>') : null);
+      return {
+        subs: X.listSubscriptions().map((s) => [s.name, n(s.categoryId)]),
+        merchants: X.listMerchants().map((m) => [m.name, n(m.categoryId)]).sort(),
+        rules: rulesOf(X).map((c) => n(c as string | null)),
+      };
+    };
+    expect(view(L)).toEqual({ subs: [['咖啡月卡', '杂项']], merchants: [['咖啡馆', null], ['面包房', null]], rules: [] });
+    expect(view(target)).toEqual(view(L));
+  });
+});

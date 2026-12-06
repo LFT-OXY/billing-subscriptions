@@ -19,6 +19,8 @@
 | 需要换算却没有汇率时不记 0：自动记账推迟、确认草稿拒绝并说明缺哪种币种、金额变化不写；定时任务先拉汇率再核对 | test | `tests/review-fixes.test.ts`「没有汇率时不记 0 元」、`tests/jobs.test.ts`「同一轮里先拉汇率」 | 跨模型复查（P1）工单 02 | — |
 | 返回 `ok:false` 的拒绝不回滚事务：会被拒绝的检查放在任何写入之前 | test | `tests/review-fixes.test.ts`「缺汇率被拒绝的确认不留下任何写入」「批量确认里缺汇率的一条只留在草稿箱」 | 整任务审查（P1 修复） | — |
 | 新增引用列或日期列时同步 `REF_KEYS`/`DATE_COLUMNS` | Docs only | `database-guidelines.md`「恢复导出数据」 | 整任务审查判断项（P1 修复） | — |
+| 删除分类：交易、子分类、订阅还在用时拒绝（422，提示写明分类名和各类数量）；商户的分类清空、指向它的分类规则删除；删除后导出的备份能恢复 | test | `tests/review-fixes.test.ts`「删除分类：还在用就拒绝，删除后导出的备份能恢复」 | 12-06-billing-p1-defects 工单 01 | — |
+| 新增指向分类的列时，同步 `deleteCategory` 的拒绝或清理 | Docs only | `database-guidelines.md`「恢复导出数据」；检查在 `server/services/ledger.ts:211`（`deleteCategory`） | 12-06-billing-p1-defects 工单 01 | — |
 | 「交易能否对上某期扣费」（支出、同一扣款账户、在匹配窗口内、命中关键词）只由 `fitsPeriod()` 判定；自动匹配、重新核对等调用方不再自己拼条件 | test | `server/domain/periods.test.ts`「一笔交易能否对上某期扣费」 | 工单 14（P1 验收） | — |
 | 后端新增拒绝条件或新前提（必填字段、状态限制）时，同一张工单里确认界面调用方能满足它，满足不了就一起改前端 | Docs only | 本文件「新增拒绝条件」；`guides/cross-layer-thinking-guide.md` 清单 | P1 复盘（编辑跨币种转账没有到账金额输入框） | — |
 | 账本的每个写操作都配逆操作或往返测试：改后读回、撤销后可重做、删后导出再恢复 | Docs only | 本文件「写操作要有往返测试」 | P1 复盘（外部复查的正确性缺陷多在逆路径） | — |

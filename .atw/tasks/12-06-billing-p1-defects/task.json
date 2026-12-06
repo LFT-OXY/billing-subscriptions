@@ -22,5 +22,8 @@
   "parent": "12-05-billing-subscriptions",
   "relatedFiles": [],
   "notes": "",
-  "meta": {}
+  "meta": {
+    "implementation_base_sha": "e2596eed3c961e151fc03e442bde9b24a20074a2",
+    "whole_task_base_sha": "e2596eed3c961e151fc03e442bde9b24a20074a2"
+  }
 }

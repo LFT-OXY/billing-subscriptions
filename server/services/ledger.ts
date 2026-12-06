@@ -207,12 +207,15 @@ export class LedgerService {
   }
   deleteCategory(id: string): Result {
     return this.atomic(() => {
-      const used =
-        this.db.select({ n: sql<number>`count(*)` }).from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.categoryId, id))).get()!.n +
-        this.db.select({ n: sql<number>`count(*)` }).from(categories).where(and(eq(categories.ledgerId, this.ledgerId), eq(categories.parentId, id))).get()!.n;
-      if (used) rule(t.rule.categoryInUse);
-      const res = this.db.delete(categories).where(and(eq(categories.id, id), eq(categories.ledgerId, this.ledgerId))).run();
-      if (!res.changes) notFound(t.rule.categoryNotFound);
+      const cat = this.db.select().from(categories).where(and(eq(categories.id, id), eq(categories.ledgerId, this.ledgerId))).get() ?? notFound(t.rule.categoryNotFound);
+      // 数据库里指向分类的列全部在这里处理：交易、子分类、订阅还在用就拒绝；商户、分类规则是确认草稿时生成的默认值，没有修改入口，随删除清理
+      const count = (table: typeof transactions | typeof categories | typeof subscriptions, col: SQLiteColumn) =>
+        this.db.select({ n: sql<number>`count(*)` }).from(table).where(and(eq(table.ledgerId, this.ledgerId), eq(col, id))).get()!.n;
+      const refs = { transactions: count(transactions, transactions.categoryId), children: count(categories, categories.parentId), subscriptions: count(subscriptions, subscriptions.categoryId) };
+      if (refs.transactions || refs.children || refs.subscriptions) rule(t.rule.categoryInUse(cat.name, refs));
+      this.db.update(merchants).set({ categoryId: null }).where(and(eq(merchants.ledgerId, this.ledgerId), eq(merchants.categoryId, id))).run();
+      this.db.delete(categoryRules).where(and(eq(categoryRules.ledgerId, this.ledgerId), eq(categoryRules.categoryId, id))).run();
+      this.db.delete(categories).where(and(eq(categories.id, cat.id), eq(categories.ledgerId, this.ledgerId))).run();
       return { ok: true, message: t.result.done };
     });
   }

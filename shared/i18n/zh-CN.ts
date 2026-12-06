@@ -101,7 +101,14 @@ export const zhCN = {
     trialAmountInvalid: '试用价格不能小于 0',
     repaymentDayRange: '还款日要在 1–28 之间',
     categoryNotFound: '分类不存在',
-    categoryInUse: '分类下还有交易或子分类，不能删除',
+    categoryInUse: (name: string, refs: { transactions: number; children: number; subscriptions: number }) => {
+      const parts = [
+        refs.transactions && `${refs.transactions} 条交易`,
+        refs.children && `${refs.children} 个子分类`,
+        refs.subscriptions && `${refs.subscriptions} 个订阅`,
+      ].filter(Boolean);
+      return `分类「${name}」还被 ${parts.join('、')}使用，不能删除`;
+    },
     categoryDepth: '只支持两级分类',
     restoreNeedsEmpty: '只能在空账本里恢复：请先确认这个账号里没有账户、交易和订阅',
     restoreInvalid: '文件不是本应用导出的数据，或已损坏',
