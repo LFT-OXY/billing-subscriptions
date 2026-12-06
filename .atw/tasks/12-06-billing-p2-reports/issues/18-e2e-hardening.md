@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 来源：跨模型复查报告 `.atw/tasks/12-06-billing-p2-reports/cross-model-review/2026-12-07-005537.md`，第 3 组「值得考虑」第 1、2 条。证据：`e2e/flows.spec.ts:223` 在默认近 12 个月下找「2026 年 12 月」；`e2e/flows.spec.ts:350` `cost.getByText('¥149.00').first()` 会匹配到年付会员行。
 
