@@ -19,6 +19,8 @@ export type RankItem = {
   onClick?: () => void;
   /** 子项：有子项时整行是展开按钮（只展开一层） */
   children?: RankItem[];
+  /** 有子项时，展开后在子项末尾给一个跳到整个大类的链接 */
+  allLink?: { to: string; label: ReactNode };
 };
 
 /** 条长不足 2% 时仍画出 2%，避免很小的值看不见 */
@@ -30,7 +32,12 @@ export function rankBarWidths(values: number[]): number[] {
   return values.map((v) => (v > 0 && max > 0 ? Math.max(MIN_VISIBLE, Math.round((v / max) * 1000) / 10) : 0));
 }
 
-const share = (v: number, of: number) => (of > 0 ? `${((v / of) * 100).toFixed(1)}%` : '—');
+/** 占比保留 1 位小数；大于 0 但不到 0.1% 的写「<0.1%」，避免旁边画着条却写 0.0% */
+const share = (v: number, of: number) => {
+  if (of <= 0) return '—';
+  const pct = (v / of) * 100;
+  return pct > 0 && pct < 0.1 ? '<0.1%' : `${pct.toFixed(1)}%`;
+};
 
 export function RankBars({ items, currency = 'CNY', total, showPercent = true, labelSize = 'md', defaultExpanded = [], className }: {
   items: RankItem[];
@@ -122,6 +129,13 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, l
                     </li>
                   );
                 })}
+                {item.allLink && (
+                  <li>
+                    <Link to={item.allLink.to} data-rank-all={item.key} className={cn(rowCls, 'block py-1.5 text-[14px] font-medium text-accent-text hover:bg-fill', expandable && 'pl-10')}>
+                      {item.allLink.label}
+                    </Link>
+                  </li>
+                )}
               </ul>
             )}
           </li>

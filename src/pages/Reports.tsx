@@ -317,10 +317,12 @@ function ShareCard({ asOf, params, set }: { asOf: string; params: URLSearchParam
 function ShareBody({ d }: { d: CategoryShare }) {
   const sh = r.share;
   const link = (id: string) => `/transactions?${new URLSearchParams({ from: d.from, to: d.to, categoryId: id })}`;
-  // 有子类的大类整行是展开按钮，跳转放在子类上；「（未细分）」没有自己的分类 ID，跳到整个大类；「未分类」交易页无法筛选，不做成链接
+  // 有子类的大类整行是展开按钮，展开后末尾给「查看整个大类」的链接；
+  // 「（未细分）」交易页无法单独筛选（按大类筛会带上子类，金额对不上），和「未分类」一样不做成链接
   const items: RankItem[] = d.categories.map((c) => ({
     key: c.id ?? 'none', label: c.name, value: c.value, to: c.id && !c.children.length ? link(c.id) : undefined,
-    children: c.children.map((s) => ({ key: `${c.id}-${s.id ?? 'undivided'}`, label: s.name, value: s.value, to: link(s.id ?? c.id!) })),
+    allLink: c.id && c.children.length ? { to: link(c.id), label: sh.viewAll(c.name) } : undefined,
+    children: c.children.map((s) => ({ key: `${c.id}-${s.id ?? 'undivided'}`, label: s.name, value: s.value, to: s.id ? link(s.id) : undefined })),
   }));
   if (!items.length) return <p className="py-2 text-[14px] text-text-2">{sh.empty(d.kind === 'expense' ? sh.expense : sh.income)}</p>;
   return (

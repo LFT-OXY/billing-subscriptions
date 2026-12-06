@@ -239,6 +239,12 @@ describe('分类占比：服务层', () => {
     expect(top).toBeDefined();
     const listed = L.listTransactions({ from, to, categoryId: top!.id! });
     expect(listed.map((x) => x.id)).toContain(refund!.id);
+    // 列表里分类仍是退款自己的（未分类），旁边另给按哪个原支出分类归集
+    const row = listed.find((x) => x.id === refund!.id)!;
+    expect(row.categoryLabel).toBe('未分类');
+    expect(row.refundCategoryLabel).toBe(L.categoryPath(orig.categoryId));
+    expect(row.refundCategoryLabel).toMatch(/ \/ /);
+    expect(listed.filter((x) => x.kind !== 'refund').every((x) => x.refundCategoryLabel === null)).toBe(true);
     const net = listed.reduce((n, x) => n + (x.kind === 'refund' ? -x.amountCNY : x.kind === 'expense' ? x.amountCNY : 0), 0);
     expect(net).toBe(top!.value);
   });

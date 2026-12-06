@@ -249,7 +249,7 @@ test('手机：底部标签栏仍是 4 项加「＋」；头像菜单里有「�
   }).toBe(true);
 });
 
-test('统计：分类占比选时段、切收支、展开大类，点子类打开交易页并带上时段与分类筛选', async ({ page }) => {
+test('统计：分类占比选时段、切收支、展开大类，用键盘进整个大类、点子类打开交易页，都带上时段与分类筛选', async ({ page }) => {
   await login(page);
   // 按今天（服务端与浏览器都按上海时区）造数据，不写死年月
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
@@ -296,6 +296,13 @@ test('统计：分类占比选时段、切收支、展开大类，点子类打�
   // 本月支出：展开「餐饮」，点「咖啡茶饮」跳到交易页，带上本月起止与分类
   await share.getByRole('radio', { name: '本月' }).click();
   await share.getByRole('radio', { name: '支出' }).click();
+  await share.getByRole('button', { name: /^餐饮/ }).click();
+  // 整个大类的入口在展开后的末尾，用键盘进入
+  await share.getByRole('link', { name: '查看「餐饮」全部交易' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(new RegExp(`/transactions\\?.*from=${thisMonth}-01.*to=${thisMonth}-${lastDay}.*categoryId=${cat('餐饮')}`));
+  await expect(page.getByRole('button', { name: /占比咖啡/ })).toBeVisible();
+  await page.goBack();
   await share.getByRole('button', { name: /^餐饮/ }).click();
   await share.getByRole('link', { name: /咖啡茶饮/ }).click();
   await expect(page).toHaveURL(new RegExp(`/transactions\\?.*from=${thisMonth}-01.*to=${thisMonth}-${lastDay}.*categoryId=${cat('咖啡茶饮')}`));

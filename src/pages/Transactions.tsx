@@ -122,7 +122,7 @@ function TxRow({ tx, onOpen }: { tx: Tx; onOpen: () => void }) {
         <span className="grid size-9 shrink-0 place-items-center rounded-full bg-fill text-text-2"><Icon className="size-[18px]" aria-hidden /></span>
         <span className="grid min-w-0 flex-1">
           <span className="truncate text-[16px] font-medium">{tx.kind === 'transfer' ? `${tx.accountName} → ${tx.toAccountName}` : tx.merchantName || tx.kindLabel}</span>
-          <span className="num truncate text-[14px] text-text-2">{[tx.kind === 'transfer' ? tx.kindLabel : tx.categoryLabel, tx.kind !== 'transfer' && tx.accountName, tx.time, tx.note].filter(Boolean).join(' · ')}</span>
+          <span className="num truncate text-[14px] text-text-2">{[tx.kind === 'transfer' ? tx.kindLabel : tx.categoryLabel, tx.refundCategoryLabel && x.byOriginal(tx.refundCategoryLabel), tx.kind !== 'transfer' && tx.accountName, tx.time, tx.note].filter(Boolean).join(' · ')}</span>
         </span>
         <span className="grid shrink-0 justify-items-end gap-1">
           <Money value={sign} currency={tx.currency} sign={tx.kind === 'income' || tx.kind === 'refund' || (tx.kind === 'adjustment' && tx.amount > 0)} className="text-[16px] font-semibold" />

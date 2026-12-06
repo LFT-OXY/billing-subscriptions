@@ -123,6 +123,24 @@ describe('条形排行组件', () => {
     expect(d.row('misc')?.tag).toBe('button');
     expect(d.row('misc')?.open).not.toContain('aria-expanded');
   });
+  it('占比大于 0 但不到 0.1% 时显示「<0.1%」，不显示 0.0%；零值仍是 0.0%', () => {
+    const items: RankItem[] = [
+      { key: 'big', label: 'Big', value: 1_000_000 },
+      { key: 'tiny', label: 'Tiny', value: 400 },
+      { key: 'zero', label: 'Zero', value: 0 },
+    ];
+    const { html } = doc(render({ items }));
+    expect(html).toContain('&lt;0.1%');
+    // 「100.0%」也含 0.0%，只数独立的那一格
+    expect(html.match(/>0\.0%</g)).toHaveLength(1);
+  });
+  it('有子项的行展开后，末尾有跳到整个大类的链接；收起时不显示', () => {
+    const items: RankItem[] = [{ ...CATS[0], allLink: { to: '/transactions?cat=food', label: 'All of Food' } }, CATS[1]];
+    const open = render({ items, defaultExpanded: ['food'] });
+    expect(open).toMatch(/<a\b[^>]*href="\/transactions\?cat=food"[^>]*data-rank-all="food"[^>]*>|<a\b[^>]*data-rank-all="food"[^>]*href="\/transactions\?cat=food"/);
+    expect(open).toContain('All of Food');
+    expect(render({ items })).not.toContain('All of Food');
+  });
   it('文字与数值只用文字色令牌，不用系列色', () => {
     const { html } = doc(render({ items: CATS, defaultExpanded: ['food'] }));
     expect(html).not.toMatch(/text-chart-/);

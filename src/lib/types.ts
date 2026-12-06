@@ -34,6 +34,8 @@ export interface Tx {
   categoryId: string | null; note: string; source: string; platform: string | null; platformTxId: string | null; merchantOrderId: string | null; counterparty: string | null; payMethodRaw: string | null;
   statusRaw: string | null; version: number; kindLabel: string; sourceLabel: string; accountName: string; toAccountName: string | null; categoryLabel: string; amountCNY: number; fxFallback: boolean;
   subscriptionName: string | null; subscriptionId: string | null; refundOfTx: { id: string; date: string; merchantName: string; amount: number } | null;
+  /** 关联了原支出的退款：按原支出的分类归集（统计与按分类筛选），值为原支出的分类路径 */
+  refundCategoryLabel: string | null;
 }
 interface Blocker { code: string; message: string }
 export interface Draft {

@@ -63,7 +63,7 @@ export const ui = {
   tx: {
     title: '交易', lead: '所有已入账的记录', keyword: '关键词', keywordPh: '商户或备注', date: '日期', from: '开始', to: '结束', account: '账户', category: '分类', merchant: '商户', amount: '金额（元）', min: '最低', max: '最高',
     allAccounts: '全部账户', allCategories: '全部分类', allMerchants: '全部商户', emptyTitle: '还没有交易', emptyLead: '记一笔或导入一份账单，入账的记录会按日期排在这里。', noMatch: '没有符合条件的交易', noMatchLead: '换个关键词或放宽日期、金额范围试试。',
-    dayCount: (n: number) => `${n} 笔`, loadMore: '加载更多', original: (s: string) => `原币 ${s}`, fxFallback: '替代日期汇率', refundOf: (s: string) => `退款 · 原支出 ${s}`, subscription: (s: string) => s,
+    dayCount: (n: number) => `${n} 笔`, loadMore: '加载更多', original: (s: string) => `原币 ${s}`, fxFallback: '替代日期汇率', refundOf: (s: string) => `退款 · 原支出 ${s}`, byOriginal: (s: string) => `按原支出：${s}`, subscription: (s: string) => s,
     detail: '交易详情', kind: '类型', source: '来源', version: (n: number) => `第 ${n} 版`, platformTxId: '平台交易单号', merchantOrderId: '商户单号', counterparty: '交易对方', payMethod: '付款方式原文', status: '状态原文',
     deleteTitle: '删除这笔交易？', deleteBody: '删除后不能恢复；关联的订阅扣费会恢复为未对上。', undoAuto: '撤销自动记账', note: '备注', time: '时间', export: '导出 CSV',
   },
@@ -117,7 +117,7 @@ export const ui = {
     share: {
       title: '分类占比', kindLabel: '收支', expense: '支出', income: '收入', periodLabel: '时间段', month: '本月', last: '上月', year: '今年', custom: '自选',
       from: '开始日期', to: '结束日期', total: '合计', count: (n: number) => `${n} 个大类`, empty: (kind: string) => `这段时间没有${kind}`,
-      invalidRange: '开始日期不能晚于结束日期', fxFallback: '部分外币用了替代日期汇率',
+      invalidRange: '开始日期不能晚于结束日期', viewAll: (name: string) => `查看「${name}」全部交易`, fxFallback: '部分外币用了替代日期汇率',
       noteExpense: '退款已冲减到原支出所在的分类；转账和余额调整不计入。', noteIncome: '转账和余额调整不计入收入。',
     },
     basis: '统计口径：转账不计入收支；退款冲减原支出；余额调整单列，不计入收支；外币按交易日汇率折合人民币，用了替代日期汇率的月份在明细里标注。',

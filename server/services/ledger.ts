@@ -556,6 +556,8 @@ export class LedgerService {
         toAccountName: r.toAccountId ? (accs.get(r.toAccountId)?.name ?? t.unmappedAccount) : null, categoryLabel: this.categoryPath(r.categoryId, cats),
         amountCNY: c.value, fxFallback: c.fallback, subscriptionName: sub?.name ?? null, subscriptionId: sub?.subId ?? null,
         refundOfTx: ref ? { id: ref.id, date: ref.date, merchantName: ref.merchantName, amount: ref.amount } : null,
+        // 与按分类筛选的口径一致：原支出有分类时按原支出归集，列表里另外注明
+        refundCategoryLabel: ref?.categoryId ? this.categoryPath(ref.categoryId, cats) : null,
       };
     });
   }
