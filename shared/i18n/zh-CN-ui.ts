@@ -169,6 +169,7 @@ export const ui = {
       splitTitle: (n: string) => `从「${n}」拆出别名`, splitLead: '把一个别名拆出来成为新商户，以后账单里的这个名字会认到新商户。',
       splitAlias: '拆出的别名', splitName: '新商户名称',
       splitMove: (n: number | undefined, drafts: number | undefined) => `同时迁走账单原文匹配这个别名的 ${n ?? '…'} 笔交易${drafts ? `和 ${drafts} 条待确认草稿` : ''}`, splitManual: '只迁导入的交易；手动记的交易没有账单原文，不会被迁走。', splitDo: '拆出',
+      splitPreviewFailed: '没能算出要迁走的笔数', splitPreviewRetry: '重试计算要迁走的笔数',
       categoryDiffers: '两边默认分类不同', categoryKept: '已有交易的分类不会改动。',
       historyItem: (absorbed: string[], keep: string) => `${absorbed.map((x) => `「${x}」`).join('')}并入「${keep}」`,
       historyDetail: (tx: number, aliases: number, rule: boolean) => `迁移 ${tx} 笔交易、${aliases} 个别名${rule ? '、1 条规则' : ''}`,

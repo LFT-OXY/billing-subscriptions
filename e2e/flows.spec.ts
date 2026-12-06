@@ -666,6 +666,59 @@ test('分类与商户：从商户拆出别名（看将迁走的笔数与手动�
   expect((await spend('Dingdong 门店')).merchantName).toBe('叮咚生鲜');
 });
 
+test('分类与商户：拆出别名勾选迁移时，要迁走的笔数没算出来（加载中或失败）「拆出」不可用，失败显示原因与重试；不勾选迁移不受影响', async ({ page }) => {
+  await login(page);
+  const today = (await (await page.request.get('/api/me')).json()).today as string;
+  const acc = ((await (await page.request.get('/api/accounts')).json()).items as { id: string; currency: string }[]).find((a) => a.currency === 'CNY')!;
+  expect((await page.request.post('/api/transactions', { data: { kind: 'expense', amount: 1200, accountId: acc.id, date: today, merchantName: '朴朴超市' } })).ok()).toBe(true);
+  const pupu = ((await (await page.request.get('/api/merchants')).json()).items as { id: string; name: string }[]).find((m) => m.name === '朴朴超市')!;
+  expect(pupu?.name).toBe('朴朴超市');
+  expect((await page.request.post(`/api/merchants/${pupu.id}/aliases`, { data: { alias: 'Pupu' } })).ok()).toBe(true);
+
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  let fail = true;
+  await page.route('**/api/merchants/*/split/preview', async (route) => {
+    await held;
+    if (fail) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { message: '笔数暂时算不出来' } }) });
+    return route.continue();
+  });
+  await page.goto('/catalog?tab=merchants');
+  await page.getByRole('button', { name: '「朴朴超市」的更多操作' }).click();
+  await page.getByRole('menuitem', { name: '拆出别名…' }).click();
+  const dialog = page.getByRole('dialog');
+  const move = dialog.getByRole('checkbox');
+  const submit = dialog.getByRole('button', { name: '拆出', exact: true });
+  await expect(move).toBeChecked();
+
+  // 加载中：勾选迁移时不可用，取消勾选后可用
+  await expect(submit).toBeDisabled();
+  await move.uncheck();
+  await expect(submit).toBeEnabled();
+  await move.check();
+  await expect(submit).toBeDisabled();
+
+  // 失败：显示原因与重试，勾选迁移时仍不可用，取消勾选后可用
+  release();
+  const alert = dialog.getByRole('alert');
+  await expect(alert).toContainText('笔数暂时算不出来');
+  await expect(alert).toContainText('没能算出要迁走的笔数');
+  await expect(submit).toBeDisabled();
+  await move.uncheck();
+  await expect(submit).toBeEnabled();
+  await move.check();
+  await expect(submit).toBeDisabled();
+
+  // 重试成功：显示笔数（手动记的不迁，0 笔），可以拆出
+  fail = false;
+  await dialog.getByRole('button', { name: '重试计算要迁走的笔数' }).click();
+  await expect(alert).toHaveCount(0);
+  await expect(dialog).toContainText('同时迁走账单原文匹配这个别名的 0 笔交易');
+  await expect(submit).toBeEnabled();
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
 test('分类与商户：规则标签空状态、新建规则（已有规则时在商户旁提示）、按来源筛选、改分类后来源变手动且不被之后的确认改掉、删除不改已入账交易', async ({ page }) => {
   await login(page);
   const today = (await (await page.request.get('/api/me')).json()).today as string;

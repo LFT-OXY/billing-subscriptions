@@ -97,9 +97,9 @@ export function EmptyState({ icon: Icon, title, lead, action, className }: { ico
     </div>
   );
 }
-export function ErrorState({ error, onRetry, title, retryLabel }: { error?: unknown; onRetry?: () => void; title?: string; retryLabel?: string }) {
+export function ErrorState({ error, onRetry, title, retryLabel, className }: { error?: unknown; onRetry?: () => void; title?: string; retryLabel?: string; className?: string }) {
   return (
-    <div role="alert" className="flex flex-col items-center px-6 py-10 text-center">
+    <div role="alert" className={cn('flex flex-col items-center px-6 py-10 text-center', className)}>
       <span className="mb-3 grid size-12 place-items-center rounded-full bg-warn-soft text-warn-text"><AlertTriangle className="size-6" aria-hidden /></span>
       <p className="text-[17px] font-semibold">{title ?? t.ui.common.loadFailed}</p>
       <p className="mt-1 max-w-[42ch] text-[15px] text-text-2">{error instanceof Error ? error.message : t.ui.common.loadFailedHint}</p>

@@ -443,7 +443,9 @@ function SplitDialog({ m, onClose }: { m: Merchant | null; onClose: () => void }
   const value = name ?? alias;
   const preview = useSplitPreview(m?.id ?? '', aliasId, !!m && !!aliasId);
   const split = useLedgerAction((v: { name: string; moveTransactions: boolean }) => api.post<Result>(`/api/merchants/${m!.id}/split`, { aliasId, ...v }), { fieldErrors: true, onDone: onClose });
-  const submit = () => split.mutate({ name: value, moveTransactions: move }, { onError: (e) => { if (e instanceof ApiError && e.field === 'name') setError(e.message); } });
+  // 勾选迁移时要先看到将迁走的笔数，预览成功前不能提交
+  const blocked = !aliasId || !value.trim() || split.isPending || !!error || (move && !preview.isSuccess);
+  const submit = () => !blocked && split.mutate({ name: value, moveTransactions: move }, { onError: (e) => { if (e instanceof ApiError && e.field === 'name') setError(e.message); } });
   return (
     <Dialog open={!!m} onOpenChange={(o) => !o && onClose()}>
       {/* 桌面上顶边固定在按约 386px 高居中的位置（与合并弹窗同一做法），字段报错出现时只往下长，弹窗不上下跳 */}
@@ -470,9 +472,15 @@ function SplitDialog({ m, onClose }: { m: Merchant | null; onClose: () => void }
               <span className="mt-0.5 block text-[13px] text-[color-mix(in_srgb,var(--text)_60%,var(--text-2))]">{mt.splitManual}</span>
             </span>
           </label>
+          {preview.isError && (
+            <div className="rounded-inner bg-inset">
+              {/* 弹窗里收紧上下留白，桌面上出错时底部按钮仍在视口内 */}
+              <ErrorState className="py-5" error={preview.error} title={mt.splitPreviewFailed} retryLabel={mt.splitPreviewRetry} onRetry={() => void preview.refetch()} />
+            </div>
+          )}
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={onClose}>{t.ui.common.cancel}</Button>
-            <Button type="submit" disabled={!aliasId || !value.trim() || split.isPending || !!error}><Split aria-hidden />{mt.splitDo}</Button>
+            <Button type="submit" disabled={blocked}><Split aria-hidden />{mt.splitDo}</Button>
           </DialogFooter>
         </form>
       </DialogContent>
