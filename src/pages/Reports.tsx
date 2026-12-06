@@ -382,7 +382,7 @@ function CostBody({ d, sort, excluded, onToggle, onIncludeAll }: { d: Subscripti
   return (
     <>
       <div className="mb-3 flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-        <div>
+        <div data-cost-total>
           <p className="text-[14px] text-text-2">{c.total(counted.length, sort === 'yearly')}</p>
           <Money value={total} rolling className="block text-[clamp(28px,2.6vw,36px)] leading-tight font-bold" />
         </div>

@@ -5,6 +5,9 @@ import { expect, test, type Page } from '@playwright/test';
 test.describe.configure({ mode: 'serial' });
 const ADMIN = { username: 'admin', password: 'admin password 123' };
 
+// 服务端按上海时区算「今天」，造数据的日期跟它对齐
+const shanghaiToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+
 async function login(page: Page) {
   await page.goto('/login');
   await page.getByLabel('用户名').fill(ADMIN.username);
@@ -48,7 +51,7 @@ test('统计：只有订阅、没有交易时，空状态旁照常显示订阅�
     const p = await ctx.newPage();
     expect((await p.request.post('/api/auth/login', { data: user })).ok()).toBe(true);
     expect((await p.request.post('/api/me/onboarded')).ok()).toBe(true);
-    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+    const today = shanghaiToday();
     const acc = await (await p.request.post('/api/accounts', { data: { name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0 } })).json();
     expect((await p.request.post('/api/subscriptions', { data: { name: '只有订阅的会员', amount: 3000, currency: 'CNY', accountId: acc.data.id, startDate: today, cycle: { unit: 'month', every: 1 } } })).ok()).toBe(true);
 
@@ -142,7 +145,7 @@ test('导入账单：预览 → 导入 → 对应付款方式 → 选分类确�
 
 test('订阅核对：过了扣费日没对上显示「可能漏扣」，手动关联一笔交易后变为「已手动关联」', async ({ page }) => {
   await login(page);
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const today = shanghaiToday();
   const shift = (n: number) => { const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   await page.goto('/subscriptions');
   await page.getByRole('button', { name: '添加订阅' }).first().click();
@@ -248,7 +251,9 @@ test('统计：从顶部胶囊进入，「统计」高亮；点某月展开明�
     return o;
   })).toBe(1);
 
-  // 盒马（买菜，属餐饮）记在 2026-12-05：选中 12 月，明细里出现「餐饮」
+  // 盒马（买菜，属餐饮）记在 2026-12-05（导入的账单写死了日期）：先切到 2026 自然年，不依赖「近 12 个月」覆盖到它；再选中 12 月，明细里出现「餐饮」
+  await page.getByRole('radiogroup', { name: '时间范围' }).getByRole('radio', { name: '2026 年' }).click();
+  await expect(page).toHaveURL(/range=2026/);
   await page.getByRole('button', { name: /^2026 年 12 月：/ }).click();
   const detail = page.locator('[data-month-detail]');
   await expect(detail.getByRole('heading', { name: /2026 年 12 月/ })).toBeVisible();
@@ -289,7 +294,7 @@ test('手机：底部标签栏仍是 4 项加「＋」；头像菜单里有「�
 test('统计：分类占比选时段、切收支、展开大类，用键盘进整个大类、点子类打开交易页，都带上时段与分类筛选', async ({ page }) => {
   await login(page);
   // 按今天（服务端与浏览器都按上海时区）造数据，不写死年月
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const today = shanghaiToday();
   const [y, m] = today.split('-').map(Number);
   const ym = (yy: number, mm: number) => `${yy}-${String(mm).padStart(2, '0')}`;
   const thisMonth = ym(y, m);
@@ -350,7 +355,7 @@ test('统计：分类占比选时段、切收支、展开大类，用键盘进�
 test('统计：订阅成本按月均 / 年均排序，勾选排除后合计重算，点订阅进入详情', async ({ page }) => {
   await login(page);
   // 首次扣费日按今天往前推，不写死年月
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const today = shanghaiToday();
   const accounts = (await (await page.request.get('/api/accounts')).json()).items as { id: string; currency: string }[];
   const cash = accounts.find((a) => a.currency === 'CNY')!;
   const addSub = async (name: string, amount: number, unit: string) =>
@@ -362,24 +367,23 @@ test('统计：订阅成本按月均 / 年均排序，勾选排除后合计重�
   const cost = page.locator('[data-subscription-cost]');
   await expect(cost.getByRole('heading', { name: '订阅成本' })).toBeVisible();
   // 前面的用例里退订的 iCloud 不计入
-  await expect(cost.getByText('2 个计入的订阅，每月合计')).toBeVisible();
-  await expect(cost.getByText('¥3,512.42')).toBeVisible();
+  // 金额只在合计区断言：行里也显示同样格式的金额，在整张卡片里找会误中某一行
+  const total = cost.locator('[data-cost-total]');
+  await expect(total).toHaveText('2 个计入的订阅，每月合计¥3,512.42');
   await expect(cost.locator('[data-cost-row]').first()).toContainText('成本房租');
   await expect(cost.locator('[data-cost-row]').first()).toContainText('年 ¥42,000.00');
 
   await cost.getByRole('radio', { name: '年均' }).click();
   await expect(page).toHaveURL(/cost=yearly/);
-  await expect(cost.getByText('2 个计入的订阅，每年合计')).toBeVisible();
-  await expect(cost.getByText('¥42,149.00')).toBeVisible();
+  await expect(total).toHaveText('2 个计入的订阅，每年合计¥42,149.00');
   await expect(cost.locator('[data-cost-row]').first()).toContainText('月 ¥3,500.00');
 
   // 临时排除房租：合计只剩年付会员；全部计入后恢复
   await cost.getByRole('checkbox', { name: '计入合计：成本房租' }).uncheck();
-  await expect(cost.getByText('1 个计入的订阅，每年合计')).toBeVisible();
-  await expect(cost.getByText('¥149.00').first()).toBeVisible();
+  await expect(total).toHaveText('1 个计入的订阅，每年合计¥149.00');
   await expect(cost.getByText('已排除 1 个')).toBeVisible();
   await cost.getByRole('button', { name: '全部计入' }).click();
-  await expect(cost.getByText('¥42,149.00')).toBeVisible();
+  await expect(total).toHaveText('2 个计入的订阅，每年合计¥42,149.00');
   await expect(cost.getByRole('checkbox', { name: '计入合计：成本房租' })).toBeChecked();
 
   await cost.getByRole('link', { name: /成本年付会员/ }).click();
@@ -826,7 +830,7 @@ test('分类与商户：规则标签空状态、新建规则（已有规则时�
 test('设置：汇率按币种和月份看每天的来源；范围填写、逐日编辑、粘贴预览（无效行标橙色写原因）后保存；勾选手动汇率批量删除', async ({ page }) => {
   await login(page);
   await page.goto('/settings');
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const today = shanghaiToday();
   const [y, m] = today.split('-').map(Number);
   const prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
   const p = (d: string) => `${prev}-${d}`;
@@ -976,7 +980,7 @@ test('设置：当前汇率加载中显示骨架，失败时显示原因与重�
   const retry = fx.getByRole('button', { name: '重试加载当前汇率' });
   await expect(retry).toBeVisible();
   // 当前汇率失败时月视图与批量填写仍可用：真的填一次并保存成功
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const today = shanghaiToday();
   const ym = today.slice(0, 7);
   await expect(page.locator(`[data-fx-month="${ym}"]`)).toBeVisible();
   await page.locator('#fx-from').fill(`${ym}-01`);
@@ -1006,7 +1010,7 @@ test('设置：月视图自己的请求失败时显示原因与重试，重试�
   await page.goto('/settings');
   const err = page.getByRole('alert').filter({ hasText: '月汇率暂时取不到' });
   await expect(err).toBeVisible({ timeout: 15_000 });
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const today = shanghaiToday();
   await expect(page.locator(`[data-fx-month="${today.slice(0, 7)}"]`)).toHaveCount(0);
   fail = false;
   await err.getByRole('button', { name: '重试' }).click();
