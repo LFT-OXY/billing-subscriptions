@@ -17,7 +17,7 @@ import {
   listInvites, needsSetup, revokeInvite, setAccountStatus, startTotpSetup, updateSettings,
 } from '../services/accounts-admin.ts';
 import { getBackupSettings, listBackups, runBackup, saveBackupSettings } from '../services/backup.ts';
-import { RuleError } from '../services/errors.ts';
+import { RowsRuleError, RuleError } from '../services/errors.ts';
 import { importFile, previewFile, readBatchFile, reparseBatch, undoBatchWithFile } from '../services/imports.ts';
 import { LedgerService, type DraftFilter, type TxQuery } from '../services/ledger.ts';
 import { msg } from '../services/messages.ts';
@@ -53,7 +53,7 @@ export function createApp(deps: AppDeps) {
   const clientIp = (c: Context) => forwarded(c, 'x-forwarded-for') ?? (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress ?? 'local';
 
   app.onError((err, c) => {
-    if (err instanceof RuleError) return c.json({ error: { message: err.message, ...(err.field ? { field: err.field } : {}) } }, err.status as 422);
+    if (err instanceof RuleError) return c.json({ error: { message: err.message, ...(err.field ? { field: err.field } : {}), ...(err instanceof RowsRuleError ? { rows: err.rows } : {}) } }, err.status as 422);
     if (err instanceof SyntaxError) return c.json({ error: { message: msg.badRequest } }, 400);
     logger.error('request failed', { path: redactPath(c.req.path), error: err instanceof Error ? err.message : String(err) });
     return c.json({ error: { message: msg.internal } }, 500);
@@ -425,6 +425,15 @@ export function createApp(deps: AppDeps) {
   authed.put('/fx', async (c) => {
     const b = await body<{ date: string; currency: 'USD' | 'JPY'; rate: number }>(c);
     return c.json(L(c).setManualRate(b.date, b.currency, Number(b.rate)));
+  });
+  authed.get('/fx/month', (c) => c.json(L(c).fxMonth(c.req.query('currency') as 'USD', c.req.query('month') ?? '')));
+  authed.post('/fx/batch', async (c) => {
+    const b = await body<{ currency: 'USD'; from?: unknown; to?: unknown; rate?: unknown; items?: unknown }>(c);
+    return c.json(L(c).setManualRates(b.currency, { from: b.from, to: b.to, rate: b.rate, items: b.items }));
+  });
+  authed.post('/fx/batch-delete', async (c) => {
+    const b = await body<{ currency: 'USD'; dates?: unknown }>(c);
+    return c.json(L(c).deleteManualRates(b.currency, b.dates));
   });
   authed.delete('/fx/:currency/:date', (c) => c.json(L(c).deleteManualRate(c.req.param('date'), c.req.param('currency') as 'USD')));
 

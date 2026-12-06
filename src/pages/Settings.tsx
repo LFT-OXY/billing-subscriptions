@@ -1,16 +1,18 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { ChevronRight, Copy, Download, KeyRound, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Download, KeyRound, Pencil, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import { Card, CardTitle, ConfirmDialog, Field, PageHeader, Segmented, Select, StatusTag, dateTime } from '@/components/common';
+import { Card, CardTitle, ConfirmDialog, ErrorState, Field, PageHeader, Segmented, Select, SkeletonRows, StatusTag, dateTime } from '@/components/common';
 import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
 import { useLedgerAction, useMe } from '@/lib/queries';
-import type { Me } from '@/lib/types';
+import type { FxDay, Me } from '@/lib/types';
+import { parseRatePaste } from '@/lib/fx-paste';
+import { addMonths } from '@shared/dates.ts';
 
 const st = t.ui.settings;
 const TIMEZONES = ['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Tokyo', 'Asia/Singapore', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Australia/Sydney', 'UTC'];
@@ -161,13 +163,13 @@ function Data() {
   );
 }
 
+type FxCur = 'USD' | 'JPY';
+const FX_MAX = 366;
+const FX_TONE = { auto: 'neutral', manual: 'accent', missing: 'warning' } as const;
+
 function Fx() {
-  const q = useQuery({ queryKey: ['ledger', 'fx'], queryFn: () => api.get<{ date: string; rates: { currency: string; rate: number | null; rateDate: string | null; fallback: boolean }[]; overrides: { date: string; currency: string; rate: number }[] }>('/api/fx') });
-  const [form, setForm] = useState({ date: '', currency: 'USD', rate: '' });
-  const [err, setErr] = useState<Record<string, string>>({});
-  const save = useLedgerAction(() => api.put<Result>('/api/fx', { ...form, rate: Number(form.rate) }), { onDone: () => setForm({ ...form, rate: '' }) });
-  const [delRate, setDelRate] = useState<{ currency: string; date: string } | null>(null);
-  const del = useLedgerAction((x: { currency: string; date: string }) => api.del<Result>(`/api/fx/${x.currency}/${x.date}`), { onDone: () => setDelRate(null) });
+  const q = useQuery({ queryKey: ['ledger', 'fx'], queryFn: () => api.get<{ date: string; rates: { currency: string; rate: number | null; rateDate: string | null; fallback: boolean }[] }>('/api/fx') });
+  const [currency, setCurrency] = useState<FxCur>('USD');
   return (
     <Card>
       <CardTitle>{st.fx}</CardTitle>
@@ -183,24 +185,154 @@ function Fx() {
           ))}
         </ul>
       )}
-      <form className="grid grid-cols-[1fr_90px_1fr_auto] items-end gap-2" onSubmit={(e) => { e.preventDefault(); setErr({}); save.mutate(undefined, { onError: (x) => x instanceof ApiError && x.field && setErr({ [x.field]: x.message }) }); }}>
-        <Field label={st.fxDate} error={err.date} htmlFor="fx-d"><Input id="fx-d" type="date" className="num px-2" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
-        <Field label={t.ui.subForm.currency} htmlFor="fx-c"><Select id="fx-c" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })}><option>USD</option><option>JPY</option></Select></Field>
-        <Field label={st.fxRate} error={err.rate} htmlFor="fx-r"><Input id="fx-r" inputMode="decimal" className="num" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} /></Field>
-        <Button type="submit" variant="secondary">{st.fxOverride}</Button>
-      </form>
-      {(q.data?.overrides.length ?? 0) > 0 && (
-        <ul className="mt-3">
-          {q.data!.overrides.map((o) => (
-            <li key={`${o.currency}${o.date}`} className="num flex items-center justify-between border-t border-sep py-2 text-[14px]">
-              <span>{o.date} · 1 {o.currency} = {o.rate} CNY <StatusTag tone="neutral" label={st.fxManual} /></span>
-              <Button size="icon-sm" variant="ghost" aria-label={t.ui.common.delete} onClick={() => setDelRate(o)}><Trash2 aria-hidden /></Button>
-            </li>
-          ))}
+      {q.data && <>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-sep pt-4">
+          <p className="text-[16px] font-medium">{st.fxHistory}</p>
+          <Segmented label={st.fxCurrency} value={currency} onChange={setCurrency} options={(['USD', 'JPY'] as const).map((c) => ({ value: c, label: `${c} · ${t.currency[c]}` }))} />
+        </div>
+        <FxMonth key={currency} currency={currency} today={q.data.date} />
+        <FxBatch currency={currency} />
+      </>}
+    </Card>
+  );
+}
+
+/** 月视图：每天的汇率与来源；手动的可勾选批量删除，每天都可单独改 */
+function FxMonth({ currency, today }: { currency: FxCur; today: string }) {
+  const thisMonth = today.slice(0, 7);
+  const [month, setMonth] = useState(thisMonth);
+  const q = useQuery({ queryKey: ['ledger', 'fx-month', currency, month], queryFn: () => api.get<{ days: FxDay[] }>(`/api/fx/month?${new URLSearchParams({ currency, month })}`) });
+  // 今天之后的日子只显示填过手动汇率的，免得当月一长串「缺失」
+  const days = (q.data?.days ?? []).filter((d) => d.date <= today || d.source === 'manual');
+  const manual = days.filter((d) => d.source === 'manual').map((d) => d.date);
+  const [picked, setPicked] = useState<string[]>([]);
+  const sel = picked.filter((d) => manual.includes(d));
+  const [confirm, setConfirm] = useState(false);
+  const del = useLedgerAction(() => api.post<Result>('/api/fx/batch-delete', { currency, dates: sel }), { onDone: () => { setPicked([]); setConfirm(false); } });
+  const [editing, setEditing] = useState<string | null>(null);
+  const go = (n: number) => { setMonth(addMonths(month, n)); setPicked([]); setEditing(null); };
+  return (
+    <div className="mt-3">
+      <div className="flex items-center justify-between gap-2">
+        <Button size="icon-sm" variant="ghost" aria-label={st.fxPrevMonth} onClick={() => go(-1)}><ChevronLeft aria-hidden /></Button>
+        <p className="num text-[15px] font-semibold" aria-live="polite">{t.date.ym(month)}</p>
+        <Button size="icon-sm" variant="ghost" aria-label={st.fxNextMonth} disabled={month >= thisMonth} onClick={() => go(1)}><ChevronRight aria-hidden /></Button>
+      </div>
+      {manual.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-inner bg-inset px-3 py-2">
+          <label className="flex min-h-11 items-center gap-2 text-[14px]">
+            <input type="checkbox" className="size-4 accent-[var(--accent-c)]" checked={sel.length === manual.length} onChange={(e) => setPicked(e.target.checked ? manual : [])} />
+            {sel.length ? st.fxSelected(sel.length) : st.fxSelectAll}
+          </label>
+          <Button size="sm" variant="destructive" disabled={!sel.length} onClick={() => setConfirm(true)}><Trash2 aria-hidden />{st.fxDeleteSelected}</Button>
+        </div>
+      )}
+      {q.isLoading ? <SkeletonRows rows={5} /> : q.isError ? <ErrorState onRetry={() => void q.refetch()} /> : (
+        <ul className="mt-1" data-fx-month={month}>
+          {days.map((d) => editing === d.date
+            ? <FxEditRow key={d.date} currency={currency} day={d} onClose={() => setEditing(null)} />
+            : (
+              <li key={d.date} data-fx-day={d.date} className="flex min-h-11 items-center gap-2 border-t border-sep text-[14px] first:border-t-0">
+                {/* 勾选框外包 44px 点击区 */}
+                <label className="-ml-2 flex size-11 shrink-0 items-center justify-center">
+                  {d.source === 'manual' && <input type="checkbox" className="size-4 accent-[var(--accent-c)]" aria-label={st.fxSelect(d.date)} checked={sel.includes(d.date)} onChange={() => setPicked(sel.includes(d.date) ? sel.filter((x) => x !== d.date) : [...sel, d.date])} />}
+                </label>
+                <span className="num w-[4.5rem] shrink-0">{t.date.md(d.date)}</span>
+                <span className="num min-w-0 flex-1 truncate">
+                  {d.rate ?? '—'}
+                  {d.source === 'manual' && d.autoRate != null && <span className="ml-2 text-[13px] text-text-2">{st.fxAutoWas(d.autoRate)}</span>}
+                </span>
+                <StatusTag tone={FX_TONE[d.source]} label={d.source === 'missing' && d.rateDate ? `${st.fxSource.missing} · ${st.fxUsing(t.date.md(d.rateDate))}` : st.fxSource[d.source]} />
+                <Button size="icon-sm" variant="ghost" aria-label={st.fxEdit(d.date)} className="-mr-1.5 max-md:size-11" onClick={() => setEditing(d.date)}><Pencil aria-hidden /></Button>
+              </li>
+            ))}
         </ul>
       )}
-      <ConfirmDialog open={!!delRate} onOpenChange={(o) => !o && setDelRate(null)} title={st.deleteRateTitle} body={st.deleteRateBody} confirmLabel={t.ui.common.delete} onConfirm={() => delRate && del.mutate(delRate)} />
-    </Card>
+      <ConfirmDialog open={confirm} onOpenChange={setConfirm} title={st.fxDeleteManyTitle(sel.length)} body={st.fxDeleteManyBody} confirmLabel={t.ui.common.delete} busy={del.isPending} onConfirm={() => del.mutate(undefined)} />
+    </div>
+  );
+}
+
+function FxEditRow({ currency, day, onClose }: { currency: FxCur; day: FxDay; onClose: () => void }) {
+  const [rate, setRate] = useState(day.source === 'missing' ? '' : String(day.rate ?? ''));
+  const [err, setErr] = useState('');
+  const save = useLedgerAction(() => api.put<Result>('/api/fx', { date: day.date, currency, rate: Number(rate) }), { fieldErrors: true, onDone: onClose });
+  const id = `fx-edit-${day.date}`;
+  return (
+    <li className="border-t border-sep py-2 first:border-t-0">
+      <form className="flex flex-wrap items-start gap-2" onSubmit={(e) => { e.preventDefault(); setErr(''); save.mutate(undefined, { onError: (x) => { if (x instanceof ApiError && x.field) setErr(x.message); } }); }}>
+        <Field label={`${t.date.md(day.date)} · ${st.fxRateOf(currency)}`} error={err} htmlFor={id} className="min-w-0 flex-1 basis-40">
+          <Input id={id} inputMode="decimal" className="num" autoFocus value={rate} aria-invalid={!!err || undefined} onChange={(e) => setRate(e.target.value)} />
+        </Field>
+        <div className="flex gap-2 pt-[26px]">
+          <Button type="submit" size="sm" disabled={!rate || save.isPending}>{t.ui.common.save}</Button>
+          <Button type="button" size="sm" variant="secondary" onClick={onClose}>{t.ui.common.cancel}</Button>
+        </div>
+      </form>
+    </li>
+  );
+}
+
+/** 批量填写：日期范围填同一汇率，或粘贴「日期,汇率」两列先预览再保存 */
+function FxBatch({ currency }: { currency: FxCur }) {
+  const [mode, setMode] = useState<'range' | 'paste'>('range');
+  const [range, setRange] = useState({ from: '', to: '', rate: '' });
+  const [err, setErr] = useState<Record<string, string>>({});
+  const [text, setText] = useState('');
+  const [rowErr, setRowErr] = useState<Record<number, string>>({});
+  const rows = parseRatePaste(text);
+  const valid = rows.filter((r) => !r.error);
+  const bad = rows.length - valid.length;
+  const onError = (x: Error) => {
+    if (!(x instanceof ApiError)) return;
+    const b = x.body as { error?: { rows?: { index: number; message: string }[] } } | undefined;
+    if (b?.error?.rows) setRowErr(Object.fromEntries(b.error.rows.map((r) => [valid[r.index]?.line, r.message])));
+    else if (x.field) setErr({ [x.field]: x.message });
+  };
+  const fill = useLedgerAction(() => api.post<Result>('/api/fx/batch', { currency, from: range.from, to: range.to, rate: Number(range.rate) }), { fieldErrors: true, onDone: () => setRange({ ...range, rate: '' }) });
+  const savePaste = useLedgerAction(() => api.post<Result>('/api/fx/batch', { currency, items: valid.map((r) => ({ date: r.date, rate: r.rate })) }), { fieldErrors: true, onDone: () => setText('') });
+  return (
+    <div className="mt-4 grid gap-3 border-t border-sep pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[16px] font-medium">{st.fxBatch} · {currency}</p>
+        <Segmented label={st.fxBatch} value={mode} onChange={setMode} options={(['range', 'paste'] as const).map((k) => ({ value: k, label: st.fxModes[k] }))} />
+      </div>
+      {mode === 'range' ? (
+        <form className="grid grid-cols-2 items-start gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]" onSubmit={(e) => { e.preventDefault(); setErr({}); fill.mutate(undefined, { onError }); }}>
+          <Field label={st.fxRangeFrom} error={err.from} htmlFor="fx-from"><Input id="fx-from" type="date" className="num px-2" aria-invalid={!!err.from || undefined} value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value, to: range.to || e.target.value })} /></Field>
+          <Field label={st.fxRangeTo} error={err.to} htmlFor="fx-to"><Input id="fx-to" type="date" className="num px-2" aria-invalid={!!err.to || undefined} value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></Field>
+          <Field label={st.fxRateOf(currency)} error={err.rate} htmlFor="fx-rate" className="col-span-2 sm:col-span-1"><Input id="fx-rate" inputMode="decimal" className="num" aria-invalid={!!err.rate || undefined} value={range.rate} onChange={(e) => setRange({ ...range, rate: e.target.value })} /></Field>
+          <Button type="submit" variant="secondary" className="col-span-2 sm:col-span-1 sm:mt-[26px]" disabled={!range.from || !range.to || !range.rate || fill.isPending}>{st.fxFill}</Button>
+        </form>
+      ) : (
+        <div className="grid gap-2">
+          <Field label={st.fxPasteLabel} htmlFor="fx-paste">
+            <textarea id="fx-paste" rows={4} placeholder={st.fxPastePlaceholder} value={text} onChange={(e) => { setText(e.target.value); setRowErr({}); }}
+              className="num w-full rounded-ctl border border-input bg-card px-3 py-2 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
+          </Field>
+          {rows.length > 0 && (
+            <div className="grid gap-1" aria-live="polite">
+              <p className="text-[13px] text-text-2">{st.fxPreview(valid.length, bad)}</p>
+              <ul className="max-h-64 overflow-y-auto rounded-inner bg-inset px-3" data-fx-preview>
+                {rows.map((r) => {
+                  const e = r.error ?? rowErr[r.line];
+                  return (
+                    <li key={r.line} data-invalid={e ? '' : undefined} className="num flex items-start gap-2 border-t border-sep py-1.5 text-[14px] first:border-t-0">
+                      <span className="w-6 shrink-0 text-text-2">{r.line}</span>
+                      {e
+                        ? <span className="min-w-0 flex-1 text-warn-text"><span className="break-all">{r.raw.trim()}</span> · <span className="font-medium">{e}</span></span>
+                        : <span className="min-w-0 flex-1">{r.date} · 1 {currency} = {r.rate} CNY</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+          {(bad > 0 || valid.length > FX_MAX) && <p className="text-[13px] font-medium text-warn-text">{bad > 0 ? st.fxPasteFix : st.fxPasteTooMany(FX_MAX)}</p>}
+          <Button variant="secondary" className="justify-self-start" disabled={!valid.length || bad > 0 || valid.length > FX_MAX || savePaste.isPending} onClick={() => savePaste.mutate(undefined, { onError })}>{st.fxPasteSave(valid.length)}</Button>
+        </div>
+      )}
+    </div>
   );
 }
 

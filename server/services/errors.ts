@@ -8,6 +8,17 @@ export class RuleError extends Error {
 export const rule = (message: string, field?: string): never => {
   throw new RuleError(message, field);
 };
+/** 批量写入整批被拒：rows 是逐行错误（index 从 0 起，对应请求里的第几条） */
+export interface RowError {
+  index: number;
+  field: string;
+  message: string;
+}
+export class RowsRuleError extends RuleError {
+  constructor(message: string, field: string, readonly rows: RowError[]) {
+    super(message, field);
+  }
+}
 class NotFoundError extends RuleError {
   constructor(message: string) {
     super(message, undefined, 404);

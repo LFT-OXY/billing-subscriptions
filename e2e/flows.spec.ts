@@ -721,3 +721,85 @@ test('分类与商户：规则标签空状态、新建规则（已有规则时�
   const kept = ((await (await page.request.get('/api/transactions?keyword=盒马')).json()).items as { id: string; categoryId: string }[]).find((x) => x.id === txBefore.id)!;
   expect(kept.categoryId).toBe(txBefore.categoryId);
 });
+
+test('设置：汇率按币种和月份看每天的来源；范围填写、逐日编辑、粘贴预览（无效行标橙色写原因）后保存；勾选手动汇率批量删除', async ({ page }) => {
+  await login(page);
+  await page.goto('/settings');
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const [y, m] = today.split('-').map(Number);
+  const prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
+  const p = (d: string) => `${prev}-${d}`;
+  const day = (d: string) => page.locator(`[data-fx-day="${p(d)}"]`);
+  await expect(page.getByRole('radiogroup', { name: '币种' }).getByRole('radio', { name: /USD/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator(`[data-fx-month="${today.slice(0, 7)}"]`)).toBeVisible();
+  await page.getByRole('button', { name: '上个月' }).click();
+  await expect(page.locator(`[data-fx-month="${prev}"]`)).toBeVisible();
+  // 没有任何汇率时每天写「缺失」（文字，不只靠颜色）
+  await expect(day('01')).toContainText('缺失');
+
+  // 日期范围填同一汇率
+  await page.locator('#fx-from').fill(p('01'));
+  await page.locator('#fx-to').fill(p('03'));
+  await page.getByLabel('1 USD = ? 人民币').fill('7.1');
+  await page.getByRole('button', { name: '填入' }).click();
+  await expect(page.getByText('已保存 3 天的汇率')).toBeVisible();
+  for (const d of ['01', '02', '03']) await expect(day(d)).toContainText(/7\.1\s*手动/);
+  await expect(day('04')).toContainText('缺失 · 用');
+
+  // 逐日编辑：无效汇率在字段旁提示，改好后保存
+  await page.getByRole('button', { name: `编辑 ${p('04')} 的汇率` }).click();
+  const edit = page.locator(`#fx-edit-${p('04')}`);
+  const editSave = page.locator('form').filter({ has: edit }).getByRole('button', { name: '保存', exact: true });
+  await edit.fill('0');
+  await editSave.click();
+  await expect(page.getByRole('alert').filter({ hasText: '汇率要大于 0' })).toBeVisible();
+  await expect(edit).toHaveAttribute('aria-invalid', 'true');
+  await edit.fill('7.3');
+  await editSave.click();
+  await expect(day('04')).toContainText(/7\.3\s*手动/);
+
+  // 粘贴两列文本：先预览，无效行标橙色并写明原因，改好后才能保存
+  await page.getByRole('radio', { name: '粘贴文本' }).click();
+  await page.locator('#fx-paste').fill(`日期,汇率\n${p('05')},7.2\n${p('06')},abc\n2026-02-30,7`);
+  const preview = page.locator('[data-fx-preview]');
+  await expect(preview.locator('li')).toHaveCount(3);
+  const invalid = preview.locator('li[data-invalid]');
+  await expect(invalid).toHaveCount(2);
+  await expect(invalid.nth(0)).toContainText('汇率要是大于 0 的数字');
+  await expect(invalid.nth(1)).toContainText('日期不存在或格式不对');
+  await expect(invalid.nth(0).locator('.text-warn-text')).toHaveCSS('color', await page.evaluate(() => { const e = document.createElement('span'); e.style.color = 'var(--warn-text)'; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; }));
+  await expect(page.getByRole('button', { name: '保存 1 天' })).toBeDisabled();
+  await page.locator('#fx-paste').fill(`${p('05')},7.2\n${p('06')},7.25`);
+  await page.getByRole('button', { name: '保存 2 天' }).click();
+  await expect(page.getByText('已保存 2 天的汇率')).toBeVisible();
+  await expect(day('06')).toContainText(/7\.25\s*手动/);
+
+  // 另一个币种的月视图不受影响
+  await page.getByRole('radiogroup', { name: '币种' }).getByRole('radio', { name: /JPY/ }).click();
+  await page.getByRole('button', { name: '上个月' }).click();
+  await expect(day('01')).toContainText('缺失');
+  await page.getByRole('radiogroup', { name: '币种' }).getByRole('radio', { name: /USD/ }).click();
+  await page.getByRole('button', { name: '上个月' }).click();
+
+  // 手机：批量操作按钮不溢出，没有横向滚动
+  const desk = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('checkbox', { name: `选择 ${p('01')} 的手动汇率` }).check();
+  const del = page.getByRole('button', { name: '删除所选' });
+  const box = (await del.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.setViewportSize(desk);
+
+  // 勾选多条手动覆盖一次删除（二次确认），删后这些天恢复缺失，没勾选的保留
+  await page.getByRole('checkbox', { name: `选择 ${p('02')} 的手动汇率` }).check();
+  await expect(page.getByText('已选 2 条手动汇率')).toBeVisible();
+  await del.click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('删除 2 条手动汇率？');
+  await dialog.getByRole('button', { name: '删除' }).click();
+  await expect(page.getByText('已删除 2 条手动汇率，这些天改用自动汇率')).toBeVisible();
+  await expect(day('01')).toContainText('缺失');
+  await expect(day('02')).toContainText('缺失');
+  await expect(day('03')).toContainText(/7\.1\s*手动/);
+});

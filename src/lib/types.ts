@@ -88,3 +88,5 @@ export interface Batch {
   status: 'active' | 'undone'; importedAt: string; undoneAt: string | null; platformLabel: string; formatLabel: string; confirmed: number; pending: number; hasFile: boolean;
 }
 export interface Reminder { id: string; kind: string; title: string; link: string | null; tone: Tone; createdAt: string; readAt: string | null }
+/** 汇率月视图的一天：source 只看当天；rate/rateDate 是这天实际取用的（缺失时为替代日期的） */
+export interface FxDay { date: string; source: 'auto' | 'manual' | 'missing'; rate: number | null; rateDate: string | null; autoRate: number | null }

@@ -8,7 +8,7 @@ import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import { CURRENCIES, convertFromBase, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
 import type { DB } from '../db/index.ts';
 import {
-  accounts, categories, categoryRules, drafts, fxOverrides, importBatches, ledgers, merchantAliases, merchantMerges, merchants, payMethodMaps,
+  accounts, categories, categoryRules, drafts, fxOverrides, fxRates, importBatches, ledgers, merchantAliases, merchantMerges, merchants, payMethodMaps,
   priceChanges, reminders, subscriptionPeriods, subscriptions, transactions, userSettings, isTheme, type MergeSnapshot, type Theme,
 } from '../db/schema.ts';
 import { classifyRow } from '../domain/classify.ts';
@@ -18,8 +18,8 @@ import { blockers, isRefundOf, isSuspectedDuplicate } from '../domain/drafts.ts'
 import { exceedsTolerance, fitsPeriod, periodStatus } from '../domain/periods.ts';
 import { balanceEffect, summarizeByCategory, summarizeByMonth, trendMonths, trendTotals, type CategoryShare, type StatItem } from '../domain/stats.ts';
 import type { Cycle, DraftFlags, DraftKind, Platform, StandardRow, TxKind, TxSource } from '../domain/types.ts';
-import { notFound, rule, RuleError, type Result } from './errors.ts';
-import { rateFor } from './fx.ts';
+import { notFound, rule, RowsRuleError, RuleError, type Result, type RowError } from './errors.ts';
+import { rateFor, type FxDay } from './fx.ts';
 
 export interface LedgerScope {
   ledgerId: string;
@@ -131,6 +131,8 @@ export interface MergeRecordView {
 const PICK_KEYS = ['date', 'amount', 'merchantName', 'categoryId', 'accountId', 'note'] as const;
 const EDITABLE_TX = ['date', 'time', 'amount', 'merchantName', 'categoryId', 'note', 'accountId', 'toAccountId', 'toAmount', 'originalAmount', 'originalCurrency'] as const;
 const HORIZON_DAYS = 90;
+/** 批量写入、删除汇率的单次上限 */
+const FX_BATCH_MAX = 366;
 /** 恢复时视为引用、需要改写的字段（表列与草稿负载、标记里的同名字段）；平台单号等普通字符串不在其中 */
 const REF_KEYS = new Set([
   'id', 'accountId', 'toAccountId', 'batchId', 'categoryId', 'parentId', 'merchantId', 'draftId', 'resultId', 'subscriptionId', 'periodId',
@@ -757,6 +759,77 @@ export class LedgerService {
   deleteManualRate(date: string, currency: Currency): Result {
     this.db.delete(fxOverrides).where(and(eq(fxOverrides.ledgerId, this.ledgerId), eq(fxOverrides.date, date), eq(fxOverrides.currency, currency))).run();
     return { ok: true, message: t.result.done };
+  }
+  private fxCurrency(currency: unknown): asserts currency is 'USD' | 'JPY' {
+    if (currency !== 'USD' && currency !== 'JPY') rule(t.rule.invalidCurrency, 'currency');
+  }
+  /** 汇率月视图：手动覆盖按账本，自动汇率全站共用；取用规则同 rateFor */
+  fxMonth(currency: Currency, month: string) {
+    this.fxCurrency(currency);
+    if (!(typeof month === 'string' && /^\d{4}-\d{2}$/.test(month) && isIsoDate(`${month}-01`))) rule(t.rule.invalidMonth, 'month');
+    const from = `${month}-01`;
+    const to = monthEnd(month);
+    const auto = new Map(this.db.select().from(fxRates).where(and(eq(fxRates.currency, currency), gte(fxRates.date, from), lte(fxRates.date, to))).all().map((r) => [r.date, r.rate]));
+    const manual = new Map(this.db.select().from(fxOverrides).where(and(eq(fxOverrides.ledgerId, this.ledgerId), eq(fxOverrides.currency, currency), gte(fxOverrides.date, from), lte(fxOverrides.date, to))).all().map((r) => [r.date, r.rate]));
+    const days: FxDay[] = [];
+    for (let d = from; d <= to; d = addDays(d, 1)) {
+      const source = manual.has(d) ? 'manual' : auto.has(d) ? 'auto' : 'missing';
+      const used = source === 'missing' ? rateFor(this.db, this.ledgerId, currency, d) : null;
+      days.push({ date: d, source, rate: used ? used.rate : source === 'missing' ? null : (manual.get(d) ?? auto.get(d)!), rateDate: used ? used.rateDate : source === 'missing' ? null : d, autoRate: auto.get(d) ?? null });
+    }
+    return { currency, month, days };
+  }
+  /** 批量写入手动汇率：日期范围 + 单一汇率，或日期→汇率列表；任一条无效整批拒绝，单个事务写入 */
+  setManualRates(currency: Currency, input: { from?: unknown; to?: unknown; rate?: unknown; items?: unknown }): Result<{ count: number }> {
+    this.fxCurrency(currency);
+    const validRate = (r: unknown): r is number => typeof r === 'number' && Number.isFinite(r) && r > 0;
+    let items: { date: string; rate: number }[];
+    if (input.items === undefined) {
+      const { from, to, rate } = input;
+      if (!isIsoDate(from)) rule(t.rule.invalidDate, 'from');
+      if (!isIsoDate(to)) rule(t.rule.invalidDate, 'to');
+      const f = from as string;
+      const e = to as string;
+      if (f > e) rule(t.rule.fxRangeOrder, 'to');
+      if (diffDays(e, f) + 1 > FX_BATCH_MAX) rule(t.rule.fxBatchTooMany(FX_BATCH_MAX), 'to');
+      if (!validRate(rate)) rule(t.rule.rateInvalid, 'rate');
+      items = [];
+      for (let d = f; d <= e; d = addDays(d, 1)) items.push({ date: d, rate: rate as number });
+    } else {
+      const raw = input.items;
+      if (!Array.isArray(raw) || raw.length === 0) rule(t.rule.fxBatchEmpty, 'items');
+      const list = raw as unknown[];
+      if (list.length > FX_BATCH_MAX) rule(t.rule.fxBatchTooMany(FX_BATCH_MAX), 'items');
+      const rows: RowError[] = [];
+      const seen = new Set<string>();
+      list.forEach((x, index) => {
+        const { date, rate } = (x && typeof x === 'object' ? x : {}) as { date?: unknown; rate?: unknown };
+        if (!isIsoDate(date)) rows.push({ index, field: 'date', message: t.rule.invalidDate });
+        else if (seen.has(date)) rows.push({ index, field: 'date', message: t.rule.fxDuplicateDate(date) });
+        else if (!validRate(rate)) rows.push({ index, field: 'rate', message: t.rule.rateInvalid });
+        if (isIsoDate(date)) seen.add(date);
+      });
+      if (rows.length) throw new RowsRuleError(t.rule.fxRowsInvalid(rows.length), 'items', rows);
+      items = (list as { date: string; rate: number }[]).map(({ date, rate }) => ({ date, rate }));
+    }
+    return this.atomic(() => {
+      for (const { date, rate } of items) {
+        this.db.insert(fxOverrides).values({ ledgerId: this.ledgerId, date, currency, rate }).onConflictDoUpdate({ target: [fxOverrides.ledgerId, fxOverrides.date, fxOverrides.currency], set: { rate } }).run();
+      }
+      return { ok: true, message: t.result.ratesSaved(items.length), data: { count: items.length } };
+    });
+  }
+  /** 批量删除自己账本里某币种的手动覆盖；删后这些天回到自动汇率 */
+  deleteManualRates(currency: Currency, dates: unknown): Result<{ count: number }> {
+    this.fxCurrency(currency);
+    if (!Array.isArray(dates) || dates.length === 0) rule(t.rule.fxDeleteEmpty, 'dates');
+    const list = dates as unknown[];
+    if (list.length > FX_BATCH_MAX) rule(t.rule.fxBatchTooMany(FX_BATCH_MAX), 'dates');
+    if (!list.every(isIsoDate)) rule(t.rule.invalidDate, 'dates');
+    return this.atomic(() => {
+      const r = this.db.delete(fxOverrides).where(and(eq(fxOverrides.ledgerId, this.ledgerId), eq(fxOverrides.currency, currency), inArray(fxOverrides.date, list as string[]))).run();
+      return { ok: true, message: t.result.ratesDeleted(r.changes), data: { count: r.changes } };
+    });
   }
   listManualRates() {
     return this.db.select().from(fxOverrides).where(eq(fxOverrides.ledgerId, this.ledgerId)).orderBy(desc(fxOverrides.date)).all();

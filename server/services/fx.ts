@@ -22,3 +22,12 @@ export function rateFor(db: DB, ledgerId: string, currency: Currency, date: stri
   const later = db.select().from(fxRates).where(eq(fxRates.currency, currency)).orderBy(fxRates.date).limit(1).get();
   return later ? { rate: later.rate, rateDate: later.date, source: 'auto' } : null;
 }
+
+/** 月视图里的一天：source 只看当天有没有手动覆盖或自动汇率；rate/rateDate 是这天实际取用的汇率（缺失时为替代日期的） */
+export interface FxDay {
+  date: string;
+  source: 'auto' | 'manual' | 'missing';
+  rate: number | null;
+  rateDate: string | null;
+  autoRate: number | null;
+}
