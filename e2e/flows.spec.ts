@@ -1,4 +1,4 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理与商户管理
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销
 import iconv from 'iconv-lite';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -512,4 +512,49 @@ test('分类与商户：商户标签搜索与空状态、增删别名（之后�
   await page.getByRole('alertdialog').getByRole('button', { name: '删除' }).click();
   await expect(page.getByText('已删除商户「临时小摊」及它的别名和规则')).toBeVisible();
   await expect(page.getByText('没有找到「临时小摊」')).toBeVisible();
+});
+
+test('分类与商户：勾选两个商户合并（选保留、看预览），旧名字以后认到保留商户；在「最近合并」里撤销后恢复原样', async ({ page }) => {
+  await login(page);
+  const today = (await (await page.request.get('/api/me')).json()).today as string;
+  const acc = ((await (await page.request.get('/api/accounts')).json()).items as { id: string; currency: string }[]).find((a) => a.currency === 'CNY')!;
+  const spend = async (merchantName: string) => (await (await page.request.post('/api/transactions', { data: { kind: 'expense', amount: 1500, accountId: acc.id, date: today, merchantName } })).json()).data as { merchantName: string };
+  await spend('饿了么');
+  await spend('拉扎斯');
+  await spend('拉扎斯');
+
+  await page.goto('/catalog?tab=merchants');
+  const row = (name: string) => page.locator(`[data-merchant="${name}"]`);
+  const mergeBtn = page.getByRole('button', { name: /^合并/ });
+  await expect(mergeBtn).toBeDisabled();
+  await page.getByRole('checkbox', { name: '选择「拉扎斯」' }).check();
+  await page.getByRole('checkbox', { name: '选择「饿了么」' }).check();
+  await expect(page.getByRole('button', { name: '合并 2 个商户' })).toBeEnabled();
+  await page.getByRole('button', { name: '合并 2 个商户' }).click();
+
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { name: '合并 2 个商户' })).toBeVisible();
+  // 默认保留先勾选的；改选「饿了么」后预览跟着变
+  await expect(dialog.getByRole('radio', { name: /拉扎斯/ })).toBeChecked();
+  await dialog.getByRole('radio', { name: /饿了么/ }).check();
+  await expect(dialog).toContainText('2 笔交易改为「饿了么」');
+  await expect(dialog).toContainText('别名并入：拉扎斯');
+  await dialog.getByRole('button', { name: '合并', exact: true }).click();
+  await expect(page.getByText('已合并到「饿了么」，2 笔交易已迁过去；可以在「最近合并」里撤销')).toBeVisible();
+  await expect(row('拉扎斯')).toHaveCount(0);
+  await expect(row('饿了么')).toContainText('3 笔');
+  await expect(row('饿了么')).toContainText('拉扎斯');
+  const history = page.locator('[data-merge-history]');
+  await expect(history).toContainText('「拉扎斯」并入「饿了么」');
+  await expect(history).toContainText('迁移 2 笔交易、1 个别名');
+  // 以后记账、导入写旧名字认到保留商户
+  expect((await spend('拉扎斯网络')).merchantName).toBe('饿了么');
+
+  await history.getByRole('button', { name: '撤销合并' }).click();
+  await expect(page.getByText('已撤销合并，「拉扎斯」已恢复，2 笔交易回到原商户')).toBeVisible();
+  await expect(row('拉扎斯')).toContainText('2 笔');
+  // 合并后新增的那笔留在保留商户
+  await expect(row('饿了么')).toContainText('2 笔');
+  await expect(history).toContainText('已撤销');
+  await expect(history.getByRole('button', { name: '撤销合并' })).toHaveCount(0);
 });

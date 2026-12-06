@@ -8,8 +8,8 @@ import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import { CURRENCIES, convertFromBase, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
 import type { DB } from '../db/index.ts';
 import {
-  accounts, categories, categoryRules, drafts, fxOverrides, importBatches, ledgers, merchantAliases, merchants, payMethodMaps,
-  priceChanges, reminders, subscriptionPeriods, subscriptions, transactions, userSettings, isTheme, type Theme,
+  accounts, categories, categoryRules, drafts, fxOverrides, importBatches, ledgers, merchantAliases, merchantMerges, merchants, payMethodMaps,
+  priceChanges, reminders, subscriptionPeriods, subscriptions, transactions, userSettings, isTheme, type MergeSnapshot, type Theme,
 } from '../db/schema.ts';
 import { classifyRow } from '../domain/classify.ts';
 import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cycle.ts';
@@ -114,6 +114,19 @@ export interface TxQuery {
   offset?: number;
 }
 export type DraftFilter = 'all' | 'problems' | 'import' | 'ai';
+/** 合并预览：迁移多少交易与待确认草稿、哪些名字并入为别名、规则怎么处理、默认分类是否不同 */
+export interface MergePreview {
+  keepName: string;
+  txCount: number;
+  draftCount: number;
+  aliases: string[];
+  /** keep：保留商户自己的规则；move：改用被并入商户中最近的一条；none：都没有规则 */
+  rule: { kind: 'keep' | 'move' | 'none'; merchantName: string; categoryLabel: string; dropped: number };
+  categoryDiffers: boolean;
+}
+export interface MergeRecordView {
+  id: string; keepId: string; keepName: string; absorbed: string[]; txCount: number; aliasCount: number; ruleMoved: boolean; createdAt: string; undoneAt: string | null;
+}
 
 const PICK_KEYS = ['date', 'amount', 'merchantName', 'categoryId', 'accountId', 'note'] as const;
 const EDITABLE_TX = ['date', 'time', 'amount', 'merchantName', 'categoryId', 'note', 'accountId', 'toAccountId', 'toAmount', 'originalAmount', 'originalCurrency'] as const;
@@ -298,6 +311,16 @@ export class LedgerService {
         };
         this.db.update(drafts).set({ payload }).where(and(eq(drafts.id, d.id), eq(drafts.ledgerId, this.ledgerId))).run();
       }
+      // 未撤销合并的快照：被并入商户的默认分类与规则同样改指目标；没有目标时默认分类清空、规则不再恢复
+      for (const m of this.db.select().from(merchantMerges).where(and(eq(merchantMerges.ledgerId, this.ledgerId), isNull(merchantMerges.undoneAt))).all()) {
+        const s = m.snapshot;
+        if (!s.merchants.some((x) => x.categoryId === cat.id) && !s.rules.some((x) => x.categoryId === cat.id)) continue;
+        const snapshot = {
+          ...s, merchants: s.merchants.map((x) => (x.categoryId === cat.id ? { ...x, categoryId: to } : x)),
+          rules: to ? s.rules.map((x) => (x.categoryId === cat.id ? { ...x, categoryId: to } : x)) : s.rules.filter((x) => x.categoryId !== cat.id),
+        };
+        this.db.update(merchantMerges).set({ snapshot }).where(and(eq(merchantMerges.id, m.id), eq(merchantMerges.ledgerId, this.ledgerId))).run();
+      }
       this.db.delete(categories).where(and(eq(categories.id, cat.id), eq(categories.ledgerId, this.ledgerId))).run();
       return { ok: true, message: target ? t.result.categoryMigrated(cat.name, this.categoryPath(target.id)) : t.result.categoryDeleted(cat.name) };
     });
@@ -408,6 +431,146 @@ export class LedgerService {
       this.db.delete(categoryRules).where(and(eq(categoryRules.ledgerId, this.ledgerId), eq(categoryRules.merchantId, m.id))).run();
       this.db.delete(merchants).where(and(eq(merchants.id, m.id), eq(merchants.ledgerId, this.ledgerId))).run();
       return { ok: true, message: t.result.merchantDeleted(m.name) };
+    });
+  }
+  /** 合并的计划：校验勾选、找出要迁的交易与草稿、要并入的别名、规则处理。预览与合并共用 */
+  private mergePlan(keepId: string, ids: string[]) {
+    const uniq = [...new Set(Array.isArray(ids) ? ids : [])];
+    if (uniq.length < 2) rule(t.rule.mergeNeedTwo);
+    if (!uniq.includes(keepId)) rule(t.rule.mergeKeepInList);
+    const all = uniq.map((x) => this.getMerchant(x) ?? notFound(t.rule.merchantNotFound));
+    const keep = all.find((m) => m.id === keepId)!;
+    const others = all.filter((m) => m.id !== keepId);
+    const otherIds = others.map((m) => m.id);
+    const txs = this.db.select({ id: transactions.id, merchantId: transactions.merchantId, merchantName: transactions.merchantName }).from(transactions)
+      .where(and(eq(transactions.ledgerId, this.ledgerId), inArray(transactions.merchantId, otherIds))).orderBy(sql`rowid`).all();
+    const pending = this.pendingDrafts().filter((d) => d.kind === 'transaction' && otherIds.includes((d.payload as { merchantId?: string | null }).merchantId ?? ''));
+    const aliases = this.db.select().from(merchantAliases).where(and(eq(merchantAliases.ledgerId, this.ledgerId), inArray(merchantAliases.merchantId, otherIds))).orderBy(sql`rowid`).all();
+    // 被并入商户的名字与别名，与保留商户已有的名字、别名不分大小写去重
+    const seen = new Set([keep.name, ...this.aliasesOf(keep.id).map((a) => a.alias)].map((x) => x.toLowerCase()));
+    const newAliases: string[] = [];
+    for (const m of others) {
+      for (const a of [m.name, ...aliases.filter((x) => x.merchantId === m.id).map((x) => x.alias)]) {
+        if (seen.has(a.toLowerCase())) continue;
+        seen.add(a.toLowerCase());
+        newAliases.push(a);
+      }
+    }
+    const keepRule = this.db.select().from(categoryRules).where(and(eq(categoryRules.ledgerId, this.ledgerId), eq(categoryRules.merchantId, keep.id))).get();
+    // 被并入商户的规则，最近学到 / 设置的在前
+    const otherRules = this.db.select().from(categoryRules).where(and(eq(categoryRules.ledgerId, this.ledgerId), inArray(categoryRules.merchantId, otherIds)))
+      .orderBy(desc(categoryRules.learnedOn), sql`rowid desc`).all();
+    const movedRule = keepRule ? null : (otherRules[0] ?? null);
+    return { keep, others, txs, pending, aliases, newAliases, keepRule, otherRules, movedRule };
+  }
+  mergePreview(keepId: string, ids: string[]): MergePreview {
+    const p = this.mergePlan(keepId, ids);
+    const cats = this.categoryMap();
+    const label = (id: string) => this.categoryPath(id, cats);
+    const kept = p.keepRule ?? p.movedRule;
+    const rule: MergePreview['rule'] = !kept ? { kind: 'none', merchantName: '', categoryLabel: '', dropped: 0 } : {
+      kind: p.keepRule ? 'keep' : 'move',
+      merchantName: p.keepRule ? p.keep.name : p.others.find((m) => m.id === kept.merchantId)!.name,
+      categoryLabel: label(kept.categoryId),
+      dropped: p.otherRules.length - (p.keepRule ? 0 : 1),
+    };
+    const keepCat = this.categoryForMerchant(p.keep.id);
+    const categoryDiffers = p.others.some((m) => {
+      const c = this.categoryForMerchant(m.id);
+      return c != null && c !== keepCat;
+    });
+    return { keepName: p.keep.name, txCount: p.txs.length, draftCount: p.pending.length, aliases: p.newAliases, rule, categoryDiffers };
+  }
+  /**
+   * 合并（单事务）：被并入商户的交易与未确认草稿改指保留商户并同步显示名（系统整理，不改版本号）；名字与别名并入为保留商户的别名；
+   * 规则：保留商户有就保留，否则改指被并入中最近的一条；被并入商户删除。不改任何交易的分类。写一条合并记录，保存撤销所需快照
+   */
+  mergeMerchants(keepId: string, ids: string[]): Result<{ id: string }> {
+    return this.atomic(() => {
+      const p = this.mergePlan(keepId, ids);
+      const { keep, others } = p;
+      const otherIds = others.map((m) => m.id);
+      const snapshot: MergeSnapshot = {
+        merchants: others.map((m) => ({ id: m.id, name: m.name, categoryId: m.categoryId, createdAt: m.createdAt })),
+        aliases: p.aliases.map((a) => ({ id: a.id, merchantId: a.merchantId, alias: a.alias })),
+        rules: p.otherRules.map((r) => ({ id: r.id, merchantId: r.merchantId, categoryId: r.categoryId, source: r.source, learnedOn: r.learnedOn })),
+        movedRuleId: p.movedRule?.id ?? null,
+        transactions: p.txs.map((x) => ({ id: x.id, merchantId: x.merchantId!, merchantName: x.merchantName })),
+        drafts: p.pending.map((d) => {
+          const pl = d.payload as { merchantId: string; merchantName: string };
+          return { id: d.id, merchantId: pl.merchantId, merchantName: pl.merchantName };
+        }),
+        addedAliasIds: [],
+      };
+      // 由草稿入账的退款显示名带「退款」后缀，合并时保留（与改名一致）
+      const refundNames = new Set(others.map((m) => `${m.name} ${t.refundSuffix}`));
+      for (const x of p.txs) {
+        const merchantName = refundNames.has(x.merchantName) ? `${keep.name} ${t.refundSuffix}` : keep.name;
+        this.db.update(transactions).set({ merchantId: keep.id, merchantName }).where(and(eq(transactions.id, x.id), eq(transactions.ledgerId, this.ledgerId))).run();
+      }
+      for (const d of p.pending) {
+        const pl = d.payload as { kind?: string };
+        const merchantName = pl.kind === 'refund' ? `${keep.name} ${t.refundSuffix}` : keep.name;
+        this.db.update(drafts).set({ payload: { ...pl, merchantId: keep.id, merchantName } }).where(and(eq(drafts.id, d.id), eq(drafts.ledgerId, this.ledgerId))).run();
+      }
+      snapshot.addedAliasIds = p.newAliases.map((a) => this.insertAlias(keep.id, a));
+      if (p.movedRule) this.db.update(categoryRules).set({ merchantId: keep.id }).where(and(eq(categoryRules.id, p.movedRule.id), eq(categoryRules.ledgerId, this.ledgerId))).run();
+      this.db.delete(merchantAliases).where(and(eq(merchantAliases.ledgerId, this.ledgerId), inArray(merchantAliases.merchantId, otherIds))).run();
+      this.db.delete(categoryRules).where(and(eq(categoryRules.ledgerId, this.ledgerId), inArray(categoryRules.merchantId, otherIds))).run();
+      this.db.delete(merchants).where(and(eq(merchants.ledgerId, this.ledgerId), inArray(merchants.id, otherIds))).run();
+      const id = randomUUID();
+      this.db.insert(merchantMerges).values({ id, ledgerId: this.ledgerId, keepId: keep.id, keepName: keep.name, snapshot }).run();
+      return { ok: true, message: t.result.merged(keep.name, p.txs.length), data: { id } };
+    });
+  }
+  /** 最近合并，新的在前；保留商户还在时显示它现在的名字 */
+  listMerges(limit = 10): MergeRecordView[] {
+    const names = new Map(this.db.select({ id: merchants.id, name: merchants.name }).from(merchants).where(eq(merchants.ledgerId, this.ledgerId)).all().map((m) => [m.id, m.name]));
+    return this.db.select().from(merchantMerges).where(eq(merchantMerges.ledgerId, this.ledgerId)).orderBy(sql`rowid desc`).limit(limit).all().map((r) => ({
+      id: r.id, keepId: r.keepId, keepName: names.get(r.keepId) ?? r.keepName, absorbed: r.snapshot.merchants.map((m) => m.name),
+      txCount: r.snapshot.transactions.length, aliasCount: r.snapshot.addedAliasIds.length, ruleMoved: !!r.snapshot.movedRuleId, createdAt: r.createdAt, undoneAt: r.undoneAt,
+    }));
+  }
+  /**
+   * 撤销合并（单事务）：按原 ID 恢复被并入商户、别名、规则；记录里仍指向保留商户的交易与待确认草稿改回原商户与原显示名（已删的跳过）；
+   * 移除合并时新加的别名。合并后新增的交易留在保留商户。只能撤销保留商户最近一次未撤销的合并
+   */
+  undoMerge(id: string): Result {
+    return this.atomic(() => {
+      const rec = this.db.select().from(merchantMerges).where(and(eq(merchantMerges.id, id), eq(merchantMerges.ledgerId, this.ledgerId))).get() ?? notFound(t.rule.mergeNotFound);
+      if (rec.undoneAt) rule(t.rule.mergeUndone);
+      const s = rec.snapshot;
+      // 之后的未撤销合并里，保留商户又当了保留方或被并入，都要先撤销那次
+      const live = this.db.select({ id: merchantMerges.id, keepId: merchantMerges.keepId, snapshot: merchantMerges.snapshot }).from(merchantMerges)
+        .where(and(eq(merchantMerges.ledgerId, this.ledgerId), isNull(merchantMerges.undoneAt))).orderBy(sql`rowid`).all();
+      const newer = live.slice(live.findIndex((x) => x.id === rec.id) + 1);
+      const keep = this.getMerchant(rec.keepId);
+      if (newer.some((x) => x.keepId === rec.keepId || x.snapshot.merchants.some((m) => m.id === rec.keepId))) rule(t.rule.mergeUndoNewerFirst(keep?.name ?? rec.keepName));
+      if (!keep) rule(t.rule.mergeKeepGone(rec.keepName));
+      for (const m of s.merchants) {
+        const clash = this.db.select({ id: merchants.id }).from(merchants).where(and(eq(merchants.ledgerId, this.ledgerId), eq(merchants.name, m.name))).get();
+        if (clash) rule(t.rule.mergeUndoNameTaken(m.name));
+      }
+      const ledgerId = this.ledgerId;
+      if (s.addedAliasIds.length) this.db.delete(merchantAliases).where(and(eq(merchantAliases.ledgerId, ledgerId), inArray(merchantAliases.id, s.addedAliasIds))).run();
+      if (s.movedRuleId) this.db.delete(categoryRules).where(and(eq(categoryRules.ledgerId, ledgerId), eq(categoryRules.id, s.movedRuleId))).run();
+      for (const m of s.merchants) this.db.insert(merchants).values({ ...m, ledgerId }).run();
+      for (const a of s.aliases) this.db.insert(merchantAliases).values({ ...a, ledgerId }).run();
+      for (const r of s.rules) this.db.insert(categoryRules).values({ ...r, ledgerId }).run();
+      let moved = 0;
+      for (const x of s.transactions) {
+        moved += this.db.update(transactions).set({ merchantId: x.merchantId, merchantName: x.merchantName })
+          .where(and(eq(transactions.id, x.id), eq(transactions.ledgerId, ledgerId), eq(transactions.merchantId, rec.keepId))).run().changes;
+      }
+      const back = new Map(s.drafts.map((x) => [x.id, x]));
+      for (const d of this.pendingDrafts()) {
+        const orig = back.get(d.id);
+        const pl = d.payload as { merchantId?: string | null };
+        if (!orig || d.kind !== 'transaction' || pl.merchantId !== rec.keepId) continue;
+        this.db.update(drafts).set({ payload: { ...pl, merchantId: orig.merchantId, merchantName: orig.merchantName } }).where(and(eq(drafts.id, d.id), eq(drafts.ledgerId, ledgerId))).run();
+      }
+      this.db.update(merchantMerges).set({ undoneAt: nowIso() }).where(and(eq(merchantMerges.id, rec.id), eq(merchantMerges.ledgerId, ledgerId))).run();
+      return { ok: true, message: t.result.mergeUndone(s.merchants.map((m) => m.name), moved) };
     });
   }
   addMerchant(input: { name: string; aliases?: string[]; categoryId?: string | null }) {

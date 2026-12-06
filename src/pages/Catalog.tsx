@@ -1,15 +1,15 @@
 import { useState, type DragEvent } from 'react';
 import { useSearchParams } from 'react-router';
-import { ArrowDown, ArrowRightLeft, ArrowUp, ChevronDown, FolderTree, GitMerge, GripVertical, MoreHorizontal, Pencil, Plus, Search, SearchX, Store, Trash2, Waypoints, X } from 'lucide-react';
+import { ArrowDown, ArrowRightLeft, ArrowUp, Check, ChevronDown, FolderTree, GitMerge, GripVertical, MoreHorizontal, Pencil, Plus, Search, SearchX, Store, Trash2, Undo2, Waypoints, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Card, CardTitle, CategoryOptions, ConfirmDialog, EmptyState, ErrorState, Field, PageHeader, Segmented, Select, SkeletonRows } from '@/components/common';
+import { Card, CardTitle, CategoryOptions, ConfirmDialog, EmptyState, ErrorState, Field, PageHeader, Segmented, Select, SkeletonRows, StatusTag } from '@/components/common';
 import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
-import { useCategories, useLedgerAction, useMe, useMerchants } from '@/lib/queries';
+import { useCategories, useLedgerAction, useMe, useMergePreview, useMerchants, useMerges } from '@/lib/queries';
 import type { Category, CategoryUsage, Merchant } from '@/lib/types';
 
 const ct = t.ui.catalog;
@@ -257,8 +257,10 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
   const all = list.data?.items ?? [];
   // 接口按建立顺序返回（交易页下拉用）；这里最近用过的在前，没交易的按名称
   const shown = all.filter((m) => matches(m, q)).sort((a, b) => (b.lastDate ?? '').localeCompare(a.lastDate ?? '') || a.name.localeCompare(b.name, 'zh-CN'));
-  // 勾选只记选择状态；合并动作由后续工单接上
+  // 勾选顺序即弹窗里的顺序；已不在列表里的（被合并或删除）不算
   const [picked, setPicked] = useState<string[]>([]);
+  const pickedItems = picked.map((id) => all.find((m) => m.id === id)).filter((m): m is Merchant => !!m);
+  const [merging, setMerging] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; name: string; error?: string } | null>(null);
   const [aliasing, setAliasing] = useState<{ id: string; alias: string; error?: string } | null>(null);
   const [deleting, setDeleting] = useState<Merchant | null>(null);
@@ -297,10 +299,10 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
             <input type="search" value={q} onChange={(e) => onQ(e.target.value)} placeholder={mt.search} aria-label={mt.search}
               className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-text-2" />
           </label>
-          <Button disabled title={mt.mergeLater} className="max-sm:px-3"><GitMerge aria-hidden />{mt.merge(picked.length)}</Button>
+          <Button disabled={pickedItems.length < 2} title={pickedItems.length < 2 ? mt.mergeHint : undefined} onClick={() => setMerging(true)} className="max-sm:px-3"><GitMerge aria-hidden />{mt.merge(pickedItems.length)}</Button>
         </div>
         <p className="num mb-2 text-[13px] text-text-2">
-          {[mt.total(all.length), q.trim() && mt.found(shown.length), picked.length > 0 && mt.picked(picked.length)].filter(Boolean).join(' · ')}
+          {[mt.total(all.length), q.trim() && mt.found(shown.length), pickedItems.length > 0 && mt.picked(pickedItems.length)].filter(Boolean).join(' · ')}
         </p>
         {list.isPending ? <SkeletonRows rows={5} /> : list.isError ? <ErrorState error={list.error} onRetry={() => void list.refetch()} /> : !all.length ? (
           <EmptyState icon={Store} title={mt.empty} lead={mt.emptyLead} />
@@ -362,13 +364,98 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
           </ul>
         )}
       </Card>
-      {/* 「最近合并」位置预留：合并与撤销由后续工单接上 */}
-      <Card>
-        <CardTitle>{mt.history}</CardTitle>
-        <p className="py-4 text-center text-[14px] text-text-2">{mt.historyEmpty}</p>
-      </Card>
+      <MergeHistory year={year} />
+      <MergeDialog key={merging ? pickedItems.map((m) => m.id).join() : 'closed'} open={merging} items={pickedItems} onClose={() => setMerging(false)} onDone={() => { setMerging(false); setPicked([]); }} />
       <ConfirmDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)} title={mt.deleteTitle(deleting?.name ?? '')} body={mt.deleteBody} confirmLabel={t.ui.common.delete}
         busy={del.isPending} onConfirm={() => deleting && del.mutate(deleting.id)} />
     </div>
+  );
+}
+
+/** 合并弹窗：选保留的商户，预览由服务端按同一套规则算出 */
+function MergeDialog({ open, items, onClose, onDone }: { open: boolean; items: Merchant[]; onClose: () => void; onDone: () => void }) {
+  const [keepId, setKeepId] = useState(items[0]?.id ?? '');
+  const ids = items.map((m) => m.id);
+  const preview = useMergePreview(keepId, ids, open && items.length >= 2);
+  const merge = useLedgerAction(() => api.post<Result>('/api/merchants/merge', { keepId, ids }), { onDone });
+  const p = preview.data;
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent data-merge-dialog>
+        <DialogHeader>
+          <DialogTitle className="pr-10 text-[19px] font-semibold">{mt.mergeTitle(items.length)}</DialogTitle>
+          <DialogDescription>{mt.mergeLead}</DialogDescription>
+        </DialogHeader>
+        <fieldset className="grid gap-2">
+          <legend className="mb-1.5 text-[14px] font-medium">{mt.keep}</legend>
+          {items.map((m) => (
+            <label key={m.id} className={cn('flex cursor-pointer items-center gap-3 rounded-inner border px-3 py-2.5 focus-within:ring-3 focus-within:ring-ring/50', keepId === m.id ? 'border-accent-c bg-accent-c/8' : 'border-sep')}>
+              <input type="radio" name="merge-keep" checked={keepId === m.id} onChange={() => setKeepId(m.id)} className="size-4 shrink-0 accent-[var(--accent-c)]" />
+              <span className="min-w-0 flex-1">
+                <span className="font-semibold break-words">{m.name}</span>
+                {/* 弹窗玻璃底上 13px 的次要色对比不足 4.5:1，这里加深一档 */}
+                <span className="num ml-2 text-[13px] text-[color-mix(in_srgb,var(--text)_60%,var(--text-2))]">{mt.keepMeta(m.txCount, m.autoCategoryLabel)}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        <div className="min-h-[7.5rem] rounded-inner bg-inset p-3 text-[14px]" aria-live="polite">
+          <p className="mb-1.5 font-medium">{mt.after}</p>
+          {preview.isPending ? <SkeletonRows rows={3} /> : preview.isError ? <ErrorState error={preview.error} onRetry={() => void preview.refetch()} /> : p && (
+            <>
+              <ul className="num grid gap-1 text-text-2">
+                {[mt.previewTx(p.txCount, p.draftCount, p.keepName), mt.previewAliases(p.aliases), mt.previewRule(p.rule, p.keepName)].map((line) => (
+                  <li key={line} className="flex gap-2"><Check className="mt-0.5 size-4 shrink-0 text-ok-text" aria-hidden /><span className="min-w-0 break-words">{line}</span></li>
+                ))}
+              </ul>
+              {p.categoryDiffers && (
+                <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1"><StatusTag tone="warning" label={mt.categoryDiffers} /><span className="text-text-2">{mt.categoryKept}</span></p>
+              )}
+            </>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="secondary" onClick={onClose}>{t.ui.common.cancel}</Button>
+          <Button disabled={!p || merge.isPending} onClick={() => merge.mutate(undefined)}><GitMerge aria-hidden />{mt.mergeDo}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** 浏览器本地日期（合并时间是 ISO 时间戳） */
+const localDate = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** 「最近合并」：未撤销的可以撤销；撤销顺序不对时由服务端拒绝并提示先撤销更新的那次 */
+function MergeHistory({ year }: { year: string | undefined }) {
+  const q = useMerges();
+  const undo = useLedgerAction((id: string) => api.post<Result>(`/api/merchant-merges/${id}/undo`));
+  const items = q.data?.items ?? [];
+  return (
+    <Card data-merge-history>
+      <CardTitle>{mt.history}</CardTitle>
+      {q.isPending ? <SkeletonRows rows={2} /> : q.isError ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : !items.length ? (
+        <p className="py-4 text-center text-[14px] text-text-2">{mt.historyEmpty}</p>
+      ) : (
+        <ul className="grid gap-2">
+          {items.map((h) => {
+            const d = localDate(h.createdAt);
+            return (
+              <li key={h.id} data-merge={h.keepName} className="rounded-inner bg-inset p-3">
+                <p className="text-[15px] font-medium break-words">{mt.historyItem(h.absorbed, h.keepName)}</p>
+                <p className="num mt-0.5 text-[13px] text-text-2">{mt.lastDate(d, d.slice(0, 4) === year)} · {mt.historyDetail(h.txCount, h.aliasCount, h.ruleMoved)}</p>
+                {h.undoneAt ? <StatusTag tone="neutral" label={mt.undone} className="mt-2" /> : (
+                  <Button variant="secondary" size="sm" className="mt-2" disabled={undo.isPending} onClick={() => undo.mutate(h.id)}><Undo2 aria-hidden />{mt.undo}</Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className="mt-3 text-[13px] text-text-2">{mt.historyNote}</p>
+    </Card>
   );
 }

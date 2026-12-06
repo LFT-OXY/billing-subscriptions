@@ -130,6 +130,28 @@ export const categoryRules = sqliteTable('category_rules', {
   learnedOn: text('learned_on').notNull(),
 }, (t) => [uniqueIndex('rules_ledger_merchant').on(t.ledgerId, t.merchantId)]);
 
+/** 撤销合并所需的快照：被并入商户的原始行、别名、规则，被迁移的交易与草稿（原商户与显示名），新加到保留商户上的别名 */
+export interface MergeSnapshot {
+  merchants: { id: string; name: string; categoryId: string | null; createdAt: string }[];
+  aliases: { id: string; merchantId: string; alias: string }[];
+  rules: { id: string; merchantId: string; categoryId: string; source: 'learned' | 'manual'; learnedOn: string }[];
+  /** 保留商户原来没有规则时，改指保留商户的那条被并入规则 */
+  movedRuleId: string | null;
+  transactions: { id: string; merchantId: string; merchantName: string }[];
+  drafts: { id: string; merchantId: string; merchantName: string }[];
+  addedAliasIds: string[];
+}
+/** 商户合并记录：不进全量导出（恢复时 ID 全部重新生成，快照无法对应）。保留商户可能之后被删或并入别处，不加外键 */
+export const merchantMerges = sqliteTable('merchant_merges', {
+  id: id(),
+  ledgerId: ledgerId(),
+  keepId: text('keep_id').notNull(),
+  keepName: text('keep_name').notNull(),
+  snapshot: text('snapshot', { mode: 'json' }).$type<MergeSnapshot>().notNull(),
+  createdAt: createdAt(),
+  undoneAt: text('undone_at'),
+}, (t) => [index('merges_ledger_keep').on(t.ledgerId, t.keepId)]);
+
 export const payMethodMaps = sqliteTable('pay_method_maps', {
   ledgerId: ledgerId(),
   platform: text('platform').notNull(),

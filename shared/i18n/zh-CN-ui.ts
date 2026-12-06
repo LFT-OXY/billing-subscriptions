@@ -90,7 +90,7 @@ export const ui = {
     title: '设置', personal: '个人', theme: '主题', themes: { light: '浅色', dark: '深色', system: '跟随系统' } as Record<string, string>, reduceMotion: '减少动效', reduceMotionHint: '关掉卡片展开、飞入和数字滚动，只保留淡入淡出',
     timezone: '时区', timezoneHint: '决定「今天」是哪一天，以及订阅何时到期', security: '安全', changePassword: '修改密码', currentPassword: '当前密码', newPassword: '新密码',
     totp: '两步验证（TOTP）', totpOn: '已开启', totpOff: '未开启', totpSetup: '开启两步验证', totpScan: '在验证器 App 里添加这个密钥，或打开下面的链接：', totpCode: '输入 App 里显示的 6 位验证码', totpEnable: '验证并开启', totpDisable: '关闭两步验证',
-    data: '数据', exportJson: '导出全部数据（JSON）', exportJsonHint: '账户、交易、订阅及各期、草稿、规则和设置，可在空账号里原样恢复', exportCsv: '导出交易（CSV）', restore: '从 JSON 恢复', restoreHint: '只能恢复到没有账户、交易和订阅的空账号', restoreTitle: '从这个文件恢复？', restoreBody: '会把文件里的全部数据写入当前账号。',
+    data: '数据', exportJson: '导出全部数据（JSON）', exportJsonHint: '账户、交易、订阅及各期、草稿、商户、规则和设置，可在空账号里原样恢复；合并历史不随导出迁移', exportCsv: '导出交易（CSV）', restore: '从 JSON 恢复', restoreHint: '只能恢复到没有账户、交易和订阅的空账号；合并历史不随导出迁移，恢复后「最近合并」为空', restoreTitle: '从这个文件恢复？', restoreBody: '会把文件里的全部数据写入当前账号。',
     fx: '汇率', fxLead: '每天自动拉取 USD、JPY 对人民币；可手动覆盖某一天', fxToday: (d: string) => `${d} 使用的汇率`, fxFrom: (d: string) => `来自 ${d}`, fxManual: '手动', fxOverride: '手动覆盖', fxDate: '日期', fxRate: '1 外币 = ? 人民币', fxNone: '还没有汇率数据',
     categories: '分类与商户', categoriesLead: '两级分类、商户和「商户 → 分类」规则在单独的页面管理', openCatalog: '打开', deleteRateTitle: '删除这条手动汇率？', deleteRateBody: '删除后这一天改用自动拉取的汇率。',
     later: '后续版本', notify: '通知渠道（Telegram、Bark）', mcp: 'AI 助手接入（MCP）',
@@ -148,7 +148,19 @@ export const ui = {
     migrateTo: '迁到', migratePick: '选择分类', migrate: '迁移并删除',
     merchants: {
       search: '搜商户名或别名', total: (n: number) => `${n} 个商户`, found: (n: number) => `找到 ${n} 个`, picked: (n: number) => `已选 ${n} 个`,
-      merge: (n: number) => (n >= 2 ? `合并 ${n} 个商户` : '合并'), mergeLater: '合并商户在后续版本提供',
+      merge: (n: number) => (n >= 2 ? `合并 ${n} 个商户` : '合并'), mergeHint: '勾选两个以上的商户可以合并',
+      mergeTitle: (n: number) => `合并 ${n} 个商户`, mergeLead: '选一个保留下来的商户，其余商户的交易、别名和规则都迁到它名下。可以在「最近合并」里撤销。',
+      keep: '保留', keepMeta: (n: number, cat: string | null) => `${n} 笔 · ${cat ?? '未设置默认分类'}`, after: '合并后', mergeDo: '合并',
+      previewTx: (n: number, drafts: number, name: string) => `${n} 笔交易${drafts ? `和 ${drafts} 条待确认草稿` : ''}改为「${name}」`,
+      previewAliases: (list: string[]) => (list.length ? `别名并入：${list.join('、')}` : '没有新的别名要并入'),
+      previewRule: (r: { kind: 'keep' | 'move' | 'none'; merchantName: string; categoryLabel: string; dropped: number }, keep: string) =>
+        r.kind === 'none' ? '都没有「商户 → 分类」规则，合并后也没有'
+          : `${r.kind === 'keep' ? `规则保留「${keep} → ${r.categoryLabel}」` : `改用「${r.merchantName}」的规则：「${keep} → ${r.categoryLabel}」`}${r.dropped ? `，另外 ${r.dropped} 条规则删除` : ''}`,
+      categoryDiffers: '两边默认分类不同', categoryKept: '已有交易的分类不会改动。',
+      historyItem: (absorbed: string[], keep: string) => `${absorbed.map((x) => `「${x}」`).join('')}并入「${keep}」`,
+      historyDetail: (tx: number, aliases: number, rule: boolean) => `迁移 ${tx} 笔交易、${aliases} 个别名${rule ? '、1 条规则' : ''}`,
+      undo: '撤销合并', undone: '已撤销',
+      historyNote: '撤销合并会把迁过去的交易、别名和规则还给原商户；合并后新增的交易留在合并后的商户。',
       pick: (n: string) => `选择「${n}」`, meta: (n: number, last: string | null) => (last ? `${n} 笔 · 最近 ${last}` : '还没有交易'),
       lastDate: (d: string, sameYear: boolean) => {
         const [y, m, day] = d.split('-').map(Number);
