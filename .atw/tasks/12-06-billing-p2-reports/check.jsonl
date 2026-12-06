@@ -1,0 +1,6 @@
+{"file": ".atw/spec/backend/index.md", "reason": "后端分层规范入口（API、数据库、迁移、错误处理）"}
+{"file": ".atw/spec/frontend/index.md", "reason": "前端分层规范入口"}
+{"file": ".atw/spec/frontend/design-system.md", "reason": "设计规范，含 2026-12-06 新增的数据图表一节与导航第 5 项「统计」"}
+{"file": ".atw/spec/guides/index.md", "reason": "跨层思考指南入口"}
+{"file": ".atw/tasks/12-06-billing-p2-reports/ui-direction.md", "reason": "P2 设计说明与视觉基线表，界面验收对照"}
+{"file": ".atw/tasks/12-05-billing-subscriptions/prd.md", "reason": "父任务：统计口径与关键业务规则、数据模型要点"}
