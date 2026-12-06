@@ -17,6 +17,7 @@
 | 商户合并与撤销各在一个事务内，中途失败不留部分改动；合并不改交易分类与版本号；撤销只许某保留商户最近一次未撤销的合并，恢复的名称与别名经 `merchantsUsingName` 查重，合并后改写过的规则留在保留商户；合并记录不进导出 | test | `tests/merchant-merge.test.ts`（:59–:404，回滚 :328、:343） | 12-06-billing-p2-reports 工单 07 | — |
 | 拆出别名在一个事务内：新建商户、别名换新 ID 移过去；勾选迁移时只迁来源为支付宝 / 微信且对方名称包含该别名的交易与待确认导入草稿，不看商户显示名，手动交易不迁；不写合并记录 | test | `tests/merchant-split.test.ts` | 12-06-billing-p2-reports 工单 08（匹配口径与草稿跟迁由用户 2026-12-06 确认） | — |
 | 「商户 → 分类」规则：每个商户最多一条，已有时新建被拒；改分类来源变手动、日期为今天；改或删不回写已入账交易；确认草稿时的学习只更新来源为「学到的」规则，手动规则不被覆盖（P1 行为变化）；自动填分类（`categoryForMerchant(merchantId, kind)`）只取与交易收支类型对得上的规则或商户默认分类，退款按支出 | test | `tests/category-rules.test.ts`（:57–:308，学习 :178、按类型匹配 :207）；实现 `server/services/ledger.ts:665` | 12-06-billing-p2-reports 工单 09（按类型匹配由用户 2026-12-06 决定） | — |
+| 汇率批量维护：月视图给每天汇率与来源（手动按账本、自动全站共用）；批量写入单次上限 366、每条校验日期 / 汇率为正 / 币种只 USD 与 JPY，任一条无效整批拒绝并返回逐行错误；批量删除只删本账本手动覆盖；取汇率的替代规则（`rateFor`，之前最近一天，同日手动优先）不变，删除后不一定回到自动汇率 | test | `tests/fx-batch.test.ts`、`tests/fx-paste.test.ts`；实现 `server/services/ledger.ts:767`–`:821`、`server/services/fx.ts:16` | 12-06-billing-p2-reports 工单 10 | — |
 | 恢复数据拒绝指向文件外的 UUID 与不合法设置 | test | `tests/review-fixes.test.ts` | 评审发现（P1） | — |
 | 恢复数据逐行校验字段取值（金额整数、币种与 kind/状态取值、日期合法），不合法整份拒绝不写入；只改写引用字段，指向已删除记录的可空引用恢复为空 | test | `tests/review-fixes.test.ts`「备份恢复：自己导出的文件一定能恢复，恢复时逐行校验」 | 评审复核遗留（P1） | — |
 | 删除数据目录文件前解析符号链接、限定 imports/ 与 backups/ | test | `tests/review-fixes.test.ts`「数据目录文件删除」 | 评审发现（P1） | — |

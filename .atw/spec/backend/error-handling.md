@@ -10,6 +10,7 @@
 
 ### 3. Contracts
 - 响应体：`{ error: { message: string, field?: string } }`，`message` 直接给用户看（来自消息目录 `shared/i18n/zh-CN.ts`），`field` 是表单字段名，前端把它显示在对应字段旁。
+- 批量写入整批拒绝时用 `RowsRuleError`（422，继承 `RuleError`），响应体多一个 `rows: { index, field, message }[]` 逐行错误，什么都不写（目前用于 `POST /api/fx/batch`，`server/http/app.ts:56`）；前端用 `splitBatchError`（`src/lib/fx-paste.ts:47`）把它拆成逐行、字段旁与按钮下方三处显示，带 field 但表单里没有该字段的错误显示在按钮下方，不能被吞掉。
 - 「被拒绝但已记录状态」的操作（修改提议冲突、草稿有阻止项）**不抛错**，返回 `Result{ ok: false, message }`；HTTP 层把 `ok:false` 映射为 409（`POST /drafts/:id/confirm`）。抛错会回滚事务，冲突标记就丢了。
 - 反过来：`ok:false` **不回滚**事务。所以凡是会返回 `ok:false` 的检查（阻止项、缺汇率等），必须放在这次操作的任何写入（新建商户、学习分类规则、入账）**之前**；只有「想留下的状态」（如冲突标记）才写在 `ok:false` 之前。`confirmTxDraft` 曾先建商户、记规则，再因缺汇率返回 `ok:false`，被拒的确认留下了写入（ebf0ce9 修复）。
 
