@@ -15,4 +15,5 @@
 | 图表系列色（`--chart-expense` / `--chart-income`，`bg-chart-*`）只用于图形，文字与数值用文字色令牌 | test | `tests/conventions.test.ts`「图表系列色只用于图形…」（盲区：JSX 行内 `style={{ color: 'var(--chart-…)' }}` 带引号的写法匹配不上） | design-system.md「数据图表」、12-06-billing-p2-reports 工单 01 | — |
 | 手机上小控件点击区 ≥44px（「…」、勾选框、别名「×」、规则删除），视觉大小不变、只在手机放大 | test（部分：分类与商户页、规则删除、订阅成本勾选框） | `e2e/flows.spec.ts` 手机用例（规则删除 :722，其余见「手机：头像菜单进入分类与商户」用例）；写法见 design-system.md「手机点击区」 | 12-06-billing-p2-reports 工单 09、11 | — |
 | 表单只映射部分服务端字段错误时 `fieldErrors` 传字段名列表，不整体打开；字段有报错时弹窗主按钮禁用、改字段后恢复；失效的下拉选中值显示占位不显示旧名 | test（部分：交易编辑分类） | `e2e/flows.spec.ts:911`；实现 `src/lib/queries.ts:47`、`src/components/common.tsx:147`；写法见 component-guidelines.md「表单错误显示在字段旁」 | 12-06-billing-p2-reports 工单 12 审查 | — |
+| 统计图负值：刻度含负数且不重复、负柱从零线往下画、悬停提示不遮选中列；表格、悬停提示、读屏金额一致 | test（部分：纯函数与表格/提示组件；`TrendChart` 渲染未覆盖） | `tests/trend-scale.test.ts`；实现 `src/lib/trend-scale.ts`；写法见 design-system.md「数据图表」 | 12-06-billing-p2-reports 工单 15 | — |
 | 1440 与 390 视口对照视觉基线 | Docs only | 取证用 atw-ui 截图工具 `--compare`，尚未做成自动化测试 | PRD 测试决策、P1 评审复核遗留 | — |

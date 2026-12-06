@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 来源：跨模型复查报告 `.atw/tasks/12-06-billing-p2-reports/cross-model-review/2026-12-07-005537.md`，第 2 组「值得考虑」第 1、2 条。证据：`src/pages/Reports.tsx:47–57` empty 时整页只渲染空状态；`src/pages/Reports.tsx:146` 纵坐标 `Math.max(0, v)` 把负支出截成 0。
 
