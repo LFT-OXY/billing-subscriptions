@@ -11,7 +11,8 @@ server/
 │   ├── periods.ts    一期扣费的派生状态、金额误差、匹配窗口、关键词命中；交易能否对上某期的唯一判定 fitsPeriod
 │   ├── drafts.ts     阻止确认的问题、疑似重复、退款与原支出
 │   ├── classify.ts   导入行分类（交易关闭 / 退款 / 转账 / 需人工处理）
-│   ├── stats.ts      月度统计口径、余额影响
+│   ├── stats.ts      统计口径：按月汇总 summarizeByMonth、趋势合计 trendTotals、两级分类汇总 summarizeByCategory、余额影响
+│   ├── sub-cost.ts   订阅成本折算（统计页）
 │   └── types.ts
 ├── parsers/     # 账单解析器：文件字节 → StandardRow[]（纯函数，自动识别格式）
 ├── services/    # 持久化与编排
