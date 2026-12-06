@@ -10,7 +10,7 @@ export const useCategories = () => useQuery({ queryKey: ['ledger', 'categories']
 export const useMerchants = () => useQuery({ queryKey: ['ledger', 'merchants'], queryFn: () => api.get<{ items: Merchant[] }>('/api/merchants'), staleTime: 60_000 });
 export const useMerges = () => useQuery({ queryKey: ['ledger', 'merges'], queryFn: () => api.get<{ items: MergeRecord[] }>('/api/merchant-merges') });
 export const useSplitPreview = (id: string, aliasId: string, enabled: boolean) =>
-  useQuery({ queryKey: ['ledger', 'split-preview', id, aliasId], queryFn: () => api.post<{ txCount: number }>(`/api/merchants/${id}/split/preview`, { aliasId }), enabled, retry: false });
+  useQuery({ queryKey: ['ledger', 'split-preview', id, aliasId], queryFn: () => api.post<{ txCount: number; draftCount: number }>(`/api/merchants/${id}/split/preview`, { aliasId }), enabled, retry: false });
 export const useMergePreview = (keepId: string, ids: string[], enabled: boolean) =>
   useQuery({ queryKey: ['ledger', 'merge-preview', keepId, ids], queryFn: () => api.post<MergePreview>('/api/merchants/merge/preview', { keepId, ids }), enabled, retry: false });
 export const useSubscriptions = (cancelled = false) => useQuery({ queryKey: ['ledger', 'subs', cancelled], queryFn: () => api.get<{ items: Subscription[]; costs: { count: number; monthlyCNY: number; yearlyCNY: number } }>(`/api/subscriptions${cancelled ? '?cancelled=1' : ''}`) });
@@ -26,7 +26,8 @@ export const useBatches = () => useQuery({ queryKey: ['ledger', 'batches'], quer
 export const useReminders = () => useQuery({ queryKey: ['ledger', 'reminders'], queryFn: () => api.get<{ items: Reminder[]; unread: number }>('/api/reminders'), refetchInterval: 5 * 60_000 });
 
 /** 账本写操作：成功提示 message，并刷新账本相关数据；被拒绝的显示原因 */
-export function useLedgerAction<V>(fn: (v: V) => Promise<Result<unknown> | { ok?: boolean; message?: string }>, opts: { invalidate?: QueryKey[]; silent?: boolean; onDone?: (r: Result<unknown>) => void } = {}) {
+/** fieldErrors：调用处自己把带 field 的拒绝显示在字段旁，这类错误不再弹轻提示；没有 field 的错误照样弹 */
+export function useLedgerAction<V>(fn: (v: V) => Promise<Result<unknown> | { ok?: boolean; message?: string }>, opts: { invalidate?: QueryKey[]; silent?: boolean; fieldErrors?: boolean; onDone?: (r: Result<unknown>) => void } = {}) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
@@ -38,7 +39,7 @@ export function useLedgerAction<V>(fn: (v: V) => Promise<Result<unknown> | { ok?
       opts.onDone?.(res);
     },
     onError: (e) => {
-      toast(e instanceof Error ? e.message : String(e), 'warning');
+      if (!(opts.fieldErrors && e instanceof ApiError && e.field)) toast(e instanceof Error ? e.message : String(e), 'warning');
       if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: ['ledger'] });
     },
   });

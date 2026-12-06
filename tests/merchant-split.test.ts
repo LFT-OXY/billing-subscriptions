@@ -41,6 +41,16 @@ function setup() {
     const d = L.listDrafts().find((x) => !before.has(x.id))!;
     return (d.payload as { merchantId?: string | null }).merchantId ?? null;
   };
+  // 只导入不确认，返回草稿 id
+  const pendingImport = (counterparty: string) => {
+    const before = new Set(L.listDrafts().map((d) => d.id));
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row(counterparty, 1000 + seq * 7)] });
+    return L.listDrafts().find((x) => !before.has(x.id))!.id;
+  };
+  const draftMerchant = (id: string) => {
+    const p = L.listDrafts().find((x) => x.id === id)!.payload as { merchantId: string | null; merchantName: string };
+    return { merchantId: p.merchantId, merchantName: p.merchantName };
+  };
   const rejection = (fn: () => unknown) => {
     try {
       fn();
@@ -50,7 +60,7 @@ function setup() {
     }
     return null;
   };
-  return { env, L, card, cat, spend, merchant, aliasId, imported, importAs, rejection };
+  return { env, L, card, cat, spend, merchant, aliasId, imported, importAs, pendingImport, draftMerchant, rejection };
 }
 
 describe('拆出别名', () => {
@@ -96,7 +106,7 @@ describe('拆出别名', () => {
     expect([hit1, hit2, miss, manual].map((x) => x.merchantId)).toEqual([src, src, src, src]);
     expect(elsewhere.merchantId).toBe(other);
 
-    expect(L.splitPreview(src, aliasId('美团', 'Sankuai'))).toEqual({ txCount: 2 });
+    expect(L.splitPreview(src, aliasId('美团', 'Sankuai'))).toEqual({ txCount: 2, draftCount: 0 });
     const r = L.splitMerchant(src, { aliasId: aliasId('美团', 'Sankuai'), name: '三快科技', moveTransactions: true });
     expect(r.ok).toBe(true);
     expect(r.message).toContain('2');
@@ -125,8 +135,82 @@ describe('拆出别名', () => {
     const { L, aliasId, imported } = setup();
     const src = L.addMerchant({ name: '美团', aliases: ['三快', '美团买菜'] }).id;
     imported('北京三快科技');
-    expect(L.splitPreview(src, aliasId('美团', '三快'))).toEqual({ txCount: 1 });
-    expect(L.splitPreview(src, aliasId('美团', '美团买菜'))).toEqual({ txCount: 0 });
+    expect(L.splitPreview(src, aliasId('美团', '三快'))).toEqual({ txCount: 1, draftCount: 0 });
+    expect(L.splitPreview(src, aliasId('美团', '美团买菜'))).toEqual({ txCount: 0, draftCount: 0 });
+  });
+});
+
+describe('拆出别名：只按账单原文（对方名称）匹配，待确认的导入草稿一起迁', () => {
+  it('「美团外卖」拆出「美团」：只迁对方名称里含「美团」的导入交易，商户显示名含「美团」但原文不含的不迁', () => {
+    const { L, merchant, aliasId, imported } = setup();
+    const src = L.addMerchant({ name: '美团外卖', aliases: ['美团', '三快科技'] }).id;
+    const hit = imported('美团平台商户');
+    const viaOther = imported('北京三快科技有限公司');
+    expect([hit.merchantId, viaOther.merchantId]).toEqual([src, src]);
+    expect(viaOther.merchantName).toBe('美团外卖');
+
+    expect(L.splitPreview(src, aliasId('美团外卖', '美团'))).toEqual({ txCount: 1, draftCount: 0 });
+    expect(L.splitMerchant(src, { aliasId: aliasId('美团外卖', '美团'), name: '美团', moveTransactions: true }).ok).toBe(true);
+    expect(merchant('美团')).toBeDefined();
+    expect(L.getTransaction(hit.id)!.merchantId).toBe(merchant('美团')!.id);
+    expect(L.getTransaction(viaOther.id)!.merchantId).toBe(src);
+  });
+
+  it('选择迁移时，原商户名下对方名称匹配的待确认导入草稿改指新商户并同步显示名；不匹配的、AI 草稿不动；预览给出草稿数', () => {
+    const { L, card, merchant, aliasId, pendingImport, draftMerchant } = setup();
+    const src = L.addMerchant({ name: '美团', aliases: ['三快', '美团买菜'] }).id;
+    const hit = pendingImport('北京三快科技');
+    const miss = pendingImport('美团买菜');
+    const ai = L.submitTransactionDraft('ai', { kind: 'expense', date: '2026-12-04', amount: toMinor(9), accountId: card, merchantName: '三快' }).data!.id;
+    expect([hit, miss, ai].map((id) => draftMerchant(id).merchantId)).toEqual([src, src, src]);
+
+    expect(L.splitPreview(src, aliasId('美团', '三快'))).toEqual({ txCount: 0, draftCount: 1 });
+    const r = L.splitMerchant(src, { aliasId: aliasId('美团', '三快'), name: '三快科技', moveTransactions: true });
+    expect(r.ok).toBe(true);
+    expect(r.message).toContain('1 条待确认草稿');
+    const to = merchant('三快科技')?.id;
+    expect(draftMerchant(hit)).toEqual({ merchantId: to, merchantName: '三快科技' });
+    expect(draftMerchant(miss)).toEqual({ merchantId: src, merchantName: '美团' });
+    expect(draftMerchant(ai).merchantId).toBe(src);
+  });
+
+  it('不选迁移时草稿也不动', () => {
+    const { L, aliasId, pendingImport, draftMerchant } = setup();
+    const src = L.addMerchant({ name: '美团', aliases: ['三快'] }).id;
+    const hit = pendingImport('北京三快科技');
+    expect(L.splitMerchant(src, { aliasId: aliasId('美团', '三快'), name: '三快科技', moveTransactions: false }).ok).toBe(true);
+    expect(draftMerchant(hit).merchantId).toBe(src);
+  });
+});
+
+describe('商户识别：完全相等优先，其次包含的名字最长的，一样长按建立顺序', () => {
+  it('从「美团」拆出「美团买菜」后，账单原文「美团买菜」「北京美团买菜科技」与手动记账「美团买菜」都认到新商户；「美团外卖」仍认到「美团」', () => {
+    const { L, spend, merchant, aliasId, importAs } = setup();
+    const src = L.addMerchant({ name: '美团', aliases: ['美团买菜'] }).id;
+    expect(L.splitMerchant(src, { aliasId: aliasId('美团', '美团买菜'), name: '美团买菜', moveTransactions: false }).ok).toBe(true);
+    const to = merchant('美团买菜')?.id;
+    expect(to).toBeDefined();
+    expect(importAs('美团买菜')).toBe(to);
+    expect(importAs('北京美团买菜科技')).toBe(to);
+    expect(spend('美团买菜', '2026-12-03').merchantId).toBe(to);
+    expect(importAs('美团外卖')).toBe(src);
+  });
+
+  it('完全相等（不分大小写）优先于包含：先建的商户别名被包含，也让给名字完全相等的', () => {
+    const { L, importAs } = setup();
+    const early = L.addMerchant({ name: '瑞幸', aliases: ['luckin'] }).id;
+    const exact = L.addMerchant({ name: 'Luckin Coffee' }).id;
+    expect(importAs('LUCKIN COFFEE')).toBe(exact);
+    expect(importAs('luckin 门店')).toBe(early);
+  });
+
+  it('包含的名字一样长时取先建的；没有冲突的旧场景照常', () => {
+    const { L, importAs } = setup();
+    const a = L.addMerchant({ name: '甲店', aliases: ['AB'] }).id;
+    const b = L.addMerchant({ name: '乙店', aliases: ['CD'] }).id;
+    expect(importAs('北京 CD AB 联营')).toBe(a);
+    expect(importAs('cd 分店')).toBe(b);
+    expect(importAs('没有认识的')).toBeNull();
   });
 });
 
@@ -246,7 +330,7 @@ describe('拆分接口：只作用于自己的账本', () => {
 
       const preview = await a.post(`/api/merchants/${src}/split/preview`, { aliasId });
       expect(preview.status).toBe(200);
-      expect(preview.data).toEqual({ txCount: 0 });
+      expect(preview.data).toEqual({ txCount: 0, draftCount: 0 });
       const taken = await a.post(`/api/merchants/${src}/split`, { aliasId, name: '美团', moveTransactions: true });
       expect(taken.status).toBe(422);
       expect(taken.data.error.field).toBe('name');

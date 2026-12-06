@@ -326,9 +326,10 @@ export class LedgerService {
     });
   }
 
+  /** 按建立顺序：识别时名字一样长的按这个顺序取 */
   private loadMerchants() {
-    const ms = this.db.select().from(merchants).where(eq(merchants.ledgerId, this.ledgerId)).all();
-    const aliases = this.db.select().from(merchantAliases).where(eq(merchantAliases.ledgerId, this.ledgerId)).all();
+    const ms = this.db.select().from(merchants).where(eq(merchants.ledgerId, this.ledgerId)).orderBy(sql`rowid`).all();
+    const aliases = this.db.select().from(merchantAliases).where(eq(merchantAliases.ledgerId, this.ledgerId)).orderBy(sql`rowid`).all();
     return ms.map((m) => ({ ...m, aliases: aliases.filter((a) => a.merchantId === m.id).map((a) => a.alias) }));
   }
   /**
@@ -580,27 +581,36 @@ export class LedgerService {
       return { ok: true, message: t.result.mergeUndone(s.merchants.map((m) => m.name), back) };
     });
   }
-  /** 拆分的计划：校验商户与别名，找出要迁的交易（来源为导入、对方名称或商户显示名包含该别名，不分大小写，与识别规则一致）。预览与拆分共用 */
+  /**
+   * 拆分的计划：校验商户与别名，找出要迁的交易与待确认草稿——来源为导入、账单原文（对方名称）包含该别名，不分大小写。
+   * 不看商户显示名：它会被改名、合并改写成商户名。预览与拆分共用
+   */
   private splitPlan(id: string, aliasId: string) {
     const m = this.getMerchant(id) ?? notFound(t.rule.merchantNotFound);
     // 与商户名相同的那条别名只用于识别，不能拆
     const a = this.aliasesOf(m.id).find((x) => x.id === aliasId && x.alias !== m.name) ?? notFound(t.rule.aliasNotFound);
     const key = a.alias.toLowerCase();
+    const hit = (raw: string | null | undefined) => (raw ?? '').toLowerCase().includes(key);
     const txs = this.db.select({ id: transactions.id, merchantName: transactions.merchantName, counterparty: transactions.counterparty }).from(transactions)
       .where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.merchantId, m.id), inArray(transactions.source, ['alipay', 'wechat']))).orderBy(sql`rowid`).all()
-      .filter((x) => (x.counterparty ?? '').toLowerCase().includes(key) || x.merchantName.toLowerCase().includes(key));
-    return { m, a, txs };
+      .filter((x) => hit(x.counterparty));
+    const pending = this.pendingDrafts().filter((d) => {
+      const p = d.payload as { merchantId?: string | null; counterparty?: string | null };
+      return d.kind === 'transaction' && (d.source === 'alipay' || d.source === 'wechat') && p.merchantId === m.id && hit(p.counterparty);
+    });
+    return { m, a, txs, pending };
   }
-  splitPreview(id: string, aliasId: string): { txCount: number } {
-    return { txCount: this.splitPlan(id, aliasId).txs.length };
+  splitPreview(id: string, aliasId: string): { txCount: number; draftCount: number } {
+    const p = this.splitPlan(id, aliasId);
+    return { txCount: p.txs.length, draftCount: p.pending.length };
   }
   /**
    * 拆出别名（单事务）：新建商户（不带默认分类和规则），别名从原商户移过去（新行、新 ID，未撤销合并快照里的别名 ID 不会指到新商户）；
-   * 选择迁移时把计划里的导入交易改指新商户并同步显示名（系统整理，不改分类与版本号）。不写合并记录
+   * 选择迁移时把计划里的导入交易与待确认草稿改指新商户并同步显示名（系统整理，不改分类与版本号）。不写合并记录
    */
   splitMerchant(id: string, input: { aliasId: string; name: string; moveTransactions: boolean }): Result<{ id: string }> {
     return this.atomic(() => {
-      const { m, a, txs } = this.splitPlan(id, input.aliasId);
+      const { m, a, txs, pending } = this.splitPlan(id, input.aliasId);
       const n = (typeof input.name === 'string' ? input.name.trim() : '') || rule(t.rule.nameRequired, 'name');
       // 一个名字只识别一个商户；新名字就是拆出的别名时，原商户占着它只因为这条别名，不算重名
       const same = n.toLowerCase() === a.alias.toLowerCase();
@@ -615,7 +625,13 @@ export class LedgerService {
         const merchantName = x.merchantName === refundOld ? `${n} ${t.refundSuffix}` : n;
         this.db.update(transactions).set({ merchantId: created.id, merchantName }).where(and(eq(transactions.id, x.id), eq(transactions.ledgerId, this.ledgerId))).run();
       }
-      return { ok: true, message: t.result.merchantSplit(a.alias, m.name, n, moved.length), data: { id: created.id } };
+      const movedDrafts = input.moveTransactions ? pending : [];
+      for (const d of movedDrafts) {
+        const pl = d.payload as { kind?: string };
+        const merchantName = pl.kind === 'refund' ? `${n} ${t.refundSuffix}` : n;
+        this.db.update(drafts).set({ payload: { ...pl, merchantId: created.id, merchantName } }).where(and(eq(drafts.id, d.id), eq(drafts.ledgerId, this.ledgerId))).run();
+      }
+      return { ok: true, message: t.result.merchantSplit(a.alias, m.name, n, moved.length, movedDrafts.length), data: { id: created.id } };
     });
   }
   addMerchant(input: { name: string; aliases?: string[]; categoryId?: string | null }) {
@@ -624,11 +640,23 @@ export class LedgerService {
     for (const alias of new Set([input.name, ...(input.aliases ?? [])])) this.db.insert(merchantAliases).values({ id: randomUUID(), ledgerId: this.ledgerId, merchantId: id, alias }).run();
     return { id, name: input.name };
   }
-  /** 商户识别：名称相同，或包含任一别名（不区分大小写） */
+  /**
+   * 商户识别（不区分大小写）：先找名称或别名与原文完全相等的；没有时找原文包含其名称或别名的，取命中的名字最长的那个，
+   * 一样长按建立顺序。拆出别名后，「美团买菜」这类更具体的名字才能认到新商户而不是先建的「美团」
+   */
   merchantFor(name: string | null | undefined, list = this.loadMerchants()) {
     if (!name) return null;
     const n = name.toLowerCase();
-    return list.find((m) => m.name === name || m.aliases.some((a) => a && n.includes(a.toLowerCase()))) ?? null;
+    const keys = (m: (typeof list)[number]) => [m.name, ...m.aliases].filter(Boolean).map((x) => x.toLowerCase());
+    const exact = list.find((m) => keys(m).includes(n));
+    if (exact) return exact;
+    let best: (typeof list)[number] | null = null;
+    let bestLen = 0;
+    for (const m of list) {
+      const len = Math.max(0, ...keys(m).filter((k) => n.includes(k)).map((k) => k.length));
+      if (len > bestLen) [best, bestLen] = [m, len];
+    }
+    return best;
   }
   categoryForMerchant(merchantId: string | null): string | null {
     if (!merchantId) return null;

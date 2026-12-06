@@ -267,8 +267,8 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
   const [splitting, setSplitting] = useState<Merchant | null>(null);
   const year = me.data?.today.slice(0, 4);
 
-  const rename = useLedgerAction((r: { id: string; name: string }) => api.put<Result>(`/api/merchants/${r.id}`, { name: r.name }), { onDone: () => setRenaming(null) });
-  const addAlias = useLedgerAction((a: { id: string; alias: string }) => api.post<Result>(`/api/merchants/${a.id}/aliases`, { alias: a.alias }), { onDone: () => setAliasing(null) });
+  const rename = useLedgerAction((r: { id: string; name: string }) => api.put<Result>(`/api/merchants/${r.id}`, { name: r.name }), { fieldErrors: true, onDone: () => setRenaming(null) });
+  const addAlias = useLedgerAction((a: { id: string; alias: string }) => api.post<Result>(`/api/merchants/${a.id}/aliases`, { alias: a.alias }), { fieldErrors: true, onDone: () => setAliasing(null) });
   const removeAlias = useLedgerAction(({ id, aliasId }: { id: string; aliasId: string }) => api.del<Result>(`/api/merchants/${id}/aliases/${aliasId}`));
   const del = useLedgerAction((id: string) => api.del<Result>(`/api/merchants/${id}`), { onDone: () => setDeleting(null) });
   // 有交易的商户直接交给服务端拒绝，提示先合并；没有交易的二次确认
@@ -437,11 +437,12 @@ function SplitDialog({ m, onClose }: { m: Merchant | null; onClose: () => void }
   const alias = m?.aliases.find((a) => a.id === aliasId)?.alias ?? '';
   const value = name ?? alias;
   const preview = useSplitPreview(m?.id ?? '', aliasId, !!m && !!aliasId);
-  const split = useLedgerAction((v: { name: string; moveTransactions: boolean }) => api.post<Result>(`/api/merchants/${m!.id}/split`, { aliasId, ...v }), { onDone: onClose });
+  const split = useLedgerAction((v: { name: string; moveTransactions: boolean }) => api.post<Result>(`/api/merchants/${m!.id}/split`, { aliasId, ...v }), { fieldErrors: true, onDone: onClose });
   const submit = () => split.mutate({ name: value, moveTransactions: move }, { onError: (e) => { if (e instanceof ApiError && e.field === 'name') setError(e.message); } });
   return (
     <Dialog open={!!m} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent data-split-dialog>
+      {/* 桌面上顶边固定在按约 386px 高居中的位置（与合并弹窗同一做法），字段报错出现时只往下长，弹窗不上下跳 */}
+      <DialogContent data-split-dialog className="md:top-[max(24px,calc(50dvh-193px))] md:max-h-[calc(100dvh-max(24px,calc(50dvh-193px))-12px)] md:translate-y-0">
         <form className="contents" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <DialogHeader>
             <DialogTitle className="pr-10">{mt.splitTitle(m?.name ?? '')}</DialogTitle>
@@ -459,7 +460,7 @@ function SplitDialog({ m, onClose }: { m: Merchant | null; onClose: () => void }
           <label className="flex cursor-pointer items-start gap-2.5 text-[15px]">
             <input type="checkbox" checked={move} onChange={(e) => setMove(e.target.checked)} className="mt-1 size-4 shrink-0 accent-[var(--accent-c)]" />
             <span className="min-w-0">
-              <span className="num" aria-live="polite">{mt.splitMove(preview.data?.txCount)}</span>
+              <span className="num" aria-live="polite">{mt.splitMove(preview.data?.txCount, preview.data?.draftCount)}</span>
               {/* 弹窗玻璃底上 13px 的次要色对比不足 4.5:1，与合并弹窗一样加深一档 */}
               <span className="mt-0.5 block text-[13px] text-[color-mix(in_srgb,var(--text)_60%,var(--text-2))]">{mt.splitManual}</span>
             </span>

@@ -493,6 +493,8 @@ test('分类与商户：商户标签搜索与空状态、增删别名（之后�
   // 拒绝原因显示在输入框下方
   await expect(row('猫咖小馆').getByRole('alert')).toHaveText('已经有叫「宠物店」的商户；如果是同一个商户，请勾选两者用合并');
   await expect(page.getByRole('textbox', { name: '商户名称' })).toHaveAttribute('aria-invalid', 'true');
+  // 带字段的拒绝只显示在字段旁，不另弹轻提示
+  expect(await page.locator('div.fixed[aria-live="polite"]').getByText('已经有叫「宠物店」的商户；如果是同一个商户，请勾选两者用合并').count()).toBe(0);
   await page.getByRole('textbox', { name: '商户名称' }).fill('猫咖');
   await page.getByRole('button', { name: '保存' }).click();
   await expect(row('猫咖')).toBeVisible();
@@ -592,11 +594,22 @@ test('分类与商户：从商户拆出别名（看将迁走的笔数与手动�
   await expect(dialog).toContainText('同时迁走账单原文匹配这个别名的 1 笔交易');
   await expect(dialog).toContainText('手动记的交易没有账单原文，不会被迁走');
 
-  // 与已有商户重名：拒绝原因显示在名称输入框下方
+  // 与已有商户重名：拒绝原因只显示在名称输入框下方（不另弹轻提示），输入框用橙色（--warn）标无效；桌面上弹窗顶边不动
   await dialog.getByLabel('新商户名称').fill('饿了么');
+  // 弹窗有弹性进入动画：等顶边连续两次读到同一个值再记下
+  const settledTop = async () => {
+    let prev = Number.NaN;
+    await expect.poll(async () => { const y = (await page.locator('[data-split-dialog]').boundingBox())!.y; const same = y === prev; prev = y; return same; }, { intervals: [150] }).toBe(true);
+    return prev;
+  };
+  const top = await settledTop();
   await dialog.getByRole('button', { name: '拆出' }).click();
   await expect(dialog.getByRole('alert')).toHaveText('已经有叫「饿了么」的商户，请换一个名字');
   await expect(dialog.getByLabel('新商户名称')).toHaveAttribute('aria-invalid', 'true');
+  await expect(dialog.getByLabel('新商户名称')).toHaveCSS('border-top-color', 'rgb(255, 159, 10)');
+  // 轻提示与字段报错同一刻出现，这里立刻数一次，不等它自己消失
+  expect(await page.locator('div.fixed[aria-live="polite"]').getByText('已经有叫「饿了么」的商户，请换一个名字').count()).toBe(0);
+  expect(await settledTop()).toBe(top);
 
   await dialog.getByLabel('新商户名称').fill('叮咚生鲜');
   await dialog.getByRole('button', { name: '拆出' }).click();

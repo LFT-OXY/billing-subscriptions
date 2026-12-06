@@ -167,7 +167,8 @@ export const zhCN = {
     merchantDeleted: (name: string) => `已删除商户「${name}」及它的别名和规则`,
     merged: (keep: string, n: number) => `已合并到「${keep}」${n ? `，${n} 笔交易已迁过去` : ''}；可以在「最近合并」里撤销`,
     mergeUndone: (names: string[], n: number) => `已撤销合并，${names.map((x) => `「${x}」`).join('')}已恢复${n ? `，${n} 笔交易回到原商户` : ''}`,
-    merchantSplit: (alias: string, from: string, name: string, n: number) => `已从「${from}」拆出「${alias}」，新商户「${name}」${n ? `，${n} 笔交易已迁过去` : ''}`,
+    merchantSplit: (alias: string, from: string, name: string, n: number, drafts: number) =>
+      `已从「${from}」拆出「${alias}」，新商户「${name}」${n || drafts ? `，${[n && `${n} 笔交易`, drafts && `${drafts} 条待确认草稿`].filter(Boolean).join('和')}已迁过去` : ''}`,
     categoryMoved: (name: string, parent: string) => `已把「${name}」移到「${parent}」`,
     confirmAll: (ok: number, left: number) => `批量确认 ${ok} 条${left ? `；${left} 条有问题要单独处理，仍在草稿箱` : ''}`,
     discarded: (title: string) => `已丢弃：${title}`,
