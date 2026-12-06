@@ -849,3 +849,41 @@ test('设置：汇率按币种和月份看每天的来源；范围填写、逐�
   await expect(page.getByText(/^已删除 2 条手动汇率/)).toBeVisible();
   await expect(future).toHaveCount(0);
 });
+
+test('手机：头像菜单进入「分类与商户」；分类与商户的「…」、商户与订阅成本的勾选框点击区不小于 44px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  await page.getByRole('button', { name: '账号菜单' }).last().click();
+  await page.getByRole('menuitem', { name: '分类与商户' }).click();
+  await expect(page).toHaveURL(/\/catalog$/);
+  await expect(page.getByRole('heading', { name: '分类与商户', level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const tapSize = async (el: ReturnType<Page['locator']>) => {
+    const box = (await el.boundingBox())!;
+    return Math.min(box.width, box.height);
+  };
+  // 分类树：大类行的「…」
+  const top = page.locator('[data-category-tree] > li').first();
+  const topName = (await top.getAttribute('data-category'))!;
+  expect(await tapSize(page.getByRole('button', { name: `「${topName}」的更多操作` }))).toBeGreaterThanOrEqual(44);
+
+  await page.getByRole('radiogroup', { name: '管理内容' }).getByRole('radio', { name: '商户' }).click();
+  const merchant = page.locator('[data-merchant]').first();
+  const name = (await merchant.getAttribute('data-merchant'))!;
+  // 勾选框外包的点击区与「…」
+  const pick = page.getByRole('checkbox', { name: `选择「${name}」` });
+  const pickArea = pick.locator('xpath=ancestor::label[1]');
+  expect(await tapSize(pickArea)).toBeGreaterThanOrEqual(44);
+  expect(await tapSize(merchant.getByRole('button', { name: `「${name}」的更多操作` }))).toBeGreaterThanOrEqual(44);
+  // 点到勾选框外的点击区也能勾选
+  const box = (await pickArea.boundingBox())!;
+  await page.mouse.click(box.x + 3, box.y + box.height / 2);
+  await expect(pick).toBeChecked();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  await page.getByRole('button', { name: '账号菜单' }).last().click();
+  await page.getByRole('menuitem', { name: '统计' }).click();
+  const costPick = page.locator('[data-subscription-cost]').getByRole('checkbox').first();
+  await expect(costPick).toBeVisible();
+  expect(await tapSize(costPick.locator('xpath=ancestor::label[1]'))).toBeGreaterThanOrEqual(44);
+});

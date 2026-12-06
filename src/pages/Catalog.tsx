@@ -112,7 +112,7 @@ function Categories({ kind, onKind }: { kind: Kind; onKind: (k: Kind) => void })
     const i = sibs.findIndex((x) => x.id === c.id);
     return (
       <DropdownMenu>
-        <DropdownMenuTrigger aria-label={ct.more(c.name)} className="grid size-8 shrink-0 place-items-center rounded-full text-text-2 outline-none hover:bg-fill hover:text-text focus-visible:ring-3 focus-visible:ring-ring/50">
+        <DropdownMenuTrigger aria-label={ct.more(c.name)} className="grid size-8 shrink-0 place-items-center rounded-full text-text-2 outline-none hover:bg-fill hover:text-text focus-visible:ring-3 focus-visible:ring-ring/50 max-md:-m-1.5 max-md:size-11">
           <MoreHorizontal className="size-[18px]" aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -200,7 +200,7 @@ function MoveDialog({ cat, tops, onClose }: { cat: Category | null; tops: Catego
   return (
     <Dialog open={!!cat} onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
-        <DialogHeader><DialogTitle className="pr-10 text-[19px] font-semibold">{ct.moveTitle(cat?.name ?? '')}</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle className="pr-10">{ct.moveTitle(cat?.name ?? '')}</DialogTitle></DialogHeader>
         <Field label={ct.moveField} htmlFor="cat-move-to">
           <Select id="cat-move-to" value={to} onChange={(e) => setTo(e.target.value)}>
             <option value="" disabled>{ct.movePick}</option>
@@ -225,7 +225,7 @@ function MigrateDialog({ pending, cats, busy, onClose, onConfirm }: { pending: P
     <Dialog open={!!pending} onOpenChange={(o) => !o && close()}>
       <DialogContent data-migrate-dialog>
         <DialogHeader>
-          <DialogTitle className="pr-10 text-[19px] font-semibold">{ct.migrateTitle(pending?.cat.name ?? '')}</DialogTitle>
+          <DialogTitle className="pr-10">{ct.migrateTitle(pending?.cat.name ?? '')}</DialogTitle>
           {pending?.usage && <DialogDescription className="num">{ct.migrateBody(pending.usage)}</DialogDescription>}
         </DialogHeader>
         <Field label={ct.migrateTo} htmlFor="cat-migrate-to">
@@ -312,9 +312,13 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
           <ul className="grid gap-1" data-merchant-list>
             {shown.map((m) => {
               const on = picked.includes(m.id);
+              // 深色下选中底色淡一档：8% 时 13px 次要文字只有 4.48:1
               return (
-                <li key={m.id} data-merchant={m.name} className={cn('flex items-start gap-3 rounded-inner px-2 py-3', on ? 'bg-accent-c/8' : 'border-b border-sep last:border-b-0')}>
-                  <input type="checkbox" checked={on} onChange={() => toggle(m.id)} aria-label={mt.pick(m.name)} className="mt-1 size-4 shrink-0 accent-[var(--accent-c)]" />
+                <li key={m.id} data-merchant={m.name} className={cn('flex items-start gap-3 rounded-inner px-2 py-3', on ? 'bg-accent-c/8 dark:bg-accent-c/5' : 'border-b border-sep last:border-b-0')}>
+                  {/* 勾选框外包 44px 点击区，负外边距让勾选框仍在原位 */}
+                  <label className="-mx-3.5 -mt-2.5 -mb-3.5 grid size-11 shrink-0 cursor-pointer place-items-center">
+                    <input type="checkbox" checked={on} onChange={() => toggle(m.id)} aria-label={mt.pick(m.name)} className="size-4 accent-[var(--accent-c)]" />
+                  </label>
                   <div className="min-w-0 flex-1">
                     {renaming?.id === m.id ? inline(`rename-${m.id}`, renaming.name, renaming.error, mt.newName, mt.newName, rename.isPending, (name) => setRenaming({ id: m.id, name }), () => submitRename(renaming), () => setRenaming(null)) : (
                       <div className="flex flex-wrap items-baseline gap-x-2">
@@ -349,7 +353,7 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
                     <p className="mt-1.5 text-[13px] text-text-2">{mt.defaultCategory}{m.autoCategoryLabel ?? mt.noCategory}</p>
                   </div>
                   <DropdownMenu>
-                    <DropdownMenuTrigger aria-label={mt.more(m.name)} className="grid size-8 shrink-0 place-items-center rounded-full text-text-2 outline-none hover:bg-fill hover:text-text focus-visible:ring-3 focus-visible:ring-ring/50">
+                    <DropdownMenuTrigger aria-label={mt.more(m.name)} className="grid size-8 shrink-0 place-items-center rounded-full text-text-2 outline-none hover:bg-fill hover:text-text focus-visible:ring-3 focus-visible:ring-ring/50 max-md:-m-1.5 max-md:size-11">
                       <MoreHorizontal className="size-[18px]" aria-hidden />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">

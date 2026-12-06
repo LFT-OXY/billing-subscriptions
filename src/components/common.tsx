@@ -132,7 +132,8 @@ export function Field({ label, error, children, required, hint, className, htmlF
         {required && <span className="ml-0.5 text-text-2" aria-hidden>*</span>}
       </label>
       {children}
-      {error ? <p className="text-[13px] font-medium text-warn-text" role="alert">{error}</p> : hint ? <p className="text-[13px] text-text-2">{hint}</p> : null}
+      {/* 弹窗玻璃底上橙字只有 4.41:1，弹窗里加深一档（与合并弹窗加深次要文字同一做法） */}
+      {error ? <p className="text-[13px] font-medium text-warn-text in-data-[slot=dialog-content]:text-[color-mix(in_srgb,var(--warn-text)_85%,var(--text))]" role="alert">{error}</p> : hint ? <p className="text-[13px] text-text-2">{hint}</p> : null}
     </div>
   );
 }

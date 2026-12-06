@@ -408,7 +408,7 @@ function CostRow({ x, sort, max, included, onToggle }: { x: SubscriptionCost; so
     <li data-cost-row={x.id} className="grid grid-cols-[1.75rem_minmax(0,1fr)] items-center gap-1">
       {/* 缺少汇率的本来就不计入合计，不给勾选 */}
       {x.missingRate ? <span aria-hidden /> : (
-        <label className="grid size-7 cursor-pointer place-items-center rounded-[8px] hover:bg-fill">
+        <label className="grid size-7 cursor-pointer place-items-center rounded-[8px] hover:bg-fill max-md:-m-2 max-md:size-11">
           <input type="checkbox" className="size-4 accent-[var(--accent-c)]" checked={included} onChange={onToggle} aria-label={c.include(x.name)} />
         </label>
       )}
