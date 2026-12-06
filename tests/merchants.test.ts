@@ -53,18 +53,28 @@ describe('商户列表：别名、默认分类、交易笔数、最近一笔日�
     spend('美团外卖', '2026-12-01');
     const m = merchant('美团外卖')!;
     expect(m.aliases.map((a) => a.alias).sort()).toEqual(['北京三快在线科技有限公司', '美团']);
-    expect(m.categoryLabel).toBe('餐饮 / 外卖');
+    expect(m.autoCategoryLabel).toBe('餐饮 / 外卖');
     expect(m.txCount).toBe(3);
     expect(m.lastDate).toBe('2026-12-03');
     const idle = merchant('阿里云')!;
-    expect(idle).toMatchObject({ txCount: 0, lastDate: null, categoryLabel: null, aliases: [] });
+    expect(idle).toMatchObject({ txCount: 0, lastDate: null, autoCategoryId: null, autoCategoryLabel: null, aliases: [] });
   });
   it('默认分类显示导入时实际会自动选的分类：有规则时用规则的分类', () => {
     const { L, cat, card, merchant } = setup();
     L.addMerchant({ name: '面包房', categoryId: cat('food-dining') });
     const d = L.submitTransactionDraft('ai', { kind: 'expense', date: '2026-12-03', amount: toMinor(12), accountId: card, merchantName: '面包房' }).data!;
     expect(L.confirmDraft(d.id, { categoryId: cat('food-grocery') }).ok).toBe(true);
-    expect(merchant('面包房')!.categoryLabel).toBe('餐饮 / 买菜');
+    // 商户表存的分类与自动选的分类分开给出，后者的 id 与名称指向同一个分类
+    expect(merchant('面包房')).toMatchObject({ categoryId: cat('food-dining'), autoCategoryId: cat('food-grocery'), autoCategoryLabel: '餐饮 / 买菜' });
+  });
+  it('列表按建立顺序返回（交易页商户筛选下拉沿用这个顺序），不按最近日期重排', () => {
+    const { L, spend } = setup();
+    L.addMerchant({ name: '甲' });
+    L.addMerchant({ name: '乙' });
+    L.addMerchant({ name: '丙' });
+    spend('丙', '2026-12-04');
+    spend('乙', '2026-12-01');
+    expect(L.listMerchants().map((m) => m.name)).toEqual(['甲', '乙', '丙']);
   });
 });
 
@@ -101,6 +111,21 @@ describe('商户改名', () => {
     expect(merchant('美团')!.id).toBe(a);
     // 改成自己现在的名字不算冲突
     expect(L.renameMerchant(a, '美团').ok).toBe(true);
+  });
+  it('查重不分大小写，别的商户的别名也算冲突，都提示改用合并；改成自己的别名可以', () => {
+    const { L, merchant, rejection } = setup();
+    L.addMerchant({ name: 'Starbucks' });
+    L.addMerchant({ name: '饿了么', aliases: ['拉扎斯'] });
+    const a = L.addMerchant({ name: '咖啡店', aliases: ['小咖'] }).id;
+    const upper = rejection(() => L.renameMerchant(a, 'starbucks'));
+    expect(upper).toMatchObject({ status: 422, field: 'name' });
+    expect(upper!.message).toContain('Starbucks');
+    expect(upper!.message).toContain('合并');
+    const alias = rejection(() => L.renameMerchant(a, '拉扎斯'));
+    expect(alias).toMatchObject({ status: 422, field: 'name' });
+    expect(alias!.message).toContain('饿了么');
+    expect(merchant('咖啡店')!.id).toBe(a);
+    expect(L.renameMerchant(a, '小咖').ok).toBe(true);
   });
   it('待确认草稿里认到这个商户的，显示名一起改；退款草稿保留「退款」后缀', () => {
     const { L, importAs } = setup();

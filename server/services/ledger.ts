@@ -308,23 +308,31 @@ export class LedgerService {
     const aliases = this.db.select().from(merchantAliases).where(eq(merchantAliases.ledgerId, this.ledgerId)).all();
     return ms.map((m) => ({ ...m, aliases: aliases.filter((a) => a.merchantId === m.id).map((a) => a.alias) }));
   }
-  /** 商户列表：别名（不含与名称相同的那一条，它只用于识别）、导入时会自动选的分类、交易笔数与最近一笔日期；最近用过的在前 */
+  /**
+   * 商户列表，按建立顺序（交易页商户筛选下拉沿用）：别名（不含与名称相同的那一条，它只用于识别）、交易笔数与最近一笔日期。
+   * categoryId 是商户表存的分类；autoCategoryId / autoCategoryLabel 是导入和记账时实际自动选的分类（规则优先）。
+   */
   listMerchants() {
-    const ms = this.db.select().from(merchants).where(eq(merchants.ledgerId, this.ledgerId)).all();
+    const ms = this.db.select().from(merchants).where(eq(merchants.ledgerId, this.ledgerId)).orderBy(sql`rowid`).all();
     const aliases = this.db.select().from(merchantAliases).where(eq(merchantAliases.ledgerId, this.ledgerId)).orderBy(sql`rowid`).all();
     const stats = new Map(this.db.select({ id: transactions.merchantId, n: sql<number>`count(*)`, last: sql<string>`max(${transactions.date})` }).from(transactions)
       .where(eq(transactions.ledgerId, this.ledgerId)).groupBy(transactions.merchantId).all().map((r) => [r.id, r]));
-    const rules = new Map(this.db.select().from(categoryRules).where(eq(categoryRules.ledgerId, this.ledgerId)).all().map((r) => [r.merchantId, r.categoryId]));
     const cats = this.categoryMap();
     return ms.map((m) => {
-      const catId = rules.get(m.id) ?? m.categoryId;
+      const auto = this.categoryForMerchant(m.id);
+      const autoCategoryId = auto && cats.has(auto) ? auto : null;
       const st = stats.get(m.id);
       return {
-        id: m.id, name: m.name, categoryId: m.categoryId, categoryLabel: catId && cats.has(catId) ? this.categoryPath(catId, cats) : null,
+        id: m.id, name: m.name, categoryId: m.categoryId, autoCategoryId, autoCategoryLabel: autoCategoryId ? this.categoryPath(autoCategoryId, cats) : null,
         aliases: aliases.filter((a) => a.merchantId === m.id && a.alias !== m.name).map((a) => ({ id: a.id, alias: a.alias })),
         txCount: st?.n ?? 0, lastDate: st?.last ?? null,
       };
-    }).sort((a, b) => (b.lastDate ?? '').localeCompare(a.lastDate ?? '') || a.name.localeCompare(b.name, 'zh-CN'));
+    });
+  }
+  /** 已经用这个名字（名称或任一别名，不分大小写，与识别规则一致）来识别的商户 */
+  private merchantsUsingName(name: string) {
+    const key = name.toLowerCase();
+    return this.loadMerchants().filter((x) => x.name.toLowerCase() === key || x.aliases.some((y) => y.toLowerCase() === key));
   }
   private getMerchant(id: string) {
     return this.db.select().from(merchants).where(and(eq(merchants.id, id), eq(merchants.ledgerId, this.ledgerId))).get();
@@ -343,8 +351,8 @@ export class LedgerService {
       const m = this.getMerchant(id) ?? notFound(t.rule.merchantNotFound);
       const n = (typeof name === 'string' ? name.trim() : '') || rule(t.rule.nameRequired, 'name');
       if (n === m.name) return { ok: true, message: t.result.done };
-      const clash = this.db.select({ id: merchants.id }).from(merchants).where(and(eq(merchants.ledgerId, this.ledgerId), eq(merchants.name, n))).get();
-      if (clash) rule(t.rule.merchantNameTaken(n), 'name');
+      const clash = this.merchantsUsingName(n).find((x) => x.id !== m.id);
+      if (clash) rule(t.rule.merchantNameTaken(n, clash.name), 'name');
       const own = this.aliasesOf(m.id).map((a) => a.alias);
       if (!own.includes(m.name)) this.insertAlias(m.id, m.name);
       if (!own.includes(n)) this.insertAlias(m.id, n);
@@ -368,10 +376,7 @@ export class LedgerService {
     return this.atomic(() => {
       const m = this.getMerchant(id) ?? notFound(t.rule.merchantNotFound);
       const a = (typeof alias === 'string' ? alias.trim() : '') || rule(t.rule.aliasRequired, 'alias');
-      const key = a.toLowerCase();
-      for (const x of this.loadMerchants()) {
-        const hit = x.name.toLowerCase() === key || x.aliases.some((y) => y.toLowerCase() === key);
-        if (!hit) continue;
+      for (const x of this.merchantsUsingName(a)) {
         if (x.id === m.id) rule(t.rule.aliasDuplicate(a), 'alias');
         rule(t.rule.aliasTaken(a, x.name), 'alias');
       }

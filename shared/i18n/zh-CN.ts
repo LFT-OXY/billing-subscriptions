@@ -121,7 +121,8 @@ export const zhCN = {
     categoryMoveOnlyChild: '只有子分类可以移到别的大类；大类不能变成子分类',
     categoryMoveTarget: '只能移到同为支出或同为收入的大类下',
     merchantNotFound: '商户不存在',
-    merchantNameTaken: (name: string) => `已经有叫「${name}」的商户；如果是同一个商户，请勾选两者用合并`,
+    merchantNameTaken: (name: string, owner: string) =>
+      (name === owner ? `已经有叫「${name}」的商户` : `「${name}」已经用来识别商户「${owner}」`) + '；如果是同一个商户，请勾选两者用合并',
     aliasRequired: '请填写别名',
     aliasNotFound: '别名不存在',
     aliasDuplicate: (alias: string) => `这个商户已经有别名「${alias}」`,

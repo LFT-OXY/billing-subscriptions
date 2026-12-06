@@ -490,7 +490,9 @@ test('分类与商户：商户标签搜索与空状态、增删别名（之后�
   await menuOf('猫咖小馆', '改名');
   await page.getByRole('textbox', { name: '商户名称' }).fill('宠物店');
   await page.getByRole('button', { name: '保存' }).click();
-  await expect(page.getByText('已经有叫「宠物店」的商户；如果是同一个商户，请勾选两者用合并')).toBeVisible();
+  // 拒绝原因显示在输入框下方
+  await expect(row('猫咖小馆').getByRole('alert')).toHaveText('已经有叫「宠物店」的商户；如果是同一个商户，请勾选两者用合并');
+  await expect(page.getByRole('textbox', { name: '商户名称' })).toHaveAttribute('aria-invalid', 'true');
   await page.getByRole('textbox', { name: '商户名称' }).fill('猫咖');
   await page.getByRole('button', { name: '保存' }).click();
   await expect(row('猫咖')).toBeVisible();

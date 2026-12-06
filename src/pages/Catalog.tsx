@@ -255,11 +255,12 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
   const list = useMerchants();
   const me = useMe();
   const all = list.data?.items ?? [];
-  const shown = all.filter((m) => matches(m, q));
+  // 接口按建立顺序返回（交易页下拉用）；这里最近用过的在前，没交易的按名称
+  const shown = all.filter((m) => matches(m, q)).sort((a, b) => (b.lastDate ?? '').localeCompare(a.lastDate ?? '') || a.name.localeCompare(b.name, 'zh-CN'));
   // 勾选只记选择状态；合并动作由后续工单接上
   const [picked, setPicked] = useState<string[]>([]);
-  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
-  const [aliasing, setAliasing] = useState<{ id: string; alias: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; name: string; error?: string } | null>(null);
+  const [aliasing, setAliasing] = useState<{ id: string; alias: string; error?: string } | null>(null);
   const [deleting, setDeleting] = useState<Merchant | null>(null);
   const year = me.data?.today.slice(0, 4);
 
@@ -271,12 +272,19 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
   const askDelete = (m: Merchant) => (m.txCount ? del.mutate(m.id) : setDeleting(m));
   const toggle = (id: string) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
 
-  const inline = (value: string, label: string, placeholder: string, busy: boolean, onChange: (v: string) => void, onSubmit: () => void, onCancel: () => void) => (
-    <form className="flex w-full min-w-0 flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); onSubmit(); }}>
-      <Input autoFocus className="h-9 min-w-0 flex-1 basis-40" value={value} aria-label={label} placeholder={placeholder} onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Escape') onCancel(); }} />
-      <Button size="sm" type="submit" disabled={!value.trim() || busy}>{t.ui.common.save}</Button>
-      <Button size="sm" type="button" variant="secondary" onClick={onCancel}>{t.ui.common.cancel}</Button>
+  // 服务端带 field 的拒绝（重名、别名已被占用）显示在输入框下方
+  const fieldError = (field: string, set: (msg: string) => void) => ({ onError: (e: Error) => { if (e instanceof ApiError && e.field === field) set(e.message); } });
+  const submitRename = (r: { id: string; name: string }) => rename.mutate(r, fieldError('name', (error) => setRenaming({ ...r, error })));
+  const submitAlias = (a: { id: string; alias: string }) => addAlias.mutate(a, fieldError('alias', (error) => setAliasing({ ...a, error })));
+  const inline = (id: string, value: string, error: string | undefined, label: string, placeholder: string, busy: boolean, onChange: (v: string) => void, onSubmit: () => void, onCancel: () => void) => (
+    <form className="grid w-full min-w-0 gap-1.5" onSubmit={(e) => { e.preventDefault(); onSubmit(); }}>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Input autoFocus className="h-9 min-w-0 flex-1 basis-40" value={value} aria-label={label} placeholder={placeholder} onChange={(e) => onChange(e.target.value)}
+          aria-invalid={!!error || undefined} aria-describedby={error ? `${id}-err` : undefined} onKeyDown={(e) => { if (e.key === 'Escape') onCancel(); }} />
+        <Button size="sm" type="submit" disabled={!value.trim() || busy}>{t.ui.common.save}</Button>
+        <Button size="sm" type="button" variant="secondary" onClick={onCancel}>{t.ui.common.cancel}</Button>
+      </div>
+      {error && <p id={`${id}-err`} className="text-[13px] font-medium text-warn-text" role="alert">{error}</p>}
     </form>
   );
 
@@ -306,7 +314,7 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
                 <li key={m.id} data-merchant={m.name} className={cn('flex items-start gap-3 rounded-inner px-2 py-3', on ? 'bg-accent-c/8' : 'border-b border-sep last:border-b-0')}>
                   <input type="checkbox" checked={on} onChange={() => toggle(m.id)} aria-label={mt.pick(m.name)} className="mt-1 size-4 shrink-0 accent-[var(--accent-c)]" />
                   <div className="min-w-0 flex-1">
-                    {renaming?.id === m.id ? inline(renaming.name, mt.newName, mt.newName, rename.isPending, (name) => setRenaming({ id: m.id, name }), () => rename.mutate(renaming), () => setRenaming(null)) : (
+                    {renaming?.id === m.id ? inline(`rename-${m.id}`, renaming.name, renaming.error, mt.newName, mt.newName, rename.isPending, (name) => setRenaming({ id: m.id, name }), () => submitRename(renaming), () => setRenaming(null)) : (
                       <div className="flex flex-wrap items-baseline gap-x-2">
                         <span className="min-w-0 text-[16px] font-semibold break-words">{m.name}</span>
                         <span className="num text-[13px] text-text-2">{mt.meta(m.txCount, m.lastDate && mt.lastDate(m.lastDate, m.lastDate.slice(0, 4) === year))}</span>
@@ -326,16 +334,17 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
                       {aliasing?.id !== m.id && (
                         <li>
                           <button type="button" onClick={() => setAliasing({ id: m.id, alias: '' })}
-                            className="inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[13px] font-medium text-accent-text outline-none hover:bg-accent-soft focus-visible:ring-3 focus-visible:ring-ring/50">
+                            // 没有别名胶囊时去掉左内边距，与商户名左对齐
+                            className={cn('inline-flex items-center gap-0.5 rounded-full py-0.5 pr-2 text-[13px] font-medium text-accent-text outline-none hover:bg-accent-soft focus-visible:ring-3 focus-visible:ring-ring/50', m.aliases.length ? 'pl-2' : 'pl-0')}>
                             <Plus className="size-3" aria-hidden />{mt.addAlias}
                           </button>
                         </li>
                       )}
                     </ul>
                     {aliasing?.id === m.id && (
-                      <div className="mt-2">{inline(aliasing.alias, mt.aliasName, mt.aliasPh, addAlias.isPending, (alias) => setAliasing({ id: m.id, alias }), () => addAlias.mutate(aliasing), () => setAliasing(null))}</div>
+                      <div className="mt-2">{inline(`alias-${m.id}`, aliasing.alias, aliasing.error, mt.aliasName, mt.aliasPh, addAlias.isPending, (alias) => setAliasing({ id: m.id, alias }), () => submitAlias(aliasing), () => setAliasing(null))}</div>
                     )}
-                    <p className="mt-1.5 text-[13px] text-text-2">{mt.defaultCategory}{m.categoryLabel ?? mt.noCategory}</p>
+                    <p className="mt-1.5 text-[13px] text-text-2">{mt.defaultCategory}{m.autoCategoryLabel ?? mt.noCategory}</p>
                   </div>
                   <DropdownMenu>
                     <DropdownMenuTrigger aria-label={mt.more(m.name)} className="grid size-8 shrink-0 place-items-center rounded-full text-text-2 outline-none hover:bg-fill hover:text-text focus-visible:ring-3 focus-visible:ring-ring/50">
