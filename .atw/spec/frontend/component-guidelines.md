@@ -8,7 +8,7 @@
 | 白色大圆角卡片 | `Card`（`.card`），卡片里不再套卡片；分组用细分隔线 `border-t border-sep` |
 | 状态（扣费期、订阅、批次） | `StatusTag` / `PeriodTag`：图标 + 文字 + 对应 `*-soft` 底色；状态不只靠颜色 |
 | 金额 | `Money`（tabular-nums；`rolling` 只用于值真实变化时的滚动） |
-| 占比、排行类横向条形（统计页月度明细、分类占比、订阅成本） | `RankBars`（`src/components/RankBars.tsx`）：单一系列只用 `bg-chart-expense`，子项 55% 透明度；金额列用 `Money`；非零值的条最短 `min-w-5`（20px，12px 在手机上看着像圆点，工单 02 审查），零值不画条；名称默认 15px 中粗，明细类密排用 `labelSize="sm"`（14px 常规，照统计页基线）；不显示百分比时窄屏名称、条、金额保持同一行 |
+| 占比、排行类横向条形（统计页月度明细、分类占比、订阅成本） | `RankBars`（`src/components/RankBars.tsx`）：单一系列只用 `bg-chart-expense`，子项 55% 透明度；金额列用 `Money`；非零值的条最短 `min-w-5`（20px，12px 在手机上看着像圆点，工单 02 审查），零值不画条；名称默认 15px 中粗，明细类密排用 `labelSize="sm"`（14px 常规，照统计页基线）；不显示百分比时窄屏名称、条、金额保持同一行；百分比大于 0 不到 0.1% 写「<0.1%」；有子项的行展开后可用 `allLink` 给「查看全部」链接（统计页跳整个大类），交易页无法单独筛选的行（「未分类」「（未细分）」）不做成链接 |
 | 订阅图标 | `SubIcon`（接近品牌的底色 + 首字，不用 logo；`layoutId` 用于钱包卡片 → 详情的共享元素） |
 | 取数区域的四种状态 | `SkeletonRows`（加载）、`EmptyState`（一句说明 + 一个操作）、`ErrorState`（原因 + 重试）、正常 |
 | 表单字段 | `Field`（label、必填标记、`error` 显示在字段下方、`hint`），下拉用 `Select`（原生下拉，手机走系统选择器） |
