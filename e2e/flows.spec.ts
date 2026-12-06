@@ -415,14 +415,28 @@ test('分类与商户：头像菜单进入，标签写进地址刷新不丢；�
   await expect(page.getByText('已删除「猫粮罐头」，它的交易、订阅和规则已迁到「宠物」')).toBeVisible();
   await expect(page.locator('[data-category="猫粮罐头"]')).toHaveCount(0);
   expect((await (await page.request.get(`/api/transactions/${tx.id}`)).json()).categoryId).toBe(pet);
-  await expect(page.locator('[data-category="宠物"]')).toContainText('0 个子分类 · 1 笔');
+  await expect(page.locator('[data-category="宠物"]')).toContainText(/0 个子分类 ·\s*1 笔/);
 
   // 没人用的分类：二次确认后直接删除
   await page.getByRole('button', { name: '新建大类' }).click();
   await page.getByLabel('分类名称').fill('临时');
   await page.getByRole('button', { name: '保存' }).click();
   await menuOf('临时', '删除…');
+  await expect(page.getByRole('alertdialog')).toContainText('以它为默认分类的商户会清空默认分类，待确认草稿里选的这个分类会置空');
   await page.getByRole('alertdialog').getByRole('button', { name: '删除' }).click();
   await expect(page.getByText('已删除「临时」')).toBeVisible();
   await expect.poll(topOrder).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '宠物', '保险']);
+
+  // 收入大类调整顺序后，交易页的分类筛选仍是支出在前、收入在后
+  await page.getByRole('radiogroup', { name: '收支' }).getByRole('radio', { name: '收入分类' }).click();
+  await expect(page).toHaveURL(/kind=income/);
+  await page.getByRole('button', { name: '新建大类' }).click();
+  await page.getByLabel('分类名称').fill('投资收益');
+  await page.getByRole('button', { name: '保存' }).click();
+  await expect.poll(topOrder).toEqual(['收入', '投资收益']);
+  await menuOf('投资收益', '上移');
+  await expect.poll(topOrder).toEqual(['投资收益', '收入']);
+  await page.goto('/transactions');
+  const filterGroups = () => page.locator('#f-cat optgroup').evaluateAll((els) => els.map((e) => (e as HTMLOptGroupElement).label));
+  await expect.poll(filterGroups).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '宠物', '保险', '投资收益', '收入']);
 });

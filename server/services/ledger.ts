@@ -167,7 +167,8 @@ export class LedgerService {
 
   // ───────────────────────── 分类与商户 ─────────────────────────
   listCategories() {
-    return this.db.select().from(categories).where(eq(categories.ledgerId, this.ledgerId)).orderBy(asc(categories.sort)).all();
+    // 支出在前、收入在后，各自按同层排序；调整顺序只在同一收支类型内重写 sort，两种类型的 sort 会重叠
+    return this.db.select().from(categories).where(eq(categories.ledgerId, this.ledgerId)).orderBy(sql`case ${categories.kind} when 'expense' then 0 else 1 end`, asc(categories.sort)).all();
   }
   categoryIdByKey(key: string): string | null {
     return this.db.select({ id: categories.id }).from(categories).where(and(eq(categories.ledgerId, this.ledgerId), eq(categories.builtinKey, key))).get()?.id ?? null;
@@ -278,19 +279,23 @@ export class LedgerService {
       const to = target?.id ?? null;
       const mine = (col: SQLiteColumn, table: typeof transactions | typeof subscriptions | typeof merchants | typeof categoryRules) => and(eq(table.ledgerId, this.ledgerId), eq(col, cat.id));
       if (to) {
-        // 交易、订阅带版本号：被迁移也算一次修改，旧表单再提交会得到 409
-        this.db.update(transactions).set({ categoryId: to, version: sql`${transactions.version} + 1`, updatedAt: nowIso() }).where(mine(transactions.categoryId, transactions)).run();
-        this.db.update(subscriptions).set({ categoryId: to, version: sql`${subscriptions.version} + 1` }).where(mine(subscriptions.categoryId, subscriptions)).run();
+        // 迁移是系统整理，不算用户修改：版本号不变（撤销导入靠版本号为 1 判断「没改过」，修改提议也不因此冲突）
+        this.db.update(transactions).set({ categoryId: to }).where(mine(transactions.categoryId, transactions)).run();
+        this.db.update(subscriptions).set({ categoryId: to }).where(mine(subscriptions.categoryId, subscriptions)).run();
         this.db.update(categoryRules).set({ categoryId: to }).where(mine(categoryRules.categoryId, categoryRules)).run();
       }
       this.db.update(merchants).set({ categoryId: to }).where(mine(merchants.categoryId, merchants)).run();
-      // 待确认草稿：交易 / 订阅草稿的 categoryId，修改提议的 after.categoryId
+      // 待确认草稿：交易 / 订阅草稿的 categoryId，修改提议的 before.categoryId 与 after.categoryId
       for (const d of this.pendingDrafts()) {
-        const p = d.payload as { categoryId?: string | null; after?: Record<string, unknown> };
+        const p = d.payload as { categoryId?: string | null; before?: Record<string, unknown>; after?: Record<string, unknown> };
         const hitSelf = p.categoryId === cat.id;
+        const hitBefore = p.before?.categoryId === cat.id;
         const hitAfter = p.after?.categoryId === cat.id;
-        if (!hitSelf && !hitAfter) continue;
-        const payload = { ...p, ...(hitSelf ? { categoryId: to } : {}), ...(hitAfter ? { after: { ...p.after, categoryId: to } } : {}) };
+        if (!hitSelf && !hitBefore && !hitAfter) continue;
+        const payload = {
+          ...p, ...(hitSelf ? { categoryId: to } : {}),
+          ...(hitBefore ? { before: { ...p.before, categoryId: to } } : {}), ...(hitAfter ? { after: { ...p.after, categoryId: to } } : {}),
+        };
         this.db.update(drafts).set({ payload }).where(and(eq(drafts.id, d.id), eq(drafts.ledgerId, this.ledgerId))).run();
       }
       this.db.delete(categories).where(and(eq(categories.id, cat.id), eq(categories.ledgerId, this.ledgerId))).run();

@@ -86,7 +86,7 @@ function Categories({ kind, onKind }: { kind: Kind; onKind: (k: Kind) => void })
     },
   });
   const handle = (c: Category) => (
-    <span draggable aria-label={ct.drag(c.name)} title={ct.drag(c.name)} className="grid size-6 shrink-0 cursor-grab place-items-center text-text-2 active:cursor-grabbing"
+    <span draggable aria-label={ct.drag(c.name)} title={ct.drag(c.name)} className="grid h-6 w-3.5 shrink-0 cursor-grab place-items-center text-text-2 active:cursor-grabbing"
       onDragStart={(e) => {
         setDragging(c);
         e.dataTransfer.effectAllowed = 'move';
@@ -94,7 +94,7 @@ function Categories({ kind, onKind }: { kind: Kind; onKind: (k: Kind) => void })
         if (row) e.dataTransfer.setDragImage(row, 16, 16);
       }}
       onDragEnd={() => setDragging(null)}>
-      <GripVertical className="size-4" aria-hidden />
+      <GripVertical className="size-3.5" aria-hidden />
     </span>
   );
   const editor = (e: Editing) => (
@@ -148,7 +148,8 @@ function Categories({ kind, onKind }: { kind: Kind; onKind: (k: Kind) => void })
                         className="flex min-w-0 flex-1 items-center gap-2 rounded-[8px] text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
                         <ChevronDown className={cn('size-4 shrink-0 text-text-2 transition-transform duration-150', !open && '-rotate-90')} aria-hidden />
                         <span className="max-w-[60%] shrink-0 truncate text-[16px] font-semibold">{p.name}</span>
-                        <span className="num min-w-0 truncate text-[13px] text-text-2">{ct.meta(kids.length, total)}</span>
+                        {/* 放不下时只截子分类数，笔数一定显示 */}
+                        <span className="num flex min-w-0 gap-1 text-[13px] text-text-2"><span className="truncate">{ct.metaChildren(kids.length)}</span><span className="shrink-0">{ct.count(total)}</span></span>
                       </button>
                       <Button variant="ghost" size="sm" onClick={() => { setEditing({ parentId: p.id, name: '' }); setCollapsed(collapsed.filter((x) => x !== p.id)); }}><Plus aria-hidden /><span className="max-sm:sr-only">{ct.addSub}</span></Button>
                       {menu(p)}
@@ -156,7 +157,7 @@ function Categories({ kind, onKind }: { kind: Kind; onKind: (k: Kind) => void })
                   )}
                 </div>
                 {open && (kids.length > 0 || (editing && !editing.id && editing.parentId === p.id)) && (
-                  <ul className="pb-2 pl-11 max-sm:pl-7">
+                  <ul className="pb-2 pl-[52px] max-sm:pl-7">
                     {kids.map((c) => (
                       <li key={c.id} data-category={c.name} data-cat-row {...dnd(c)} className={cn('flex min-h-11 items-center gap-2 rounded-[10px] py-1 pr-3 pl-1 hover:bg-fill', dragging?.id === c.id && 'opacity-50')}>
                         {handle(c)}

@@ -60,6 +60,13 @@ describe('分类顺序：同层级内调整并持久化', () => {
     L.addCategory({ name: '烘焙', parentId: id('food') });
     expect(names(id('food'))).toEqual(['正餐', '咖啡茶饮', '外卖', '买菜', '烘焙']);
   });
+  it('调整收入大类的顺序后，分类列表仍是支出在前、收入在后（交易筛选把两种一起列）', () => {
+    const { L, id } = setup();
+    const invest = L.addCategory({ name: '投资收益', kind: 'income' }).data!.id;
+    expect(L.reorderCategories([invest, id('income')]).ok).toBe(true);
+    const tops = L.listCategories().filter((c) => !c.parentId).map((c) => c.name);
+    expect(tops).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '保险', '投资收益', '收入']);
+  });
   it('混入不同层级、不同收支类型、或少了同层分类时被拒绝，顺序不变', () => {
     const { L, id, names, rejection } = setup();
     const before = names(null);
@@ -133,6 +140,43 @@ describe('删除分类：没在用直接删，在用时先迁到目标分类', (
     const drafts = L.listDrafts();
     expect(drafts.find((d) => d.id === draft)!.payload.categoryId).toBe(target);
     expect((drafts.find((d) => d.id === proposal)!.payload.after as { categoryId: string }).categoryId).toBe(target);
+  });
+  it('迁移不改交易、订阅的版本号（系统整理不算用户修改），迁移后撤销导入照样撤掉导入的交易', () => {
+    const { L, id, spend, subOn } = setup();
+    const alipay = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0 }).data!.id;
+    L.addMerchant({ name: '京东', categoryId: id('shopping-online') });
+    L.mapPayMethod('alipay', '余额', alipay);
+    const row = { line: 1, time: '2026-12-01 10:00', amount: 1000, counterparty: '京东', platformTxId: 'U1', direction: '支出', goods: '', payMethod: '余额', status: '交易成功', merchantOrderId: '', txType: '', note: '', raw: {} };
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row] });
+    expect(L.confirmDraft(L.listDrafts('all')[0].id).ok).toBe(true);
+    const imported = L.listTransactions({}).find((x) => x.platformTxId === 'U1')!;
+    const manual = spend(id('shopping-online'));
+    const sub = subOn(id('shopping-online'));
+    expect(L.deleteCategory(id('shopping-online'), id('shopping-store')).ok).toBe(true);
+    expect([L.getTransaction(imported.id)!.version, L.getTransaction(manual.id)!.version]).toEqual([imported.version, manual.version]);
+    expect(L.getTransaction(imported.id)!.categoryId).toBe(id('shopping-store'));
+    expect(L.listSubscriptions().find((s) => s.id === sub.id)!.version).toBe(sub.version);
+    expect(L.undoBatch(L.listBatches()[0].id).data).toMatchObject({ deleted: 1, kept: 0 });
+    expect(L.getTransaction(imported.id)).toBeFalsy();
+  });
+  it('指向被迁移交易的修改提议：before 与 after 里的分类都改指目标，确认时不算冲突', () => {
+    const { L, id, spend } = setup();
+    const cat = id('food-coffee');
+    const target = id('food-dining');
+    const tx = spend(cat);
+    const proposal = L.proposeModify('ai', tx.id, { categoryId: cat, note: '补备注' }, '').data!.id;
+    expect(L.deleteCategory(cat, target).ok).toBe(true);
+    const p = L.listDrafts().find((d) => d.id === proposal)!.payload as unknown as { before: { categoryId: string }; after: { categoryId: string } };
+    expect([p.before.categoryId, p.after.categoryId]).toEqual([target, target]);
+    expect(L.confirmDraft(proposal).ok).toBe(true);
+    expect(L.getTransaction(tx.id)).toMatchObject({ categoryId: target, note: '补备注' });
+  });
+  it('没给目标直接删除时，待确认草稿里引用这个分类的分类置空', () => {
+    const { L, card, id } = setup();
+    const cat = id('food-grocery');
+    const draft = L.submitTransactionDraft('ai', { kind: 'expense', date: '2026-12-04', amount: toMinor(18), accountId: card, merchantName: '菜场', categoryId: cat }).data!.id;
+    expect(L.deleteCategory(cat).ok).toBe(true);
+    expect(L.listDrafts().find((d) => d.id === draft)!.payload.categoryId).toBeNull();
   });
   it('目标跨收支类型、是自己、或是自己的子分类时被拒绝，什么都不改', () => {
     const { L, id, spend, rejection } = setup();
