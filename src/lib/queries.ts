@@ -9,6 +9,8 @@ export const useAccounts = (archived = false) => useQuery({ queryKey: ['ledger',
 export const useCategories = () => useQuery({ queryKey: ['ledger', 'categories'], queryFn: () => api.get<{ items: Category[] }>('/api/categories'), staleTime: 60_000 });
 export const useMerchants = () => useQuery({ queryKey: ['ledger', 'merchants'], queryFn: () => api.get<{ items: Merchant[] }>('/api/merchants'), staleTime: 60_000 });
 export const useMerges = () => useQuery({ queryKey: ['ledger', 'merges'], queryFn: () => api.get<{ items: MergeRecord[] }>('/api/merchant-merges') });
+export const useSplitPreview = (id: string, aliasId: string, enabled: boolean) =>
+  useQuery({ queryKey: ['ledger', 'split-preview', id, aliasId], queryFn: () => api.post<{ txCount: number }>(`/api/merchants/${id}/split/preview`, { aliasId }), enabled, retry: false });
 export const useMergePreview = (keepId: string, ids: string[], enabled: boolean) =>
   useQuery({ queryKey: ['ledger', 'merge-preview', keepId, ids], queryFn: () => api.post<MergePreview>('/api/merchants/merge/preview', { keepId, ids }), enabled, retry: false });
 export const useSubscriptions = (cancelled = false) => useQuery({ queryKey: ['ledger', 'subs', cancelled], queryFn: () => api.get<{ items: Subscription[]; costs: { count: number; monthlyCNY: number; yearlyCNY: number } }>(`/api/subscriptions${cancelled ? '?cancelled=1' : ''}`) });

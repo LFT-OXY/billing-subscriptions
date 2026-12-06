@@ -322,7 +322,13 @@ export function createApp(deps: AppDeps) {
   const mergeArgs = (b: MergeBody) => [String(b.keepId ?? ''), Array.isArray(b.ids) ? b.ids.map(String) : []] as const;
   authed.post('/merchants/merge/preview', async (c) => c.json(L(c).mergePreview(...mergeArgs(await body<MergeBody>(c)))));
   authed.post('/merchants/merge', async (c) => c.json(L(c).mergeMerchants(...mergeArgs(await body<MergeBody>(c)))));
-  authed.get('/merchant-merges', (c) => c.json({ items: L(c).listMerges() }));
+  type SplitBody = { aliasId: unknown; name: unknown; moveTransactions: unknown };
+  authed.post('/merchants/:id/split/preview', async (c) => c.json(L(c).splitPreview(c.req.param('id'), String((await body<SplitBody>(c)).aliasId ?? ''))));
+  authed.post('/merchants/:id/split', async (c) => {
+    const b = await body<SplitBody>(c);
+    return c.json(L(c).splitMerchant(c.req.param('id'), { aliasId: String(b.aliasId ?? ''), name: String(b.name ?? ''), moveTransactions: b.moveTransactions === true }));
+  });
+  authed.get('/merchant-merges',(c) => c.json({ items: L(c).listMerges() }));
   authed.post('/merchant-merges/:id/undo', (c) => c.json(L(c).undoMerge(c.req.param('id'))));
 
   const uploadLimit = bodyLimit({ maxSize: config.maxUploadBytes, onError: (c) => c.json({ error: { message: t.rule.uploadTooLarge } }, 413) });

@@ -1,4 +1,4 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名
 import iconv from 'iconv-lite';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -557,4 +557,57 @@ test('分类与商户：勾选两个商户合并（选保留、看预览），�
   await expect(row('饿了么')).toContainText('2 笔');
   await expect(history).toContainText('已撤销');
   await expect(history.getByRole('button', { name: '撤销合并' })).toHaveCount(0);
+});
+
+test('分类与商户：从商户拆出别名（看将迁走的笔数与手动交易说明、重名在字段旁提示），只迁导入交易，不写合并记录', async ({ page }) => {
+  await login(page);
+  const today = (await (await page.request.get('/api/me')).json()).today as string;
+  const acc = ((await (await page.request.get('/api/accounts')).json()).items as { id: string; currency: string }[]).find((a) => a.currency === 'CNY')!;
+  const spend = async (merchantName: string) => (await (await page.request.post('/api/transactions', { data: { kind: 'expense', amount: 2300, accountId: acc.id, date: today, merchantName } })).json()).data as { merchantName: string };
+  await spend('叮咚买菜');
+  const ding = ((await (await page.request.get('/api/merchants')).json()).items as { id: string; name: string }[]).find((m) => m.name === '叮咚买菜')!;
+  expect((await page.request.post(`/api/merchants/${ding.id}/aliases`, { data: { alias: 'Dingdong' } })).ok()).toBe(true);
+  // 手动记的一笔写了别名：认到叮咚买菜，但拆分时不迁
+  expect((await spend('DINGDONG 小程序')).merchantName).toBe('叮咚买菜');
+  // 导入一笔账单原文含别名的交易并确认（付款方式「余额」在导入用例里已对应到支付宝余额）
+  const csv = iconv.encode([
+    '交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,',
+    `${today} 09:30:00,餐饮美食,上海Dingdong生鲜,x,蔬菜,支出,37.60,余额,交易成功,2026120622001400977\t,T77\t,,`,
+  ].join('\r\n'), 'gb18030');
+  expect((await page.request.post('/api/imports', { multipart: { file: { name: '支付宝交易明细-拆分.csv', mimeType: 'text/csv', buffer: csv } } })).ok()).toBe(true);
+  expect((await (await page.request.post('/api/drafts/confirm-all')).json()).message).toContain('批量确认 1 条');
+  const mergesBefore = ((await (await page.request.get('/api/merchant-merges')).json()).items as unknown[]).length;
+
+  await page.goto('/catalog?tab=merchants');
+  const row = (name: string) => page.locator(`[data-merchant="${name}"]`);
+  await expect(row('叮咚买菜')).toContainText('3 笔');
+  await page.getByRole('button', { name: '「叮咚买菜」的更多操作' }).click();
+  await page.getByRole('menuitem', { name: '拆出别名…' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { name: '从「叮咚买菜」拆出别名' })).toBeVisible();
+  await expect(dialog.getByLabel('拆出的别名').locator('option:checked')).toHaveText('Dingdong');
+  // 新商户名默认跟着别名
+  await expect(dialog.getByLabel('新商户名称')).toHaveValue('Dingdong');
+  await expect(dialog.getByRole('checkbox')).toBeChecked();
+  await expect(dialog).toContainText('同时迁走账单原文匹配这个别名的 1 笔交易');
+  await expect(dialog).toContainText('手动记的交易没有账单原文，不会被迁走');
+
+  // 与已有商户重名：拒绝原因显示在名称输入框下方
+  await dialog.getByLabel('新商户名称').fill('饿了么');
+  await dialog.getByRole('button', { name: '拆出' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('已经有叫「饿了么」的商户，请换一个名字');
+  await expect(dialog.getByLabel('新商户名称')).toHaveAttribute('aria-invalid', 'true');
+
+  await dialog.getByLabel('新商户名称').fill('叮咚生鲜');
+  await dialog.getByRole('button', { name: '拆出' }).click();
+  await expect(page.getByText('已从「叮咚买菜」拆出「Dingdong」，新商户「叮咚生鲜」，1 笔交易已迁过去')).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect(row('叮咚生鲜')).toContainText('1 笔');
+  await expect(row('叮咚生鲜')).toContainText('Dingdong');
+  await expect(row('叮咚买菜')).toContainText('2 笔');
+  await expect(row('叮咚买菜')).not.toContainText('Dingdong');
+  // 拆分不写合并记录
+  expect(((await (await page.request.get('/api/merchant-merges')).json()).items as unknown[]).length).toBe(mergesBefore);
+  // 拆出来以后，别名认到新商户
+  expect((await spend('Dingdong 门店')).merchantName).toBe('叮咚生鲜');
 });

@@ -580,6 +580,44 @@ export class LedgerService {
       return { ok: true, message: t.result.mergeUndone(s.merchants.map((m) => m.name), back) };
     });
   }
+  /** 拆分的计划：校验商户与别名，找出要迁的交易（来源为导入、对方名称或商户显示名包含该别名，不分大小写，与识别规则一致）。预览与拆分共用 */
+  private splitPlan(id: string, aliasId: string) {
+    const m = this.getMerchant(id) ?? notFound(t.rule.merchantNotFound);
+    // 与商户名相同的那条别名只用于识别，不能拆
+    const a = this.aliasesOf(m.id).find((x) => x.id === aliasId && x.alias !== m.name) ?? notFound(t.rule.aliasNotFound);
+    const key = a.alias.toLowerCase();
+    const txs = this.db.select({ id: transactions.id, merchantName: transactions.merchantName, counterparty: transactions.counterparty }).from(transactions)
+      .where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.merchantId, m.id), inArray(transactions.source, ['alipay', 'wechat']))).orderBy(sql`rowid`).all()
+      .filter((x) => (x.counterparty ?? '').toLowerCase().includes(key) || x.merchantName.toLowerCase().includes(key));
+    return { m, a, txs };
+  }
+  splitPreview(id: string, aliasId: string): { txCount: number } {
+    return { txCount: this.splitPlan(id, aliasId).txs.length };
+  }
+  /**
+   * 拆出别名（单事务）：新建商户（不带默认分类和规则），别名从原商户移过去（新行、新 ID，未撤销合并快照里的别名 ID 不会指到新商户）；
+   * 选择迁移时把计划里的导入交易改指新商户并同步显示名（系统整理，不改分类与版本号）。不写合并记录
+   */
+  splitMerchant(id: string, input: { aliasId: string; name: string; moveTransactions: boolean }): Result<{ id: string }> {
+    return this.atomic(() => {
+      const { m, a, txs } = this.splitPlan(id, input.aliasId);
+      const n = (typeof input.name === 'string' ? input.name.trim() : '') || rule(t.rule.nameRequired, 'name');
+      // 一个名字只识别一个商户；新名字就是拆出的别名时，原商户占着它只因为这条别名，不算重名
+      const same = n.toLowerCase() === a.alias.toLowerCase();
+      const clash = this.merchantsUsingName(n).find((x) => !(same && x.id === m.id));
+      if (clash) rule(t.rule.splitNameTaken(n, clash.name), 'name');
+      const created = this.addMerchant({ name: n, aliases: same ? [] : [a.alias] });
+      this.db.delete(merchantAliases).where(and(eq(merchantAliases.id, a.id), eq(merchantAliases.ledgerId, this.ledgerId))).run();
+      const moved = input.moveTransactions ? txs : [];
+      // 由草稿入账的退款显示名带「退款」后缀，迁移时保留（与改名、合并一致）
+      const refundOld = `${m.name} ${t.refundSuffix}`;
+      for (const x of moved) {
+        const merchantName = x.merchantName === refundOld ? `${n} ${t.refundSuffix}` : n;
+        this.db.update(transactions).set({ merchantId: created.id, merchantName }).where(and(eq(transactions.id, x.id), eq(transactions.ledgerId, this.ledgerId))).run();
+      }
+      return { ok: true, message: t.result.merchantSplit(a.alias, m.name, n, moved.length), data: { id: created.id } };
+    });
+  }
   addMerchant(input: { name: string; aliases?: string[]; categoryId?: string | null }) {
     const id = randomUUID();
     this.db.insert(merchants).values({ id, ledgerId: this.ledgerId, name: input.name, categoryId: input.categoryId ?? null }).run();

@@ -1,6 +1,6 @@
 import { useState, type DragEvent } from 'react';
 import { useSearchParams } from 'react-router';
-import { ArrowDown, ArrowRightLeft, ArrowUp, Check, ChevronDown, FolderTree, GitMerge, GripVertical, MoreHorizontal, Pencil, Plus, Search, SearchX, Store, Trash2, Undo2, Waypoints, X } from 'lucide-react';
+import { ArrowDown, ArrowRightLeft, ArrowUp, Check, ChevronDown, FolderTree, GitMerge, GripVertical, MoreHorizontal, Pencil, Plus, Search, SearchX, Split, Store, Trash2, Undo2, Waypoints, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,7 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Card, CardTitle, CategoryOptions, ConfirmDialog, EmptyState, ErrorState, Field, PageHeader, Segmented, Select, SkeletonRows, StatusTag } from '@/components/common';
 import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
-import { useCategories, useLedgerAction, useMe, useMergePreview, useMerchants, useMerges } from '@/lib/queries';
+import { useCategories, useLedgerAction, useMe, useMergePreview, useMerchants, useMerges, useSplitPreview } from '@/lib/queries';
 import type { Category, CategoryUsage, Merchant } from '@/lib/types';
 
 const ct = t.ui.catalog;
@@ -264,6 +264,7 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
   const [renaming, setRenaming] = useState<{ id: string; name: string; error?: string } | null>(null);
   const [aliasing, setAliasing] = useState<{ id: string; alias: string; error?: string } | null>(null);
   const [deleting, setDeleting] = useState<Merchant | null>(null);
+  const [splitting, setSplitting] = useState<Merchant | null>(null);
   const year = me.data?.today.slice(0, 4);
 
   const rename = useLedgerAction((r: { id: string; name: string }) => api.put<Result>(`/api/merchants/${r.id}`, { name: r.name }), { onDone: () => setRenaming(null) });
@@ -354,6 +355,7 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onClick={() => setRenaming({ id: m.id, name: m.name })}><Pencil aria-hidden />{mt.rename}</DropdownMenuItem>
+                      <DropdownMenuItem disabled={!m.aliases.length} title={m.aliases.length ? undefined : mt.splitNoAlias} onClick={() => setSplitting(m)}><Split aria-hidden />{mt.split}</DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem variant="destructive" onClick={() => askDelete(m)}><Trash2 aria-hidden />{mt.del}</DropdownMenuItem>
                     </DropdownMenuContent>
@@ -366,6 +368,7 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
       </Card>
       <MergeHistory year={year} />
       <MergeDialog key={merging ? pickedItems.map((m) => m.id).join() : 'closed'} open={merging} items={pickedItems} onClose={() => setMerging(false)} onDone={() => { setMerging(false); setPicked([]); }} />
+      <SplitDialog key={splitting?.id ?? 'closed'} m={splitting} onClose={() => setSplitting(null)} />
       <ConfirmDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)} title={mt.deleteTitle(deleting?.name ?? '')} body={mt.deleteBody} confirmLabel={t.ui.common.delete}
         busy={del.isPending} onConfirm={() => deleting && del.mutate(deleting.id)} />
     </div>
@@ -419,6 +422,53 @@ function MergeDialog({ open, items, onClose, onDone }: { open: boolean; items: M
           <Button variant="secondary" onClick={onClose}>{t.ui.common.cancel}</Button>
           <Button disabled={!p || merge.isPending} onClick={() => merge.mutate(undefined)}><GitMerge aria-hidden />{mt.mergeDo}</Button>
         </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** 拆出别名弹窗：选别名、填新商户名（默认跟着别名），可选同时迁走导入交易；笔数由服务端按同一套规则算出 */
+function SplitDialog({ m, onClose }: { m: Merchant | null; onClose: () => void }) {
+  const [aliasId, setAliasId] = useState(m?.aliases[0]?.id ?? '');
+  // null 表示还没改过名称，跟着所选别名走
+  const [name, setName] = useState<string | null>(null);
+  const [move, setMove] = useState(true);
+  const [error, setError] = useState<string>();
+  const alias = m?.aliases.find((a) => a.id === aliasId)?.alias ?? '';
+  const value = name ?? alias;
+  const preview = useSplitPreview(m?.id ?? '', aliasId, !!m && !!aliasId);
+  const split = useLedgerAction((v: { name: string; moveTransactions: boolean }) => api.post<Result>(`/api/merchants/${m!.id}/split`, { aliasId, ...v }), { onDone: onClose });
+  const submit = () => split.mutate({ name: value, moveTransactions: move }, { onError: (e) => { if (e instanceof ApiError && e.field === 'name') setError(e.message); } });
+  return (
+    <Dialog open={!!m} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent data-split-dialog>
+        <form className="contents" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          <DialogHeader>
+            <DialogTitle className="pr-10">{mt.splitTitle(m?.name ?? '')}</DialogTitle>
+            <DialogDescription>{mt.splitLead}</DialogDescription>
+          </DialogHeader>
+          <Field label={mt.splitAlias} htmlFor="split-alias">
+            <Select id="split-alias" value={aliasId} onChange={(e) => { setAliasId(e.target.value); setError(undefined); }}>
+              {m?.aliases.map((a) => <option key={a.id} value={a.id}>{a.alias}</option>)}
+            </Select>
+          </Field>
+          <Field label={mt.splitName} htmlFor="split-name" error={error}>
+            <Input id="split-name" value={value} onChange={(e) => { setName(e.target.value); setError(undefined); }}
+              aria-invalid={!!error || undefined} />
+          </Field>
+          <label className="flex cursor-pointer items-start gap-2.5 text-[15px]">
+            <input type="checkbox" checked={move} onChange={(e) => setMove(e.target.checked)} className="mt-1 size-4 shrink-0 accent-[var(--accent-c)]" />
+            <span className="min-w-0">
+              <span className="num" aria-live="polite">{mt.splitMove(preview.data?.txCount)}</span>
+              {/* 弹窗玻璃底上 13px 的次要色对比不足 4.5:1，与合并弹窗一样加深一档 */}
+              <span className="mt-0.5 block text-[13px] text-[color-mix(in_srgb,var(--text)_60%,var(--text-2))]">{mt.splitManual}</span>
+            </span>
+          </label>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={onClose}>{t.ui.common.cancel}</Button>
+            <Button type="submit" disabled={!aliasId || !value.trim() || split.isPending}><Split aria-hidden />{mt.splitDo}</Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );
