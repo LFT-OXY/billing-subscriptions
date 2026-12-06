@@ -8,7 +8,7 @@
 server/
 ├── domain/      # 业务规则纯函数：不碰数据库、不读时钟（今天由参数传入）
 │   ├── cycle.ts      周期与锚定日（nextDue / firstDueFrom / duesBetween / perMonthFactor / expectedFor）
-│   ├── periods.ts    一期扣费的派生状态、金额误差、匹配窗口、关键词命中
+│   ├── periods.ts    一期扣费的派生状态、金额误差、匹配窗口、关键词命中；交易能否对上某期的唯一判定 fitsPeriod
 │   ├── drafts.ts     阻止确认的问题、疑似重复、退款与原支出
 │   ├── classify.ts   导入行分类（交易关闭 / 退款 / 转账 / 需人工处理）
 │   ├── stats.ts      月度统计口径、余额影响

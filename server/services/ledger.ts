@@ -14,7 +14,7 @@ import {
 import { classifyRow } from '../domain/classify.ts';
 import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cycle.ts';
 import { blockers, isRefundOf, isSuspectedDuplicate } from '../domain/drafts.ts';
-import { exceedsTolerance, keywordHit, matchWindow, periodStatus } from '../domain/periods.ts';
+import { exceedsTolerance, fitsPeriod, periodStatus } from '../domain/periods.ts';
 import { balanceEffect, summarizeMonth, type StatItem } from '../domain/stats.ts';
 import type { Cycle, DraftFlags, DraftKind, Platform, StandardRow, TxKind, TxSource } from '../domain/types.ts';
 import { notFound, rule, RuleError, type Result } from './errors.ts';
@@ -1195,9 +1195,7 @@ export class LedgerService {
     for (const p of this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.matchedTxId, tx.id))).all()) {
       this.db.delete(priceChanges).where(and(eq(priceChanges.periodId, p.id), eq(priceChanges.applied, false))).run();
       const s = this.sub(p.subscriptionId)!;
-      const w = matchWindow(p.due, s);
-      const stillFits = tx.kind === 'expense' && tx.accountId === s.accountId && tx.date >= w.from && tx.date <= w.to && keywordHit(s.keywords, `${tx.merchantName} ${tx.note ?? ''}`);
-      if (p.matchedBy === 'auto' && !stillFits) {
+      if (p.matchedBy === 'auto' && !fitsPeriod(tx, p.due, s)) {
         this.unmatchPeriod(p);
         continue;
       }
@@ -1251,8 +1249,7 @@ export class LedgerService {
     for (const p of open) {
       const s = subMap.get(p.subscriptionId);
       if (!s) continue;
-      const w = matchWindow(p.due, s);
-      const cands = txs.filter((x) => !used.has(x.id) && x.accountId === s.accountId && x.date >= w.from && x.date <= w.to && keywordHit(s.keywords, `${x.merchantName} ${x.note ?? ''}`));
+      const cands = txs.filter((x) => !used.has(x.id) && fitsPeriod(x, p.due, s));
       if (!cands.length) continue;
       cands.sort((a, b) => Math.abs(diffDays(a.date, p.due)) - Math.abs(diffDays(b.date, p.due)));
       this.matchPeriod(p, cands[0], 'auto');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { exceedsTolerance, keywordHit, matchWindow, periodStatus } from './periods.ts';
+import { exceedsTolerance, fitsPeriod, keywordHit, matchWindow, periodStatus } from './periods.ts';
 import type { PeriodFacts } from './types.ts';
 
 const sub = { startDate: '2025-03-06', anchorDay: 6, cycle: { unit: 'month' as const, every: 1 }, trialEnd: null, graceDays: 3, remindDays: 1 };
@@ -44,5 +44,30 @@ describe('自动匹配参数', () => {
     expect(keywordHit(['icloud'], 'iCloud+ 200GB 扣费')).toBe(true);
     expect(keywordHit(['哔哩哔哩', 'bilibili'], 'Bilibili 大会员')).toBe(true);
     expect(keywordHit(['腾讯视频'], '美团外卖')).toBe(false);
+  });
+});
+
+describe('一笔交易能否对上某期扣费', () => {
+  // 窗口：11-24 ~ 12-06（提前 2 天，延后宽限 3 + 7 天）
+  const s = { accountId: 'acc-1', earlyDays: 2, graceDays: 3, lateDays: 7, keywords: ['icloud'] };
+  const tx = { kind: 'expense', accountId: 'acc-1', date: '2026-11-27', merchantName: 'Apple', note: 'iCloud+ 200GB' };
+  it('条件全满足时匹配，窗口两端都算在内', () => {
+    expect(fitsPeriod(tx, '2026-11-26', s)).toBe(true);
+    expect(fitsPeriod({ ...tx, date: '2026-11-24' }, '2026-11-26', s)).toBe(true);
+    expect(fitsPeriod({ ...tx, date: '2026-12-06' }, '2026-11-26', s)).toBe(true);
+  });
+  it('不是支出不匹配', () => {
+    expect(fitsPeriod({ ...tx, kind: 'income' }, '2026-11-26', s)).toBe(false);
+  });
+  it('账户不同不匹配', () => {
+    expect(fitsPeriod({ ...tx, accountId: 'acc-2' }, '2026-11-26', s)).toBe(false);
+  });
+  it('日期在窗口外不匹配', () => {
+    expect(fitsPeriod({ ...tx, date: '2026-11-23' }, '2026-11-26', s)).toBe(false);
+    expect(fitsPeriod({ ...tx, date: '2026-12-07' }, '2026-11-26', s)).toBe(false);
+  });
+  it('关键词不命中不匹配；商户名或备注任一命中都算', () => {
+    expect(fitsPeriod({ ...tx, merchantName: '美团', note: null }, '2026-11-26', s)).toBe(false);
+    expect(fitsPeriod({ ...tx, merchantName: 'ICLOUD', note: null }, '2026-11-26', s)).toBe(true);
   });
 });

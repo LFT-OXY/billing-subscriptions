@@ -19,5 +19,6 @@
 | 需要换算却没有汇率时不记 0：自动记账推迟、确认草稿拒绝并说明缺哪种币种、金额变化不写；定时任务先拉汇率再核对 | test | `tests/review-fixes.test.ts`「没有汇率时不记 0 元」、`tests/jobs.test.ts`「同一轮里先拉汇率」 | 跨模型复查（P1）工单 02 | — |
 | 返回 `ok:false` 的拒绝不回滚事务：会被拒绝的检查放在任何写入之前 | test | `tests/review-fixes.test.ts`「缺汇率被拒绝的确认不留下任何写入」「批量确认里缺汇率的一条只留在草稿箱」 | 整任务审查（P1 修复） | — |
 | 新增引用列或日期列时同步 `REF_KEYS`/`DATE_COLUMNS` | Docs only | `database-guidelines.md`「恢复导出数据」 | 整任务审查判断项（P1 修复） | — |
+| 「交易能否对上某期扣费」（支出、同一扣款账户、在匹配窗口内、命中关键词）只由 `fitsPeriod()` 判定；自动匹配、重新核对等调用方不再自己拼条件 | test | `server/domain/periods.test.ts`「一笔交易能否对上某期扣费」 | 工单 14（P1 验收） | — |
 | 不写空 catch | script | `floor_guard.py`（评审时） | 评审发现（P1） | — |
 | 日志不记录密码、令牌与账本内容 | Docs only | `logging-guidelines.md` | PRD「接口与安全」 | — |

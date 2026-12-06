@@ -43,3 +43,19 @@ export function keywordHit(keywords: string[], text: string): boolean {
   const s = text.toLowerCase();
   return keywords.some((k) => k.trim() && s.includes(k.trim().toLowerCase()));
 }
+export interface MatchCandidate {
+  kind: string;
+  accountId: string;
+  date: string;
+  merchantName: string;
+  note: string | null;
+}
+/** 一笔交易能否对上某期扣费：支出、同一扣款账户、在匹配窗口内、命中订阅关键词 */
+export function fitsPeriod(
+  tx: MatchCandidate,
+  due: string,
+  sub: Pick<SubscriptionRule, 'earlyDays' | 'graceDays' | 'lateDays' | 'keywords'> & { accountId: string },
+): boolean {
+  const w = matchWindow(due, sub);
+  return tx.kind === 'expense' && tx.accountId === sub.accountId && tx.date >= w.from && tx.date <= w.to && keywordHit(sub.keywords, `${tx.merchantName} ${tx.note ?? ''}`);
+}
