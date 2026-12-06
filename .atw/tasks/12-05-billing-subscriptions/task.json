@@ -23,7 +23,8 @@
     "12-06-billing-p2-reports",
     "12-06-billing-p3-mcp-notify",
     "12-06-billing-real-samples",
-    "12-06-billing-p1-ui-polish"
+    "12-06-billing-p1-ui-polish",
+    "12-06-billing-p1-defects"
   ],
   "parent": null,
   "relatedFiles": [],
