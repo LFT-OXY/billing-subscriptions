@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 来源：跨模型复查报告 `.atw/tasks/12-06-billing-p2-reports/cross-model-review/2026-12-07-005537.md`，第 1 组「值得考虑」第 3 条（要你定，用户选「清空默认分类」）。证据：`deleteRule` 只删规则，`categoryForMerchant` 随后退回商户表的默认分类；默认分类在新建商户时随第一笔交易写入。
 
