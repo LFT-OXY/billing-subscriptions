@@ -727,6 +727,7 @@ test('分类与商户：规则标签空状态、新建规则（已有规则时�
   await page.setViewportSize(desk);
   // 删除：二次确认；已入账交易的分类不变
   await row('盒马').getByRole('button', { name: '删除「盒马」的规则' }).click();
+  await expect(page.getByRole('alertdialog')).toContainText('会同时清空这个商户的默认分类');
   await page.getByRole('alertdialog').getByRole('button', { name: '删除' }).click();
   await expect(page.getByText('已删除「盒马」的规则，已入账交易的分类不变')).toBeVisible();
   await expect(row('盒马')).toHaveCount(0);

@@ -196,7 +196,7 @@ export const ui = {
         return sameYear ? `${m}/${day}` : `${y}/${m}/${day}`;
       },
       categoryOf: (m: string) => `「${m}」的分类`, del: (m: string) => `删除「${m}」的规则`,
-      deleteTitle: (m: string) => `删除「${m}」的规则？`, deleteBody: '已入账交易的分类不变。以后这个商户不再按规则自动填分类，有默认分类时用默认分类；之后确认草稿时改了分类会重新学到。',
+      deleteTitle: (m: string) => `删除「${m}」的规则？`, deleteBody: '已入账交易的分类不变。会同时清空这个商户的默认分类，以后导入和记一笔都不再自动填分类；之后确认草稿时改了分类会重新学到。',
       note: '修改规则只影响以后的交易，已入账交易的分类不变。',
       empty: '还没有规则', emptyLead: '确认草稿时改了分类会自动学到规则，也可以为商户手动新建一条。',
       emptyFiltered: (what: string) => `没有${what}规则`, showAll: '显示全部',

@@ -113,10 +113,11 @@ describe('修改与删除规则', () => {
     const tx = L.addTransaction({ kind: 'expense', amount: toMinor(30), accountId: card, date: '2026-12-05', merchantName: '美团外卖' }).data!;
     expect(L.listTransactions({}).find((x) => x.id === tx.id)!.categoryId).toBe(cat('food-dining'));
   });
-  it('删除后已入账交易的分类不变；以后这个商户不再按规则填分类（有默认分类时用默认分类）', () => {
-    const { L, cat, confirmWith, draftCategory, mustRule } = setup();
+  it('删除后已入账交易的分类不变；同时清空商户默认分类，导入草稿与记一笔都不再自动填分类（prd 用户故事 57，2026-12-07 改口径）', () => {
+    const { L, card, cat, confirmWith, draftCategory, mustRule } = setup();
     L.addMerchant({ name: '面包房', categoryId: cat('food-dining') });
     L.addMerchant({ name: '京东' });
+    L.addMerchant({ name: '盒马', categoryId: cat('food-grocery') });
     confirmWith('面包房', cat('food-grocery'));
     confirmWith('京东', cat('shopping-online'));
     const posted = L.listTransactions({}).find((x) => x.merchantName === '面包房')!;
@@ -124,8 +125,21 @@ describe('修改与删除规则', () => {
     expect(L.deleteRule(mustRule('京东').id).ok).toBe(true);
     expect(L.listRules()).toEqual([]);
     expect(L.listTransactions({}).find((x) => x.id === posted.id)!.categoryId).toBe(cat('food-grocery'));
-    expect(draftCategory('面包房')).toBe(cat('food-dining'));
+    expect(draftCategory('面包房')).toBeNull();
     expect(draftCategory('京东')).toBeNull();
+    // 导入草稿
+    const before = new Set(L.listDrafts().map((d) => d.id));
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row('面包房')] });
+    const imported = L.listDrafts().find((x) => !before.has(x.id));
+    expect(imported, '应生成一条草稿').toBeDefined();
+    expect((imported!.payload as { categoryId: string | null }).categoryId).toBeNull();
+    // 记一笔
+    const tx = L.addTransaction({ kind: 'expense', amount: toMinor(12), accountId: card, date: '2026-12-05', merchantName: '面包房' }).data!;
+    expect(L.listTransactions({}).find((x) => x.id === tx.id)!.categoryId).toBeNull();
+    // 商户列表的默认分类为空；没有规则的商户默认分类不受影响
+    const merchant = (name: string) => L.listMerchants().find((m) => m.name === name);
+    expect(merchant('面包房')).toMatchObject({ categoryId: null, autoCategoryId: null, autoCategoryLabel: null });
+    expect(merchant('盒马')).toMatchObject({ categoryId: cat('food-grocery') });
   });
   it('删除后再次确认时改了分类，又会学到规则', () => {
     const { L, cat, confirmWith, ruleOf, mustRule } = setup();

@@ -734,10 +734,12 @@ export class LedgerService {
       return { ok: true, message: t.result.ruleUpdated(this.getMerchant(r.merchantId)?.name ?? '', this.categoryPath(cat.id)) };
     });
   }
+  /** 删除规则并清空该商户的默认分类：之后不再自动填分类，直到再次学到（prd 用户故事 57）；不回写已入账交易 */
   deleteRule(id: string): Result {
     return this.atomic(() => {
       const r = this.getRule(id) ?? notFound(t.rule.ruleNotFound);
       this.db.delete(categoryRules).where(and(eq(categoryRules.id, r.id), eq(categoryRules.ledgerId, this.ledgerId))).run();
+      this.db.update(merchants).set({ categoryId: null }).where(and(eq(merchants.id, r.merchantId), eq(merchants.ledgerId, this.ledgerId))).run();
       return { ok: true, message: t.result.ruleDeleted(this.getMerchant(r.merchantId)?.name ?? '') };
     });
   }
