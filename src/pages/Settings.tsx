@@ -28,10 +28,11 @@ function useApiMutation<V>(fn: (v: V) => Promise<unknown>, after?: () => void) {
     onError: (e) => toast(e instanceof Error ? e.message : String(e), 'warning'),
   });
 }
-function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+/** note 是说明的第二句，单独成行，免得一长句把右侧按钮挤到下一行 */
+function Row({ label, hint, note, children }: { label: string; hint?: string; note?: string; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-sep py-3.5 first:border-t-0">
-      <div className="min-w-0"><p className="text-[16px] font-medium">{label}</p>{hint && <p className="text-[13px] text-text-2">{hint}</p>}</div>
+      <div className="min-w-0"><p className="text-[16px] font-medium">{label}</p>{hint && <p className="text-[13px] text-text-2">{hint}</p>}{note && <p className="text-[13px] text-text-2">{note}</p>}</div>
       <div className="flex flex-wrap items-center gap-2">{children}</div>
     </div>
   );
@@ -139,9 +140,9 @@ function Data() {
   return (
     <Card>
       <CardTitle>{st.data}</CardTitle>
-      <Row label={st.exportJson} hint={st.exportJsonHint}><a href="/api/export/json" download className={buttonVariants({ variant: 'secondary', size: 'sm' })}><Download aria-hidden />JSON</a></Row>
+      <Row label={st.exportJson} hint={st.exportJsonHint} note={st.exportMergeNote}><a href="/api/export/json" download className={buttonVariants({ variant: 'secondary', size: 'sm' })}><Download aria-hidden />JSON</a></Row>
       <Row label={st.exportCsv}><a href="/api/export/transactions.csv" className={buttonVariants({ variant: 'secondary', size: 'sm' })}><Download aria-hidden />CSV</a></Row>
-      <Row label={st.restore} hint={st.restoreHint}>
+      <Row label={st.restore} hint={st.restoreHint} note={st.restoreMergeNote}>
         <Button size="sm" variant="secondary" onClick={() => input.current?.click()}><Upload aria-hidden />{st.restore}</Button>
         <input ref={input} type="file" accept="application/json,.json" className="sr-only" onChange={async (e) => {
           const f = e.target.files?.[0];

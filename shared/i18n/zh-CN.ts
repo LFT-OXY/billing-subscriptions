@@ -134,7 +134,7 @@ export const zhCN = {
     mergeUndone: '这次合并已经撤销过了',
     mergeUndoNewerFirst: (keep: string) => `「${keep}」之后又参与了新的合并，请先撤销更新的那次`,
     mergeKeepGone: (keep: string) => `保留的商户「${keep}」已经删除，不能撤销这次合并`,
-    mergeUndoNameTaken: (name: string) => `已经有叫「${name}」的商户，不能恢复同名的商户；请先给它改名再撤销`,
+    mergeUndoNameTaken: (name: string, owner: string) => `「${name}」现在用来识别商户「${owner}」，撤销后会认不清；请先从「${owner}」去掉这个名字再撤销`,
     restoreNeedsEmpty: '只能在空账本里恢复：请先确认这个账号里没有账户、交易和订阅',
     restoreInvalid: '文件不是本应用导出的数据，或已损坏',
     uploadTooLarge: '文件太大（上限 10 MB）',

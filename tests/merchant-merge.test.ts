@@ -260,6 +260,67 @@ describe('撤销合并', () => {
   });
 });
 
+describe('撤销合并：恢复的名字与规则不和合并后的改动冲突', () => {
+  it('合并后保留商户去掉了旧名字、别的商户用上了它：撤销被拒绝并说明撞上了哪个商户，什么都不改', () => {
+    const { L, merchant, rejection } = setup();
+    const keep = L.addMerchant({ name: '美团外卖' }).id;
+    const gone = L.addMerchant({ name: '美团' }).id;
+    const c = L.addMerchant({ name: '三快科技' }).id;
+    const id = L.mergeMerchants(keep, [keep, gone]).data!.id;
+    L.removeMerchantAlias(keep, merchant('美团外卖')!.aliases.find((a) => a.alias === '美团')!.id);
+    expect(L.addMerchantAlias(c, '美团').ok).toBe(true);
+    const before = L.listMerchants();
+    const r = rejection(() => L.undoMerge(id));
+    expect(r).toMatchObject({ status: 422 });
+    expect(r?.message).toContain('三快科技');
+    expect(L.listMerchants()).toEqual(before);
+    expect(L.listMerges()[0].undoneAt).toBeNull();
+  });
+  it('被并入商户的别名在合并后被别的商户用上（大小写不同也算）：撤销被拒绝', () => {
+    const { L, merchant, rejection } = setup();
+    const keep = L.addMerchant({ name: '美团外卖' }).id;
+    const gone = L.addMerchant({ name: '三快', aliases: ['Meituan'] }).id;
+    const c = L.addMerchant({ name: '饿了么' }).id;
+    const id = L.mergeMerchants(keep, [keep, gone]).data!.id;
+    L.removeMerchantAlias(keep, merchant('美团外卖')!.aliases.find((a) => a.alias === 'Meituan')!.id);
+    expect(L.addMerchantAlias(c, 'MEITUAN').ok).toBe(true);
+    const r = rejection(() => L.undoMerge(id));
+    expect(r).toMatchObject({ status: 422 });
+    expect(r?.message).toContain('饿了么');
+    expect(merchant('三快')).toBeUndefined();
+  });
+  it('改指保留商户的规则在合并后又学到了新分类：撤销时新规则留在保留商户，被并入商户恢复原规则', () => {
+    const { L, cat, learn, rules } = setup();
+    const keep = L.addMerchant({ name: '瑞幸咖啡' }).id;
+    const gone = L.addMerchant({ name: 'luckin' }).id;
+    learn('luckin', cat('food-grocery'), '2026-12-01');
+    const original = rules().find((r) => r.merchantId === gone)!;
+    const id = L.mergeMerchants(keep, [keep, gone]).data!.id;
+    learn('瑞幸咖啡', cat('food-coffee'), '2026-12-04');
+    expect(L.undoMerge(id).ok).toBe(true);
+    const now = rules();
+    expect(now.find((r) => r.merchantId === keep)).toMatchObject({ categoryId: cat('food-coffee'), learnedOn: '2026-12-04' });
+    expect(now.find((r) => r.merchantId === gone)).toMatchObject({ categoryId: original.categoryId, source: original.source, learnedOn: original.learnedOn });
+  });
+  it('删除分类且没给迁移目标时，未撤销合并的快照里被并入商户的默认分类清空、用这个分类的规则不再恢复', () => {
+    const { L, cat, learn, merchant, rules } = setup();
+    const keep = L.addMerchant({ name: '甲' }).id;
+    const gone = L.addMerchant({ name: '乙', categoryId: cat('food-grocery') }).id;
+    learn('甲', cat('food-dining'), '2026-12-01');
+    learn('乙', cat('food-coffee'), '2026-12-02');
+    // 去掉学规则时记下的那笔交易，让分类只剩快照在用
+    const tx = L.listTransactions({}).find((x) => x.merchantName === '乙')!;
+    expect(L.deleteTransaction(tx.id, tx.version).ok).toBe(true);
+    const id = L.mergeMerchants(keep, [keep, gone]).data!.id;
+    expect(L.deleteCategory(cat('food-grocery')).ok).toBe(true);
+    expect(L.deleteCategory(cat('food-coffee')).ok).toBe(true);
+    expect(L.undoMerge(id).ok).toBe(true);
+    expect(merchant('乙')!.categoryId).toBeNull();
+    expect(rules().find((r) => r.merchantId === gone)).toBeUndefined();
+    expect(rules().find((r) => r.merchantId === keep)!.categoryId).toBe(cat('food-dining'));
+  });
+});
+
 describe('中途出错不留下任何部分改动', () => {
   // 用触发器让事务后半段的写入失败，模拟中途出错
   const failOn = (env: ReturnType<typeof setup>['env'], sqlText: string) => env.db.$client.exec(sqlText);

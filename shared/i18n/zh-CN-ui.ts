@@ -90,7 +90,7 @@ export const ui = {
     title: '设置', personal: '个人', theme: '主题', themes: { light: '浅色', dark: '深色', system: '跟随系统' } as Record<string, string>, reduceMotion: '减少动效', reduceMotionHint: '关掉卡片展开、飞入和数字滚动，只保留淡入淡出',
     timezone: '时区', timezoneHint: '决定「今天」是哪一天，以及订阅何时到期', security: '安全', changePassword: '修改密码', currentPassword: '当前密码', newPassword: '新密码',
     totp: '两步验证（TOTP）', totpOn: '已开启', totpOff: '未开启', totpSetup: '开启两步验证', totpScan: '在验证器 App 里添加这个密钥，或打开下面的链接：', totpCode: '输入 App 里显示的 6 位验证码', totpEnable: '验证并开启', totpDisable: '关闭两步验证',
-    data: '数据', exportJson: '导出全部数据（JSON）', exportJsonHint: '账户、交易、订阅及各期、草稿、商户、规则和设置，可在空账号里原样恢复；合并历史不随导出迁移', exportCsv: '导出交易（CSV）', restore: '从 JSON 恢复', restoreHint: '只能恢复到没有账户、交易和订阅的空账号；合并历史不随导出迁移，恢复后「最近合并」为空', restoreTitle: '从这个文件恢复？', restoreBody: '会把文件里的全部数据写入当前账号。',
+    data: '数据', exportJson: '导出全部数据（JSON）', exportJsonHint: '账户、交易、订阅及各期、草稿、规则和设置，可在空账号里原样恢复', exportMergeNote: '合并历史不随导出迁移', exportCsv: '导出交易（CSV）', restore: '从 JSON 恢复', restoreHint: '只能恢复到没有账户、交易和订阅的空账号', restoreMergeNote: '合并历史不随导出迁移，恢复后「最近合并」为空', restoreTitle: '从这个文件恢复？', restoreBody: '会把文件里的全部数据写入当前账号。',
     fx: '汇率', fxLead: '每天自动拉取 USD、JPY 对人民币；可手动覆盖某一天', fxToday: (d: string) => `${d} 使用的汇率`, fxFrom: (d: string) => `来自 ${d}`, fxManual: '手动', fxOverride: '手动覆盖', fxDate: '日期', fxRate: '1 外币 = ? 人民币', fxNone: '还没有汇率数据',
     categories: '分类与商户', categoriesLead: '两级分类、商户和「商户 → 分类」规则在单独的页面管理', openCatalog: '打开', deleteRateTitle: '删除这条手动汇率？', deleteRateBody: '删除后这一天改用自动拉取的汇率。',
     later: '后续版本', notify: '通知渠道（Telegram、Bark）', mcp: 'AI 助手接入（MCP）',

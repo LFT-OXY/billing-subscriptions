@@ -381,9 +381,10 @@ function MergeDialog({ open, items, onClose, onDone }: { open: boolean; items: M
   const p = preview.data;
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent data-merge-dialog>
+      {/* 桌面上顶边固定在按 448px 高居中的位置（基线），预览加载或换保留商户时高度变化只往下长，弹窗不上下跳 */}
+      <DialogContent data-merge-dialog className="md:top-[max(24px,calc(50dvh-224px))] md:max-h-[calc(100dvh-max(24px,calc(50dvh-224px))-12px)] md:translate-y-0">
         <DialogHeader>
-          <DialogTitle className="pr-10 text-[19px] font-semibold">{mt.mergeTitle(items.length)}</DialogTitle>
+          <DialogTitle className="pr-10">{mt.mergeTitle(items.length)}</DialogTitle>
           <DialogDescription>{mt.mergeLead}</DialogDescription>
         </DialogHeader>
         <fieldset className="grid gap-2">

@@ -547,30 +547,37 @@ export class LedgerService {
       const keep = this.getMerchant(rec.keepId);
       if (newer.some((x) => x.keepId === rec.keepId || x.snapshot.merchants.some((m) => m.id === rec.keepId))) rule(t.rule.mergeUndoNewerFirst(keep?.name ?? rec.keepName));
       if (!keep) rule(t.rule.mergeKeepGone(rec.keepName));
-      for (const m of s.merchants) {
-        const clash = this.db.select({ id: merchants.id }).from(merchants).where(and(eq(merchants.ledgerId, this.ledgerId), eq(merchants.name, m.name))).get();
-        if (clash) rule(t.rule.mergeUndoNameTaken(m.name));
+      // 一个名字只识别一个商户：恢复的名称与别名撞上保留商户以外的商户（名称或别名，不分大小写）就拒绝
+      for (const n of [...s.merchants.map((m) => m.name), ...s.aliases.map((a) => a.alias)]) {
+        const clash = this.merchantsUsingName(n).find((x) => x.id !== rec.keepId);
+        if (clash) rule(t.rule.mergeUndoNameTaken(n, clash.name));
       }
+      // 保留商户合并后改成了被并入商户的名字：商户名在账本内唯一，同样拒绝
+      for (const m of s.merchants) if (keep!.name === m.name) rule(t.rule.mergeUndoNameTaken(m.name, keep!.name));
       const ledgerId = this.ledgerId;
       if (s.addedAliasIds.length) this.db.delete(merchantAliases).where(and(eq(merchantAliases.ledgerId, ledgerId), inArray(merchantAliases.id, s.addedAliasIds))).run();
-      if (s.movedRuleId) this.db.delete(categoryRules).where(and(eq(categoryRules.ledgerId, ledgerId), eq(categoryRules.id, s.movedRuleId))).run();
+      // 改指保留商户的规则：合并后没动过才收回；被改写过（又学到或改了分类）就留在保留商户，被并入商户用新 id 恢复原规则
+      const moved = s.rules.find((r) => r.id === s.movedRuleId);
+      const cur = moved && this.db.select().from(categoryRules).where(and(eq(categoryRules.ledgerId, ledgerId), eq(categoryRules.id, moved.id))).get();
+      const untouched = cur && cur.merchantId === rec.keepId && cur.categoryId === moved.categoryId && cur.source === moved.source && cur.learnedOn === moved.learnedOn;
+      if (untouched) this.db.delete(categoryRules).where(and(eq(categoryRules.ledgerId, ledgerId), eq(categoryRules.id, moved.id))).run();
       for (const m of s.merchants) this.db.insert(merchants).values({ ...m, ledgerId }).run();
       for (const a of s.aliases) this.db.insert(merchantAliases).values({ ...a, ledgerId }).run();
-      for (const r of s.rules) this.db.insert(categoryRules).values({ ...r, ledgerId }).run();
-      let moved = 0;
+      for (const r of s.rules) this.db.insert(categoryRules).values({ ...r, ...(cur && !untouched && r.id === moved.id ? { id: randomUUID() } : {}), ledgerId }).run();
+      let back = 0;
       for (const x of s.transactions) {
-        moved += this.db.update(transactions).set({ merchantId: x.merchantId, merchantName: x.merchantName })
+        back += this.db.update(transactions).set({ merchantId: x.merchantId, merchantName: x.merchantName })
           .where(and(eq(transactions.id, x.id), eq(transactions.ledgerId, ledgerId), eq(transactions.merchantId, rec.keepId))).run().changes;
       }
-      const back = new Map(s.drafts.map((x) => [x.id, x]));
+      const draftsBack = new Map(s.drafts.map((x) => [x.id, x]));
       for (const d of this.pendingDrafts()) {
-        const orig = back.get(d.id);
+        const orig = draftsBack.get(d.id);
         const pl = d.payload as { merchantId?: string | null };
         if (!orig || d.kind !== 'transaction' || pl.merchantId !== rec.keepId) continue;
         this.db.update(drafts).set({ payload: { ...pl, merchantId: orig.merchantId, merchantName: orig.merchantName } }).where(and(eq(drafts.id, d.id), eq(drafts.ledgerId, ledgerId))).run();
       }
       this.db.update(merchantMerges).set({ undoneAt: nowIso() }).where(and(eq(merchantMerges.id, rec.id), eq(merchantMerges.ledgerId, ledgerId))).run();
-      return { ok: true, message: t.result.mergeUndone(s.merchants.map((m) => m.name), moved) };
+      return { ok: true, message: t.result.mergeUndone(s.merchants.map((m) => m.name), back) };
     });
   }
   addMerchant(input: { name: string; aliases?: string[]; categoryId?: string | null }) {
