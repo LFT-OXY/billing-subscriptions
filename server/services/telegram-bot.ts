@@ -1,5 +1,6 @@
 // Telegram 机器人：管理员配置部署级 bot、用户一次性绑定码与解绑、getUpdates 长轮询处理 /start <码>。
-// 只接受私聊绑定；同一个 Telegram 账号只绑一个站内用户（后绑的接走）。草稿汇总与按钮回调不在这里（工单 09）。
+// 只接受私聊绑定；同一个 Telegram 账号只绑一个站内用户（后绑的接走）。草稿汇总的内容与按钮回调的处理在 telegram-digest.ts，
+// 这里负责把它们接到轮询与出站调用（带 429 重试）上。
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { and, eq, isNull } from 'drizzle-orm';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
@@ -11,6 +12,7 @@ import { rule, RuleError } from './errors.ts';
 import { msg } from './messages.ts';
 import { allOn, channelOf, latestReminder, MAX_RETRIES, MAX_RETRY_AFTER_MS, remindUser } from './notify.ts';
 import { BOT_KEY, botSetting, getMe, OFFSET_KEY, tgCall, type BotSetting, type TgResult } from './notify-telegram.ts';
+import { handleCallback, sendDigests, type CallbackQuery, type TgCall } from './telegram-digest.ts';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 type User = typeof users.$inferSelect;
@@ -165,21 +167,25 @@ export async function pollTelegramOnce(db: DB, deps: { fetchImpl?: Fetch; now: (
   const timeoutSec = deps.timeoutSec ?? 0;
   const offset = getAppSetting<number>(db, OFFSET_KEY, 0);
   const sleep = deps.sleep ?? realSleep;
-  const r = await withRetryAfter(() => tgCall<unknown[]>(fetchImpl, token, 'getUpdates', { offset, timeout: timeoutSec, allowed_updates: ['message'] }, (timeoutSec + 10) * 1000), sleep);
+  const r = await withRetryAfter(() => tgCall<unknown[]>(fetchImpl, token, 'getUpdates', { offset, timeout: timeoutSec, allowed_updates: ['message', 'callback_query'] }, (timeoutSec + 10) * 1000), sleep);
   if (!r.ok) {
     logger.warn('telegram poll failed', { error: r.error });
     return 'error';
   }
   // 轮询期间管理员换了或清空了 bot：这批更新不再处理
   if (botSetting(db).token !== token || !Array.isArray(r.result)) return 'ok';
-  const updates = (r.result as { update_id?: unknown; message?: TgMessage }[])
-    .filter((u): u is { update_id: number; message?: TgMessage } => typeof u?.update_id === 'number')
+  const updates = (r.result as { update_id?: unknown; message?: TgMessage; callback_query?: CallbackQuery }[])
+    .filter((u): u is { update_id: number; message?: TgMessage; callback_query?: CallbackQuery } => typeof u?.update_id === 'number')
     .sort((a, b) => a.update_id - b.update_id);
   for (const u of updates) {
     // 每条都再核对一次：处理上一条时（等回复的那段）管理员可能换了或清空了 bot，这时停下，不把旧 bot 的 update_id 写进新 bot 的 offset
     if (botSetting(db).token !== token) break;
     if (u.update_id < getAppSetting<number>(db, OFFSET_KEY, 0)) continue;
     setAppSetting(db, OFFSET_KEY, u.update_id + 1);
+    if (u.callback_query) {
+      await handleCallback(db, u.callback_query, { now: deps.now(), call: caller(fetchImpl, token, sleep) });
+      continue;
+    }
     if (!u.message) continue;
     const reply = handleMessage(db, u.message, deps.now());
     if (!reply) continue;
@@ -187,4 +193,13 @@ export async function pollTelegramOnce(db: DB, deps: { fetchImpl?: Fetch; now: (
     if (!sent.ok) logger.warn('telegram reply failed', { error: sent.error });
   }
   return 'ok';
+}
+
+const caller = (fetchImpl: Fetch, token: string, sleep: Sleep): TgCall => (method, body) => withRetryAfter(() => tgCall(fetchImpl, token, method, body), sleep);
+
+/** 调度器每轮调用：配置了 bot 时发到点的草稿汇总（见 telegram-digest.ts） */
+export async function sendTelegramDigests(db: DB, deps: { fetchImpl?: Fetch; now: () => Date; publicOrigin?: string; sleep?: Sleep }) {
+  const token = botSetting(db).token;
+  if (!token) return;
+  await sendDigests(db, { now: deps.now(), publicOrigin: deps.publicOrigin, call: caller(deps.fetchImpl ?? fetch, token, deps.sleep ?? realSleep) });
 }

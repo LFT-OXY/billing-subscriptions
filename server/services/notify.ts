@@ -72,7 +72,7 @@ function view(ch: Channel, user: Pick<User, 'role'>) {
   const base = { status: ch.status, failCount: ch.failCount, types };
   return ch.type === 'bark'
     ? { ...base, keySet: !!ch.config.deviceKey, server: ch.config.server }
-    : { ...base, bound: !!ch.config.chatId, account: ch.config.chatId ? ch.config.account : null, rebind: !ch.config.chatId && !!ch.config.rebind };
+    : { ...base, bound: !!ch.config.chatId, account: ch.config.chatId ? ch.config.account : null, rebind: !ch.config.chatId && !!ch.config.rebind, digest: { enabled: ch.digestEnabled, time: ch.digestTime } };
 }
 
 /** telegramBot：管理员配置了 bot 时给出用户名（生成绑定链接用），没配为 null */

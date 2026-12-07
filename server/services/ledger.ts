@@ -1785,6 +1785,37 @@ export class LedgerService {
    * 幂等键规则与提交草稿相同（键按账本唯一，与草稿的键分开）：同键同内容返回首次结果，同键不同内容拒绝。
    */
   /**
+   * AI 与 Telegram 按钮能否处理这条草稿（两者范围相同）：本账本里存在、待处理、来源为 AI 或手动、类型为交易或订阅、没有阻碍项。
+   * 能处理返回 null；否则给出原因（blocked 另带各阻碍项的说明）
+   */
+  aiDraftProblem(id: string): { code: 'missing' | 'handled' | 'imported' | 'proposal' | 'blocked'; message: string; reasons?: string[] } | null {
+    const d = this.draft(id);
+    if (!d) return { code: 'missing', message: t.rule.draftNotFound };
+    if (d.status !== 'pending') return { code: 'handled', message: t.rule.draftHandled };
+    if (d.source !== 'ai' && d.source !== 'manual') return { code: 'imported', message: t.rule.aiConfirmImported };
+    if (d.kind !== 'transaction' && d.kind !== 'subscription') return { code: 'proposal', message: t.rule.aiConfirmProposal };
+    const reasons = this.draftBlockers(d).map((x) => x.message);
+    return reasons.length ? { code: 'blocked', message: t.rule.aiConfirmBlocked(reasons), reasons } : null;
+  }
+  /**
+   * Telegram 草稿汇总的数据：各来源待处理条数；可按钮处理的草稿（范围同 aiDraftProblem）按创建时间取前 limit 条，
+   * 每条给日期、名称、金额；others 为没列出的条数
+   */
+  draftDigest(limit: number) {
+    const all = this.pendingDrafts();
+    const listable = all.filter((d) => (d.source === 'ai' || d.source === 'manual') && (d.kind === 'transaction' || d.kind === 'subscription') && !this.draftBlockers(d).length).slice(0, limit);
+    const items = listable.map((d) => {
+      const p = d.payload as { date?: string; startDate?: string; name?: string; merchantName?: string; kind?: string; amount: number; currency: Currency };
+      const name = d.kind === 'subscription' ? t.draftTitle.subscription(p.name ?? '') : p.merchantName || t.kind[p.kind ?? 'expense'];
+      return { id: d.id, date: (d.kind === 'subscription' ? p.startDate : p.date) ?? '', name, money: formatMoney(p.amount, p.currency) };
+    });
+    const count = (fn: (d: DraftRow) => boolean) => all.filter(fn).length;
+    return {
+      total: all.length, imported: count((d) => d.source === 'alipay' || d.source === 'wechat'), ai: count((d) => d.source === 'ai'), manual: count((d) => d.source === 'manual'),
+      items, others: all.length - items.length,
+    };
+  }
+  /**
    * AI（确认档令牌）批量确认：只收来源为 AI 或手动、无阻碍项的交易、订阅待处理草稿（导入草稿留给网页），逐条走网页单条确认的 confirmDraft；
    * 每条各自一个事务，一条被拒（含抛 RuleError 回滚）不影响其余。修改 / 删除提议一律拒绝
    */
@@ -1797,22 +1828,15 @@ export class LedgerService {
     const items: AiConfirmItem[] = new Array(ids.length);
     for (const i of order) {
       const reject = (reason: string): AiConfirmItem => ({ draftId: ids[i], status: 'rejected', reason });
-      const d = this.draft(ids[i]);
-      if (!d) items[i] = reject(t.rule.draftNotFound);
-      else if (d.status !== 'pending') items[i] = reject(t.rule.draftHandled);
-      else if (d.source !== 'ai' && d.source !== 'manual') items[i] = reject(t.rule.aiConfirmImported);
-      else if (d.kind !== 'transaction' && d.kind !== 'subscription') items[i] = reject(t.rule.aiConfirmProposal);
+      const problem = this.aiDraftProblem(ids[i]);
+      if (problem) items[i] = reject(problem.message);
       else {
-        const b = this.draftBlockers(d);
-        if (b.length) items[i] = reject(t.rule.aiConfirmBlocked(b.map((x) => x.message)));
-        else {
-          try {
-            const r = this.confirmDraft(d.id);
-            items[i] = r.ok && r.data?.id ? { draftId: d.id, status: 'confirmed', resultId: r.data.id, message: r.message } : reject(r.message);
-          } catch (err) {
-            if (!(err instanceof RuleError)) throw err;
-            items[i] = reject(err.message);
-          }
+        try {
+          const r = this.confirmDraft(ids[i]);
+          items[i] = r.ok && r.data?.id ? { draftId: ids[i], status: 'confirmed', resultId: r.data.id, message: r.message } : reject(r.message);
+        } catch (err) {
+          if (!(err instanceof RuleError)) throw err;
+          items[i] = reject(err.message);
         }
       }
     }

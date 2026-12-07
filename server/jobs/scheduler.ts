@@ -1,5 +1,5 @@
 // 进程内定时任务：每个用户按自己的时区每天跑一次（生成扣费期、自动记账、提醒）；每天拉取汇率；按管理员设置备份。
-// 另有一个 Telegram 长轮询循环：配置了 bot token 时持续 getUpdates，清空后停下（每 5 秒看一次是否又配上了）。
+// 每轮最后按用户时区发 Telegram 草稿汇总。另有一个 Telegram 长轮询循环：配置了 bot token 时持续 getUpdates，清空后停下（每 5 秒看一次是否又配上了）。
 import { eq } from 'drizzle-orm';
 import { todayIn } from '../../shared/dates.ts';
 import type { DB } from '../db/index.ts';
@@ -9,7 +9,7 @@ import { getAppSetting, getSettings, ledgerOf, setAppSetting } from '../services
 import { getBackupSettings, runBackup } from '../services/backup.ts';
 import { fetchRates } from '../services/fx-fetch.ts';
 import { deliverNotifications } from '../services/notify.ts';
-import { POLL_TIMEOUT_SEC, pollTelegramOnce } from '../services/telegram-bot.ts';
+import { POLL_TIMEOUT_SEC, pollTelegramOnce, sendTelegramDigests } from '../services/telegram-bot.ts';
 import { LedgerService } from '../services/ledger.ts';
 import { logger } from '../logger.ts';
 
@@ -68,6 +68,12 @@ export function createScheduler(deps: SchedulerDeps) {
         await deliverNotifications(deps.db, { now: deps.now, fetchImpl: deps.fetchImpl, publicOrigin: deps.publicOrigin, sleep: deps.sleep, resolveHost: deps.resolveHost });
       } catch (e) {
         logger.error('notify delivery failed', { error: e instanceof Error ? e.message : String(e) });
+      }
+      // 每个绑定了 Telegram 的用户到了自己设定的时间（用户时区）发一条草稿汇总
+      try {
+        await sendTelegramDigests(deps.db, { now: deps.now, fetchImpl: deps.fetchImpl, publicOrigin: deps.publicOrigin, sleep: deps.sleep });
+      } catch (e) {
+        logger.error('telegram digests failed', { error: e instanceof Error ? e.message : String(e) });
       }
       pruneSessions(deps.db, now);
     } finally {

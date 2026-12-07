@@ -50,6 +50,13 @@
       "when": 1796619607175,
       "tag": "0006_telegram_bind_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796620919826,
+      "tag": "0007_telegram_digest",
+      "breakpoints": true
     }
   ]
 }

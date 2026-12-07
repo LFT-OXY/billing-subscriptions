@@ -27,6 +27,7 @@ import { createMcpRoute } from '../mcp/server.ts';
 import { notifyAdminSettings, notifySettings, saveBark, saveNotifyAdminSettings, sendTest, setChannelEnabled, setChannelTypes } from '../services/notify.ts';
 import type { ResolveHost } from '../services/notify-bark.ts';
 import { createBindCode, saveTelegramBot, telegramAdminView, testTelegramBot, unbindTelegram } from '../services/telegram-bot.ts';
+import { saveDigest } from '../services/telegram-digest.ts';
 
 interface AppConfig {
   dataDir: string;
@@ -241,6 +242,7 @@ export function createApp(deps: AppDeps) {
   authed.put('/notify/bark', async (c) => c.json(await saveBark(db, c.get('user'), await body(c), now(), { resolveHost: deps.resolveHost })));
   authed.post('/notify/telegram/bind-code', (c) => c.json(createBindCode(db, c.get('user'), now())));
   authed.delete('/notify/telegram/binding', (c) => c.json(unbindTelegram(db, c.get('user'), now())));
+  authed.put('/notify/telegram/digest', async (c) => c.json(saveDigest(db, c.get('user'), await body(c), now())));
   authed.put('/notify/:type/status', async (c) => c.json(setChannelEnabled(db, c.get('user'), c.req.param('type'), (await body<{ enabled: unknown }>(c)).enabled, now())));
   authed.put('/notify/:type/types', async (c) => c.json(setChannelTypes(db, c.get('user'), c.req.param('type'), (await body<{ types: unknown }>(c)).types)));
   authed.post('/notify/:type/test', async (c) => c.json(await sendTest(db, c.get('user'), c.req.param('type'), { now, fetchImpl: deps.fetchImpl, resolveHost: deps.resolveHost, publicOrigin: config.publicOrigin })));

@@ -395,6 +395,10 @@ export const notifyChannels = sqliteTable('notify_channels', {
   types: text('types', { mode: 'json' }).$type<Record<string, boolean>>().notNull(),
   failCount: integer('fail_count').notNull().default(0),
   sinceReminder: integer('since_reminder').notNull().default(0),
+  // 草稿汇总（只用于 Telegram）：开关、每天几点（用户时区 HH:MM）、最近一次到点处理的那一天（用户时区日期，保证每天最多一条）
+  digestEnabled: integer('digest_enabled', { mode: 'boolean' }).notNull().default(true),
+  digestTime: text('digest_time').notNull().default('20:00'),
+  digestDay: text('digest_day'),
   createdAt: createdAt(),
   updatedAt: text('updated_at').notNull().default(now),
 }, (t) => [uniqueIndex('notify_channels_user_type').on(t.userId, t.type)]);
@@ -419,3 +423,21 @@ export const telegramBindCodes = sqliteTable('telegram_bind_codes', {
   usedAt: text('used_at'),
   createdAt: createdAt(),
 });
+
+/** 汇总里一行草稿的处理状态：待处理 / 已确认 / 已丢弃 / 已在别处处理 / 需到网页处理（note 为原因） */
+export interface DigestItem { draftId: string; line: string; state: 'pending' | 'confirmed' | 'discarded' | 'handled' | 'web'; note?: string }
+/**
+ * 发出的 Telegram 草稿汇总：按钮回调凭 id（「全部确认」）或 chat + message id 找回它，就地重绘原消息。
+ * header / footer 是发送时的计数与提示，items 是列出的草稿行；每个用户每天（用户时区）最多一条
+ */
+export const telegramDigests = sqliteTable('telegram_digests', {
+  id: id(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  day: text('day').notNull(),
+  chatId: text('chat_id').notNull(),
+  messageId: integer('message_id'),
+  header: text('header').notNull(),
+  footer: text('footer').notNull(),
+  items: text('items', { mode: 'json' }).$type<DigestItem[]>().notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex('telegram_digests_user_day').on(t.userId, t.day), index('telegram_digests_message').on(t.chatId, t.messageId)]);
