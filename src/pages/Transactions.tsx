@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Card, categoryItems, ConfirmDialog, EmptyState, ErrorState, Field, Money, PageHeader, SkeletonRows, StatusTag, mdw } from '@/components/common';
 import { Select } from '@/components/ui/select';
-import { DatePicker, DateRangePicker } from '@/components/ui/calendar';
+import { DatePicker } from '@/components/ui/calendar';
 import { useQuickAdd } from '@/components/QuickAdd';
 import { api, ApiError, type Result } from '@/lib/api';
 import { formatMoney, t, toMajor, toMinor } from '@/lib/i18n';
@@ -41,13 +41,10 @@ export function Transactions() {
   }, [params, limit]);
   const q = useTransactions(qs);
   const filtered = FILTER_KEYS.some((k) => params.get(k));
-  const set = (k: string, v: string) => setMany({ [k]: v });
-  const setMany = (kv: Record<string, string>) => {
+  const set = (k: string, v: string) => {
     const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(kv)) {
-      if (v) next.set(k, v);
-      else next.delete(k);
-    }
+    if (v) next.set(k, v);
+    else next.delete(k);
     setParams(next, { replace: true });
     setLimit(PAGE);
   };
@@ -68,7 +65,11 @@ export function Transactions() {
             </div>
           </Field>
           <Field label={x.date}>
-            <DateRangePicker aria-label={x.date} from={params.get('from') ?? ''} to={params.get('to') ?? ''} onChange={(r) => setMany(r)} />
+            <div className="flex items-center gap-1.5">
+              <DatePicker aria-label={x.from} clearable value={params.get('from') ?? ''} onChange={(v) => set('from', v)} />
+              <span className="text-text-2">–</span>
+              <DatePicker aria-label={x.to} clearable value={params.get('to') ?? ''} onChange={(v) => set('to', v)} />
+            </div>
           </Field>
           <Field label={x.account} htmlFor="f-acc">
             <Select id="f-acc" value={params.get('accountId') ?? ''} onValueChange={(v) => set('accountId', v)}

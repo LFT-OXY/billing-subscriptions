@@ -297,8 +297,8 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <label className="flex h-10 min-w-0 flex-1 basis-36 items-center gap-1.5 rounded-ctl bg-inset px-2.5 focus-within:ring-3 focus-within:ring-ring/50">
             <Search className="size-[18px] shrink-0 text-text-2" aria-hidden />
-            <input type="search" value={q} onChange={(e) => onQ(e.target.value)} placeholder={mt.search} aria-label={mt.search}
-              className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-text-2" />
+            <Input type="search" value={q} onChange={(e) => onQ(e.target.value)} placeholder={mt.search} aria-label={mt.search}
+              className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0 shadow-none focus-visible:ring-0 text-base placeholder:text-text-2" />
           </label>
           <Tooltip content={pickedItems.length < 2 ? mt.mergeHint : undefined}>
             {/* 禁用的按钮收不到指针事件，悬停提示挂在外层 */}

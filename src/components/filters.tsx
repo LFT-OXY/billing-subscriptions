@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { cn } from 'cn';
 import { t } from '@/lib/i18n';
+import { Input } from '@/components/ui/input';
 
 const c = t.ui.controls;
 const CHIP = 'num inline-flex h-8 shrink-0 items-center rounded-full px-3.5 text-[14px] font-medium whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-3 focus-visible:ring-ring/50';
@@ -96,8 +97,8 @@ export function SourcePicker({ groups, value, onChange, label, defaultOpen = fal
           {all.length > 6 && (
             <label className="relative mb-1 block">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-text-2" aria-hidden />
-              <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={c.searchSources} aria-label={c.searchSources}
-                className="h-9 w-full rounded-[9px] border border-input bg-card pr-2 pl-8 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 md:text-[15px]" />
+              <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={c.searchSources} aria-label={c.searchSources}
+                className="h-9 rounded-[9px] pr-2 pl-8 placeholder:text-text-2 md:text-[15px]" />
             </label>
           )}
           <div role="group" aria-label={label} className="max-h-72 overflow-y-auto">
@@ -119,7 +120,6 @@ export function SourcePicker({ groups, value, onChange, label, defaultOpen = fal
             ))}
             {!shown.length && <p className="px-2.5 py-2 text-[14px] text-text-2">{c.noSourceMatch}</p>}
           </div>
-          {value.length > 0 && <button type="button" onClick={() => onChange([])} className="mt-1 px-2.5 py-1 text-[14px] font-medium text-accent-text hover:underline">{c.clearSources}</button>}
         </div>
       )}
     </div>

@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Input } from '@/components/ui/input';
 import { useQuickAdd } from '@/components/QuickAdd';
 import { api } from '@/lib/api';
 import { t } from '@/lib/i18n';
@@ -126,8 +127,8 @@ function SearchBox() {
     <form role="search" className="flex h-[42px] w-[240px] items-center gap-2 rounded-full bg-card px-3 shadow-card hairline"
       onSubmit={(e) => { e.preventDefault(); navigate(`/transactions?keyword=${encodeURIComponent(q.trim())}`); setOpen(false); setQ(''); }}>
       <Search className="size-[18px] text-text-2" aria-hidden />
-      <input ref={ref} value={q} onChange={(e) => setQ(e.target.value)} placeholder={n.searchPlaceholder} aria-label={n.search}
-        className="min-w-0 flex-1 bg-transparent text-[15px] outline-none" onKeyDown={(e) => e.key === 'Escape' && setOpen(false)} onBlur={() => !q && setOpen(false)} />
+      <Input ref={ref} value={q} onChange={(e) => setQ(e.target.value)} placeholder={n.searchPlaceholder} aria-label={n.search}
+        className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0 shadow-none focus-visible:ring-0 text-[15px] placeholder:text-text-2" onKeyDown={(e) => e.key === 'Escape' && setOpen(false)} onBlur={() => !q && setOpen(false)} />
       <button type="button" aria-label={t.ui.common.close} onClick={() => setOpen(false)}><X className="size-4 text-text-2" aria-hidden /></button>
     </form>
   );

@@ -21,6 +21,8 @@
   --ctl-off: #86868b;
   --glass: rgba(244, 244, 249, 0.72);
   --glass-solid: #f4f4f9;
+  /* 下拉、日历这类压在表单上的弹层：更不透明，后面的按钮和小字不透出来 */
+  --glass-pop: rgba(244, 244, 249, 0.95);
   --accent-c: #0a84ff;
   /* 小号白字压在蓝底上（角标）时用的深一档蓝，保证 4.5:1 */
   --accent-strong: #0071e3;
@@ -84,6 +86,7 @@
   --ctl-off: #8e8e93;
   --glass: rgba(28, 28, 30, 0.74);
   --glass-solid: #1c1c1e;
+  --glass-pop: rgba(28, 28, 30, 0.95);
   --accent-text: #8cc6ff;
   --accent-soft: rgba(10, 132, 255, 0.22);
   --warn-text: #ffb340;
@@ -186,6 +189,8 @@
   .glass { background: var(--glass-solid); }
   @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .glass { background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); }
+    /* 与 .glass 同用、写在它后面：只换成更不透明的底，模糊加大 */
+    .glass-pop { background: var(--glass-pop); -webkit-backdrop-filter: saturate(180%) blur(28px); backdrop-filter: saturate(180%) blur(28px); }
   }
   .card { background: var(--card); border-radius: var(--r-card); box-shadow: var(--shadow-card); }
   .hairline { box-shadow: inset 0 0 0 0.5px var(--sep-strong); }

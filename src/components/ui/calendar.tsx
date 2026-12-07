@@ -43,9 +43,10 @@ function Calendar({ className, classNames, ...props }: React.ComponentProps<type
         weekday: "w-9 pb-1 text-center text-[12px] font-medium text-text-2",
         week: "flex",
         day: "group/day relative size-9 p-0 text-center text-[15px]",
-        day_button: "mx-auto grid size-9 place-items-center rounded-full outline-none hover:bg-fill focus-visible:ring-2 focus-visible:ring-accent-c disabled:pointer-events-none",
-        selected: "[&>button]:bg-accent-c [&>button]:font-semibold [&>button]:text-white [&>button]:hover:bg-accent-c",
-        today: "text-accent-text font-semibold",
+        day_button: "relative mx-auto grid size-9 place-items-center rounded-full outline-none hover:bg-fill focus-visible:ring-2 focus-visible:ring-accent-c disabled:pointer-events-none",
+        selected: "[&>button]:bg-accent-c [&>button]:font-semibold [&>button]:text-white [&>button]:hover:bg-accent-c [&>button]:after:!bg-white",
+        // 今天：蓝字加粗，数字下方一个小圆点（不只靠颜色）；被选中时圆点变白
+        today: "text-accent-text font-semibold [&>button]:after:absolute [&>button]:after:bottom-1 [&>button]:after:left-1/2 [&>button]:after:size-1 [&>button]:after:-translate-x-1/2 [&>button]:after:rounded-full [&>button]:after:bg-accent-c [&>button]:after:content-['']",
         outside: "text-text-2/60",
         disabled: "opacity-35",
         range_start: "rounded-l-full bg-accent-soft",
@@ -117,7 +118,7 @@ function DatePicker({
         >
           <CalendarIcon className="size-[18px]" aria-hidden />
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-auto p-3">
+        <PopoverContent align="end" className="glass-pop w-auto p-3">
           <Calendar
             mode="single"
             selected={selected}
@@ -172,7 +173,7 @@ function DateRangePicker({
         <CalendarIcon className="size-[18px] shrink-0 text-text-2" aria-hidden />
         <span className={cn("num min-w-0 flex-1 truncate", !(from || to) && "text-text-2")}>{label}</span>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-auto p-3">
+      <PopoverContent align="start" className="glass-pop w-auto p-3">
         <Calendar
           mode="range"
           selected={range}

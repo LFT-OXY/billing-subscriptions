@@ -75,7 +75,7 @@ function Select({
         <SelectPrimitive.Positioner className="isolate z-50 outline-none select-none" sideOffset={4} alignItemWithTrigger={false}>
           <SelectPrimitive.Popup
             data-slot="select-content"
-            className="glass max-h-(--available-height) min-w-(--anchor-width) origin-(--transform-origin) overflow-hidden rounded-2xl text-text shadow-pop hairline outline-none"
+            className="glass glass-pop max-h-(--available-height) min-w-(--anchor-width) origin-(--transform-origin) overflow-hidden rounded-2xl text-text shadow-pop hairline outline-none"
           >
             <SelectPrimitive.List className="max-h-[min(var(--available-height),360px)] scroll-py-1.5 overflow-y-auto p-1.5">
               {items.map((x) =>
