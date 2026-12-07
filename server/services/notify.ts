@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, gt, sql } from 'drizzle-orm';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
-import { AUTO_DISABLE_AFTER, MAX_RETRIES } from '../../shared/notify.ts';
+import { AUTO_DISABLE_AFTER, MAX_RETRIES, RETRY_DELAYS_MS } from '../../shared/notify.ts';
 import type { DB } from '../db/index.ts';
 import { CHANNEL_TYPES, notifyChannels, notifyDeliveries, reminders, users, type ChannelType } from '../db/schema.ts';
 import { logger } from '../logger.ts';
@@ -32,7 +32,6 @@ const typesFor = (user: Pick<User, 'role'>) => NOTIFY_TYPES.filter((x) => user.r
 
 /** 渠道要求的等待（Telegram 429 的 retry_after）最多等这么久；更长就不等，这次按失败处理，免得拖住整轮调度 */
 export const MAX_RETRY_AFTER_MS = 60_000;
-const RETRY_DELAYS = [1000, 3000, 10_000];
 
 export interface PushMessage { title: string; body: string; group: string; url?: string }
 export type SendResult = { ok: true } | { ok: false; error: string; retryAfterMs?: number };
@@ -175,7 +174,7 @@ async function sendWithRetry(adapter: ChannelAdapter, ch: Channel, message: Push
     attempts++;
     const r = await safeSend(adapter, ch, message, ctx);
     if (r.ok || attempts > MAX_RETRIES || (r.retryAfterMs ?? 0) > MAX_RETRY_AFTER_MS) return { r, attempts };
-    await sleep(r.retryAfterMs ?? RETRY_DELAYS[attempts - 1]);
+    await sleep(r.retryAfterMs ?? RETRY_DELAYS_MS[attempts - 1]);
   }
 }
 

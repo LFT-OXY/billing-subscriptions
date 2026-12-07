@@ -1,10 +1,5 @@
 // 界面文字（zh-CN）。组件里不直接写中文，一律从这里取。
-
-/** 提醒中心的 9 类提醒名（宽限期与可能漏扣同一类）：推送标题与设置页开关共用这一份 */
-export const notifyType: Record<string, string> = {
-  due: '订阅即将扣费', trial: '试用转正', 'price-change': '金额变化', grace: '宽限期 / 可能漏扣', 'auto-posted': '订阅自动记账',
-  repayment: '还款日', calibrate: '余额校准', 'fx-failed': '汇率拉取失败', 'backup-failed': '备份失败',
-};
+import { notifyType } from './zh-CN-notify.ts';
 export const ui = {
   nav: { overview: '总览', subscriptions: '订阅', drafts: '草稿箱', transactions: '交易', reports: '统计', catalog: '分类与商户', accounts: '账户', import: '导入账单', settings: '设置', reminders: '提醒', logout: '退出登录', quickAdd: '记一笔', search: '搜索', searchPlaceholder: '搜索商户或备注', menu: '账号菜单', main: '主导航' },
   common: {

@@ -1,6 +1,7 @@
 // 所有界面与接口返回给用户的文字集中在这里（只提供简体中文，结构上预留其他语言）。
 import { formatMoney, type Currency } from '../money.ts';
-import { notifyType, ui } from './zh-CN-ui.ts';
+import { notifyType } from './zh-CN-notify.ts';
+import { ui } from './zh-CN-ui.ts';
 
 const md = (s: string) => {
   const [, m, d] = s.split('-').map(Number);

@@ -12,7 +12,7 @@ src/
 │   └── Wallet.tsx          # 钱包式叠放卡片
 ├── pages/                  # 每页一个文件
 └── lib/                    # api.ts、queries.ts、types.ts、i18n.ts、toast.tsx、theme.ts、motion.ts、fly.ts
-shared/i18n/zh-CN.ts、zh-CN-ui.ts   # 消息目录（前后端共用）
+shared/i18n/zh-CN.ts、zh-CN-ui.ts、zh-CN-notify.ts   # 消息目录（前后端共用）
 ```
 
 - `dev/`：开发承载页（如 `dev/rank-bars.html`），只在 `pnpm dev:web` 下按路径打开，给还没有页面使用的共用组件截图取证；`vite.config.ts` 只以 `index.html` 为入口，所以不进生产构建。不要在这里放产品功能。
