@@ -343,9 +343,15 @@ describe('/mcp 协议与工具', () => {
     await b.put('/api/fx', { date: '2026-12-01', currency: 'USD', rate: 9.9 });
     const { token } = await newToken(a);
 
+    const archived = (await a.post('/api/accounts', { name: '旧钱包', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    expect((await a.post(`/api/accounts/${archived.id}/archive`)).status).toBe(200);
     const accounts = await callTool(token, 'list_accounts');
     expect(accounts.items.map((x: { name: string }) => x.name)).toEqual(['招行储蓄']);
     expect(accounts.items[0]).toMatchObject({ id: acc.id, currency: 'CNY', balance: '111.45' });
+    // includeArchived: true 时连已归档账户一起返回
+    const withArchived = await callTool(token, 'list_accounts', { includeArchived: true });
+    expect(withArchived.items.map((x: { name: string }) => x.name).sort()).toEqual(['招行储蓄', '旧钱包'].sort());
+    expect(withArchived.items.find((x: { id: string }) => x.id === archived.id)).toMatchObject({ archived: true });
 
     const cats = await callTool(token, 'list_categories');
     const digital = cats.items.find((x: { name: string }) => x.name === '数码');
@@ -483,6 +489,14 @@ describe('/mcp 协议与工具', () => {
     readable(await callToolError(token, 'get_fx_rate', { date: '2026-12-01' }), 'currency');
     readable(await callToolError(token, 'get_fx_rate', { date: '2026-12-01', currency: 'USD', base: 'CNY' }), 'base');
     expect(await callToolError(token, 'get_fx_rate', { date: '2026-13-01', currency: 'USD' })).toContain('YYYY-MM-DD');
+    // 传了值但不合法报类型或可选值错误，不说「必填」；完全不传才报「必填」
+    const eur = await callToolError(token, 'get_fx_rate', { date: '2026-12-01', currency: 'EUR' });
+    expect(eur).toMatch(/USD.*JPY/);
+    expect(eur).not.toContain('必填');
+    expect(await callToolError(token, 'get_fx_rate', { date: '2026-12-01', currency: 5 })).not.toContain('必填');
+    expect(await callToolError(token, 'get_fx_rate', { date: 20261201, currency: 'USD' })).not.toContain('必填');
+    expect(await callToolError(token, 'get_fx_rate', { date: '2026-12-01' })).toContain('必填');
+    expect(await callToolError(token, 'get_fx_rate', { currency: 'USD' })).toContain('必填');
     // 发给客户端的参数说明仍带正确类型、必填项与币种可选值，且不出现 null 默认值
     type Schema = { properties: Record<string, { type?: string; enum?: string[]; default?: unknown }>; required?: string[] };
     const tools = (await mcp(token, 'tools/list')).body.result.tools as { name: string; inputSchema: Schema }[];

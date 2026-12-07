@@ -34,13 +34,30 @@ const amount = (minor: number, cur: Currency) => toMajor(minor, cur).toFixed(cur
  * 发给客户端的 JSON Schema 仍是原类型，default 置空免得被当成默认值 null。
  */
 const lenient = <T extends z.ZodType>(schema: T, description: string) => schema.optional().catch(null as never).meta({ description, default: undefined });
-/** 必填参数：缺失或类型不对都换成 null，由 badParam 按必填给出中文错误；发给客户端的 JSON Schema 里标为 required */
-const required = <T extends z.ZodType>(schema: T, description: string) => schema.catch(null as never).meta({ description, default: undefined });
+const REQUIRED = new WeakSet<z.ZodType>();
+/**
+ * 必填参数：解析同 lenient（缺失为 undefined、传了但不合法为 null），badParam 据此分别报「必填」与类型错误；
+ * 按缺失与否换值的 catch 转不成 JSON Schema，所以由 toolArgs 在对象上补 required 列表发给客户端
+ */
+const required = <T extends z.ZodType>(schema: T, description: string) => {
+  const s = lenient(schema, description);
+  REQUIRED.add(s);
+  // 类型上仍按必填：badParam 已挡住缺失与不合法的值，处理函数拿到的一定是原类型
+  return s as unknown as z.ZodCatch<T>;
+};
+/** 工具参数对象：保留未知参数交给 badParam 报错，并把 required() 标记的参数写进 JSON Schema 的 required */
+const toolArgs = <S extends Record<string, z.ZodType>>(shape: S) => {
+  const need = Object.keys(shape).filter((k) => REQUIRED.has(shape[k]));
+  return need.length ? z.looseObject(shape).meta({ required: need }) : z.looseObject(shape);
+};
 const PARAM_TYPE = {
   string: '字符串', date: 'YYYY-MM-DD 格式的日期字符串', fxCurrency: 'USD 或 JPY', number: '数字', boolean: 'true 或 false', items: '由对象组成的数组', object: '对象',
   draftIds: '由草稿 id 字符串组成的数组',
   idempotencyKey: `${IDEMPOTENCY_KEY_MIN}–${IDEMPOTENCY_KEY_MAX} 个字符的幂等键字符串`, sourceNote: `不超过 ${SOURCE_NOTE_MAX} 字符的来源说明字符串`,
 };
+const FX_CURRENCIES = ['USD', 'JPY'] as const;
+/** 取值固定的参数类型：传了不在其中的值时列出可选值 */
+const PARAM_ENUM = { fxCurrency: FX_CURRENCIES } as const;
 /**
  * 配合 lenient / required 与 z.looseObject：不认识的参数名（避免筛选条件被悄悄忽略）、类型不对或缺少必填的值都给出中文错误。
  * prefix 用于数组里的第几条。
@@ -48,7 +65,10 @@ const PARAM_TYPE = {
 function badParam(args: Record<string, unknown>, types: Record<string, keyof typeof PARAM_TYPE>, need: readonly string[] = [], prefix = (m: string) => m): CallToolResult | null {
   for (const k of Object.keys(args)) {
     if (!Object.hasOwn(types, k)) return fail(prefix(msg.mcp.unknownParam(k, Object.keys(types))));
-    if (args[k] === null) return fail(prefix(need.includes(k) ? msg.mcp.requiredParam(k, PARAM_TYPE[types[k]]) : msg.mcp.badParamType(k, PARAM_TYPE[types[k]])));
+    if (args[k] === null) {
+      const values = PARAM_ENUM[types[k] as keyof typeof PARAM_ENUM];
+      return fail(prefix(values ? msg.mcp.badEnum(k, values) : msg.mcp.badParamType(k, PARAM_TYPE[types[k]])));
+    }
   }
   for (const k of need) if (args[k] === undefined) return fail(prefix(msg.mcp.requiredParam(k, PARAM_TYPE[types[k]])));
   return null;
@@ -100,7 +120,7 @@ const SOURCE_NOTE_DESC = `来源说明，不超过 ${SOURCE_NOTE_MAX} 字符，�
 function registerQueryTools(server: McpServer, ledger: LedgerService) {
   server.registerTool('list_accounts', {
     description: '列出账本里的账户（id、名称、类型、币种、当前余额）。余额为该账户币种的金额字符串。',
-    inputSchema: z.looseObject({ includeArchived: lenient(z.boolean(), '是否包含已归档账户，默认不包含') }),
+    inputSchema: toolArgs({ includeArchived: lenient(z.boolean(), '是否包含已归档账户，默认不包含') }),
     annotations: { readOnlyHint: true },
   }, (q) => badParam(q, ACCOUNT_PARAMS) ?? json({
     items: ledger.listAccounts({ includeArchived: !!q.includeArchived }).map((a) => ({
@@ -110,7 +130,7 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
 
   server.registerTool('list_categories', {
     description: '列出两级分类：一级分类带 children（二级分类）。kind 为 expense（支出）或 income（收入）。',
-    inputSchema: z.looseObject({}),
+    inputSchema: toolArgs({}),
     annotations: { readOnlyHint: true },
   }, (q) => {
     const bad = badParam(q, {});
@@ -125,7 +145,7 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
 
   server.registerTool('list_merchants', {
     description: '列出商户及其别名（识别账单对方名称用）、自动归类的分类。',
-    inputSchema: z.looseObject({}),
+    inputSchema: toolArgs({}),
     annotations: { readOnlyHint: true },
   }, (q) => badParam(q, {}) ?? json({
     items: ledger.listMerchants().map((m) => ({ id: m.id, name: m.name, aliases: m.aliases.map((a) => a.alias), categoryId: m.autoCategoryId, categoryLabel: m.autoCategoryLabel })),
@@ -134,7 +154,7 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
   server.registerTool('list_transactions', {
     description: '按条件分页查询交易，按日期从新到旧。条件可组合：日期范围（含两端）、账户（含转入该账户的转账）、分类（一级分类包含其下二级）、商户、关键词（匹配商户名、备注、对方）。'
       + '金额为交易币种的金额字符串，amountCNY 为按交易日汇率折合的人民币。hasMore 为 true 时用 offset + limit 取下一页。',
-    inputSchema: z.looseObject({
+    inputSchema: toolArgs({
       from: lenient(z.string(), '开始日期，YYYY-MM-DD'),
       to: lenient(z.string(), '结束日期，YYYY-MM-DD'),
       accountId: lenient(z.string(), '账户 id（list_accounts）'),
@@ -173,7 +193,7 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
   server.registerTool('list_subscriptions', {
     description: '列出订阅及其各期扣费的核对状态（与网页订阅详情一致，各期从新到旧，含未来 90 天内的计划期）。'
       + 'period.status：matched 已对上、changed 金额变化、grace 宽限期中、missed 可能漏扣、due 今天扣费、upcoming 未到期、skipped 已跳过、trial 试用中；label 为网页上显示的文字。',
-    inputSchema: z.looseObject({ includeCancelled: lenient(z.boolean(), '是否包含已取消的订阅，默认不包含') }),
+    inputSchema: toolArgs({ includeCancelled: lenient(z.boolean(), '是否包含已取消的订阅，默认不包含') }),
     annotations: { readOnlyHint: true },
   }, (q) => badParam(q, SUB_PARAMS) ?? json({
     items: ledger.listSubscriptions({ includeCancelled: !!q.includeCancelled }).map((s) => ({
@@ -188,7 +208,7 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
   server.registerTool('list_ai_drafts', {
     description: '查询本账本里 AI 提交过的草稿及处理状态，新的在前。status：pending 待处理、confirmed 已确认（resultId 为生成的交易或订阅 id）、discarded 已丢弃。'
       + 'batchId 为提交时返回的批次 id。hasMore 为 true 时用 offset + limit 取下一页。',
-    inputSchema: z.looseObject({
+    inputSchema: toolArgs({
       status: lenient(z.string(), '只看某种状态：pending、confirmed 或 discarded'),
       batchId: lenient(z.string(), '只看某一批（提交工具返回的 batchId）'),
       limit: lenient(z.number(), `每页条数，1–${TX_PAGE_MAX}，默认 ${TX_PAGE_DEFAULT}`),
@@ -209,15 +229,15 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
 
   server.registerTool('get_fx_rate', {
     description: '查某天某外币对人民币的汇率（1 单位外币 = rate 人民币）。当天没有时用之前最近一天的，rateDate 为实际取用的日期；完全没有汇率时 rate 为 null。',
-    inputSchema: z.looseObject({
+    inputSchema: toolArgs({
       date: required(z.string(), '日期，YYYY-MM-DD'),
-      currency: required(z.enum(['USD', 'JPY']), '外币币种'),
+      currency: required(z.enum(FX_CURRENCIES), '外币币种'),
     }),
     annotations: { readOnlyHint: true },
   }, (q) => {
     const bad = badParam(q, FX_PARAMS, ['date', 'currency']);
     if (bad) return bad;
-    const { date, currency } = q as { date: string; currency: 'USD' | 'JPY' };
+    const { date, currency } = q as { date: string; currency: (typeof FX_CURRENCIES)[number] };
     if (!isIsoDate(date)) return fail(msg.mcp.badDate);
     const r = ledger.convertToCNY(1, currency, date);
     return json({ date, currency, rate: r.rate, rateDate: r.rateDate });
@@ -226,7 +246,7 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
 
 /** 提交工具：提交档、确认档可见。只写草稿箱，不直接写正式账本 */
 function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName: string) {
-  const txItem = z.looseObject({
+  const txItem = toolArgs({
     kind: required(z.string(), '类型：expense 支出、income 收入、transfer 转账、refund 退款'),
     date: required(z.string(), '日期，YYYY-MM-DD'),
     time: lenient(z.string(), '时间，HH:MM'),
@@ -241,7 +261,7 @@ function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName
   server.registerTool('submit_transaction_drafts', {
     description: `把识别出的交易作为草稿提交到草稿箱，一次 1–${AI_SUBMIT_MAX} 条，同一次提交的草稿归为一个批次，由用户在网页上确认后才入账。`
       + '任意一条不合法则整次不提交，错误会指明第几条。返回 batchId 与各条草稿 id，可用 list_ai_drafts 查处理结果。',
-    inputSchema: z.looseObject({
+    inputSchema: toolArgs({
       idempotencyKey: required(z.string(), IDEMPOTENCY_DESC),
       sourceNote: required(z.string(), SOURCE_NOTE_DESC),
       items: required(z.array(txItem), `交易列表，1–${AI_SUBMIT_MAX} 条`),
@@ -260,7 +280,7 @@ function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName
 
   server.registerTool('submit_subscription_draft', {
     description: '把识别出的订阅作为草稿提交到草稿箱，用户确认后成为正式订阅（与网页新建订阅规则相同）。返回 batchId 与草稿 id。',
-    inputSchema: z.looseObject({
+    inputSchema: toolArgs({
       idempotencyKey: required(z.string(), IDEMPOTENCY_DESC),
       sourceNote: required(z.string(), SOURCE_NOTE_DESC),
       name: required(z.string(), '订阅名称'),
@@ -285,7 +305,7 @@ function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName
     description: '对已有交易或订阅提议修改：提议进草稿箱，用户在网页上看前后对比后单独确认才生效（AI 不能确认提议）。'
       + 'changes 只写要改的字段。交易可改：date、amount、merchantName、categoryId、accountId、note；订阅可改：name、amount、accountId、cycleUnit、cycleEvery、startDate、trialEnd、categoryId、note。'
       + 'amount 为原记录币种的主单位金额。原记录在提议后被用户改过时，确认会被拒绝并标为冲突。返回 batchId 与草稿 id。',
-    inputSchema: z.looseObject({
+    inputSchema: toolArgs({
       idempotencyKey: required(z.string(), IDEMPOTENCY_DESC),
       sourceNote: required(z.string(), SOURCE_NOTE_DESC),
       targetType: required(z.string(), '目标类型：transaction 交易、subscription 订阅'),
@@ -306,7 +326,7 @@ function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName
   server.registerTool('propose_delete', {
     description: '提议删除一条已有交易（例如重复记录）：提议进草稿箱，用户在网页上确认才删除（AI 不能确认提议）。'
       + '订阅不能经 AI 删除，可改用 propose_modify。原交易在提议后被用户改过时，确认会被拒绝并标为冲突。返回 batchId 与草稿 id。',
-    inputSchema: z.looseObject({
+    inputSchema: toolArgs({
       idempotencyKey: required(z.string(), IDEMPOTENCY_DESC),
       sourceNote: required(z.string(), SOURCE_NOTE_DESC),
       targetType: required(z.string(), '目标类型：只能是 transaction（交易）'),
@@ -330,7 +350,7 @@ function registerAttachmentTool(server: McpServer, ledger: LedgerService, maxUpl
     description: `给本账本的一条待处理草稿（交易、订阅草稿或修改、删除提议）挂一个附件，供用户在草稿箱里核对：截图或账单 PDF。`
       + `只收 PNG、JPEG、WebP、PDF（按文件内容判断，不看扩展名），单个不超过 ${mb} MB，每条草稿最多 ${ATTACHMENTS_PER_DRAFT} 个。`
       + '用户确认后附件跟着生成或被修改的交易、订阅保留；丢弃草稿时附件一并删除。返回 attachmentId。',
-    inputSchema: z.looseObject({
+    inputSchema: toolArgs({
       idempotencyKey: required(z.string(), IDEMPOTENCY_DESC),
       draftId: required(z.string(), '草稿 id：提交工具返回的 draftIds 之一，或 list_ai_drafts 里待处理的草稿'),
       fileName: required(z.string(), `文件名，例如「12 月账单.pdf」，最多 ${ATTACHMENT_NAME_MAX} 个字符`),
@@ -345,7 +365,7 @@ function registerConfirmTool(server: McpServer, ledger: LedgerService) {
     description: `确认本账本里的待处理草稿，一次 1–${AI_CONFIRM_MAX} 条，效果与用户在网页上确认相同：交易草稿入账（新商户记住分类、能对上订阅的自动对上），订阅草稿成为正式订阅。`
       + '只确认来源为 AI 或手动、没有阻碍项的交易、订阅草稿；有阻碍项的草稿、导入的账单草稿、修改或删除提议（只能由用户在网页上确认）、已处理或不存在的草稿逐条拒绝并给出原因，不影响其余草稿。'
       + '返回 items（与 draftIds 顺序一致）：status 为 confirmed 时 resultId 为生成的交易或订阅 id，为 rejected 时 reason 为原因。',
-    inputSchema: z.looseObject({
+    inputSchema: toolArgs({
       draftIds: required(z.array(z.string()), `要确认的草稿 id 列表（提交工具返回的 draftIds，或 list_ai_drafts 里待处理的草稿），1–${AI_CONFIRM_MAX} 条`),
     }),
   }, (args, ctx) => {
