@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 - [ ] 令牌服务（沿用已有 `api_tokens` 表）：创建（名称 + read/submit/confirm 三档之一）返回一次性明文、库中只存哈希；列表只返回名称、档位、创建时间、最后使用时间；吊销立即生效；每用户第 21 个被拒绝并给出原因；令牌被使用后更新最后使用时间。
 - [ ] `/mcp` 用官方 SDK v2 `createMcpHandler` 无状态模式挂在现有 HTTP 应用上（新增 `@modelcontextprotocol/server`、`zod@^4`），兼容 2025 系列旧协议客户端；服务器名 `billing`，工具名小写 snake_case、≤40 字符。

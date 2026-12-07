@@ -19,7 +19,8 @@ Questions to answer:
 
 - 视觉方向：**Apple 原生质感**（2026-12-05 经 impeccable 决策页选定）；数值来源：用户 2026-12-06 点头的完整原型（ATW 任务 `12-05-billing-subscriptions`，视觉基线见该任务 `ui-direction.md` 第 5 节，原型源码副本在 `references/prototype/src/index.html`）。
 - 组件底座：shadcn/ui（Base UI 底层）+ Tailwind v4；动效层 Animate UI（motion 锁 `^14`）；beUI 只挑展示型组件（数字滚动、迷你趋势线等），弹层类一律用 shadcn + Animate UI。
-- 令牌落地：`src/index.css`。浅色写在 `:root`，深色写在 `.dark`（「跟随系统」时由 `useApplyTheme()` 按 `prefers-color-scheme` 加上 `.dark`）；shadcn 主题变量（`--primary`、`--border`…）映射到这些令牌，Tailwind 颜色名为 `bg-card`、`text-text-2`、`bg-warn-soft`、`text-accent-text` 等。共用组件见 `component-guidelines.md`。
+- 令牌落地：`src/index.css`。浅色写在 `:root`，深色写在 `.dark`（「跟随系统」时由 `useApplyTheme()` 按 `prefers-color-scheme` 加上 `.dark`）；shadcn 主题变量（`--primary`、`--border`…）映射到这些令牌，Tailwind 颜色名为 `bg-card`、`text-text-2`、`bg-warn-soft`、`text-accent-text` 等。
+  > **注意**：Tailwind 颜色名 `accent`（`bg-accent`、`border-accent`、`accent-[var(--accent)]`）是 shadcn 的主题变量，在 `.dark`/`:root` 里映射到灰色的 `--fill`（`src/index.css:62`），**不是**设计里的蓝色。要蓝色操作色用 `accent-c`（`--accent-c` #0A84FF，`src/index.css:22`），如 `border-accent-c`、`bg-accent-c`；蓝色文字用 `text-accent-text`。12-06-billing-p3-mcp-notify 工单 01 的档位单选第一版因此写成了灰色。共用组件见 `component-guidelines.md`。
 - 主题三种都要：浅色、深色、跟随系统。
 
 ---
