@@ -3,8 +3,8 @@
 // 回调数据不可信：一律以发送者的 Telegram 用户 id 找绑定的站内用户，在其账本里重新检查后再执行，执行走网页同一条确认路径。
 // 出站调用由 telegram-bot.ts 传入（带 429 重试）；日志只记用户 id 与脱敏的错误，不记账本内容。
 import { randomUUID } from 'node:crypto';
-import { and, eq, isNull, ne, or } from 'drizzle-orm';
-import { todayIn } from '../../shared/dates.ts';
+import { and, eq, isNull, lt, ne, or } from 'drizzle-orm';
+import { addDays, todayIn } from '../../shared/dates.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import type { DB } from '../db/index.ts';
 import { notifyChannels, telegramDigests, users, type DigestItem } from '../db/schema.ts';
@@ -22,6 +22,8 @@ export type TgCall = <T>(method: string, body: Record<string, unknown>) => Promi
 const m = msg.notify;
 /** 汇总最多列出的草稿条数 */
 export const DIGEST_MAX = 10;
+/** 汇总记录（含商户与金额）保留的天数：更早的由调度器删掉，那些消息上的按钮仍按草稿归属处理，只是不再就地改写 */
+export const DIGEST_KEEP_DAYS = 7;
 const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 /** 回调数据：动作 + 草稿 id（确认 c、丢弃 d）或汇总 id（全部确认 a），都是 UUID，最长 38 字节 */
 const CALLBACK_RE = /^([cda]):([0-9a-f-]{36})$/;
@@ -80,7 +82,8 @@ const messageBody = (d: Digest) => ({ text: render(d), parse_mode: 'HTML', link_
  * 调度器每轮调用：已绑定、渠道启用、汇总开启的用户，用户时区到了设定时间且今天还没处理过，就处理一次——
  * 先把 digestDay 记成今天（宁漏不重），有待处理草稿才发。发送失败只记日志，当天不再重发
  */
-export async function sendDigests(db: DB, deps: { now: Date; publicOrigin?: string; call: TgCall }) {
+export async function sendDigests(db: DB, deps: { now: Date; publicOrigin?: string; call: TgCall; redact: (text: string) => string }) {
+  pruneDigests(db, deps.now);
   const rows = db.select({ ch: notifyChannels, user: users }).from(notifyChannels).innerJoin(users, eq(users.id, notifyChannels.userId))
     .where(and(eq(notifyChannels.type, 'telegram'), eq(notifyChannels.status, 'enabled'), eq(notifyChannels.digestEnabled, true), eq(users.status, 'active'))).all();
   for (const { ch, user } of rows) {
@@ -91,16 +94,32 @@ export async function sendDigests(db: DB, deps: { now: Date; publicOrigin?: stri
     try {
       await sendDigest(db, user.id, ch.id, ch.config.chatId, today, deps);
     } catch (e) {
-      logger.error('telegram digest error', { user: user.id, error: e instanceof Error ? e.message : String(e) });
+      // 异常信息可能带出站请求的 URL（含 bot token），脱敏后再记
+      logger.error('telegram digest error', { user: user.id, error: deps.redact(e instanceof Error ? e.message : String(e)) });
     }
   }
+}
+
+/** 删掉超过 DIGEST_KEEP_DAYS 天的汇总记录（按各用户时区的日期） */
+function pruneDigests(db: DB, now: Date) {
+  const owners = new Set(db.select({ userId: telegramDigests.userId }).from(telegramDigests).all().map((x) => x.userId));
+  for (const userId of owners) {
+    const cutoff = addDays(todayIn(getSettings(db, userId).timezone, now), -DIGEST_KEEP_DAYS);
+    db.delete(telegramDigests).where(and(eq(telegramDigests.userId, userId), lt(telegramDigests.day, cutoff))).run();
+  }
+}
+
+/** 绑定失效（解绑、换 bot、Telegram 账号被别人接走）时删掉这个用户的汇总记录；不给 userId 时删全部 */
+export function dropDigests(db: DB, userId?: string) {
+  db.delete(telegramDigests).where(userId ? eq(telegramDigests.userId, userId) : undefined).run();
 }
 
 async function sendDigest(db: DB, userId: string, channelId: string, chatId: string, today: string, deps: { publicOrigin?: string; call: TgCall }) {
   const claimed = db.update(notifyChannels).set({ digestDay: today })
     .where(and(eq(notifyChannels.id, channelId), or(isNull(notifyChannels.digestDay), ne(notifyChannels.digestDay, today)))).run().changes;
   if (!claimed) return;
-  const data = ledgerFor(db, userId, today).draftDigest(DIGEST_MAX);
+  const ledger = ledgerFor(db, userId, today);
+  const data = ledger.draftDigest(DIGEST_MAX);
   if (!data.total) return;
   const header = [`<b>${esc(m.digestTitle(t.date.md(today)))}</b>`, esc(m.digestCounts(data.total, data.imported, data.ai, data.manual))].join('\n');
   const link = deps.publicOrigin ? `${deps.publicOrigin.replace(/\/$/, '')}/drafts` : null;
@@ -108,7 +127,7 @@ async function sendDigest(db: DB, userId: string, channelId: string, chatId: str
     : !data.items.length ? (link ? `<a href="${esc(link).replace(/"/g, '&quot;')}">${esc(m.digestOthersLink)}</a>` : esc(m.digestAllNoLink))
       : link ? `${esc(m.digestOthers(data.others))}<a href="${esc(link).replace(/"/g, '&quot;')}">${esc(m.digestOthersLink)}</a>` : esc(m.digestOthersNoLink(data.others));
   const items: DigestItem[] = data.items.map((x) => ({ draftId: x.id, line: `${x.date.slice(5)} ${clip(x.name, 40)} ${x.money}`, state: 'pending' }));
-  const digest = db.insert(telegramDigests).values({ id: randomUUID(), userId, day: today, chatId, header, footer, items }).onConflictDoNothing().returning().get();
+  const digest = db.insert(telegramDigests).values({ id: randomUUID(), userId, ledgerId: ledger.ledgerId, day: today, chatId, header, footer, items }).onConflictDoNothing().returning().get();
   if (!digest) return;
   const r = await deps.call<{ message_id?: unknown }>('sendMessage', { chat_id: Number(chatId), ...messageBody(digest) });
   if (!r.ok) {

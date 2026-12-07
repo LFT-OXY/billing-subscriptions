@@ -428,11 +428,13 @@ export const telegramBindCodes = sqliteTable('telegram_bind_codes', {
 export interface DigestItem { draftId: string; line: string; state: 'pending' | 'confirmed' | 'discarded' | 'handled' | 'web'; note?: string }
 /**
  * 发出的 Telegram 草稿汇总：按钮回调凭 id（「全部确认」）或 chat + message id 找回它，就地重绘原消息。
- * header / footer 是发送时的计数与提示，items 是列出的草稿行；每个用户每天（用户时区）最多一条
+ * header / footer 是发送时的计数与提示，items 是列出的草稿行（含商户与金额）；每个用户每天（用户时区）最多一条。
+ * 不进导出；解绑、换 bot、Telegram 账号被别人接走时删除，超过 7 天的由调度器清理，删账号或账本时级联删除
  */
 export const telegramDigests = sqliteTable('telegram_digests', {
   id: id(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  ledgerId: ledgerId(),
   day: text('day').notNull(),
   chatId: text('chat_id').notNull(),
   messageId: integer('message_id'),

@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { openDatabase, type DB } from '../server/db/index.ts';
-import { drafts, reminders } from '../server/db/schema.ts';
+import { drafts, reminders, telegramDigests } from '../server/db/schema.ts';
 import { createApp } from '../server/http/app.ts';
 import { createScheduler } from '../server/jobs/scheduler.ts';
 import { ledgerOf } from '../server/services/accounts-admin.ts';
@@ -904,5 +905,58 @@ describe('Telegram 草稿汇总', () => {
     tg.sendMode = 'ok';
     await scheduler().tick();
     expect(digests()).toHaveLength(0);
+
+    // 处理时本地出错（异常信息里带了 token）：日志脱敏
+    lines.length = 0;
+    vi.spyOn(LedgerService.prototype, 'draftDigest').mockImplementation(() => { throw new Error(`boom ${API}${TOKEN_A}/sendMessage`); });
+    at('2026-12-06T12:00:00Z');
+    await scheduler().tick();
+    expect(lines.some((x) => x.includes('digest') && x.includes('boom'))).toBe(true);
+    expect(lines.join('\n')).not.toContain(TOKEN_A.split(':')[1]);
+  });
+
+  it('汇总记录带账本 id，随绑定走：解绑、换 bot、Telegram 账号被别人接走、删除账号时清掉；超过 7 天的自动清理', async () => {
+    const { admin, a } = await boundUser();
+    const rows = (c: Client) => db.select().from(telegramDigests).where(eq(telegramDigests.userId, c.id)).all();
+    const la = await ledger(a);
+    la.tx('ai');
+    const day = (n: number) => at(`2026-12-${String(5 + n).padStart(2, '0')}T12:00:00Z`);
+    day(0);
+    await scheduler().tick();
+    expect(rows(a)).toHaveLength(1);
+    expect(rows(a)[0].ledgerId).toBe(ledgerOf(db, a.id).id);
+    // 自己解绑
+    await a.del('/api/notify/telegram/binding');
+    expect(rows(a)).toHaveLength(0);
+    // 重新绑定，换 bot 作废绑定
+    await bind(a);
+    day(1);
+    await scheduler().tick();
+    expect(rows(a)).toHaveLength(1);
+    await configureBot(admin, TOKEN_B);
+    expect(rows(a)).toHaveLength(0);
+    // 绑到新 bot；同一个 Telegram 账号被 bob 接走
+    await bind(a);
+    day(2);
+    await scheduler().tick();
+    expect(rows(a)).toHaveLength(1);
+    const b = await userVia(admin, 'bob');
+    await bind(b);
+    expect(rows(a)).toHaveLength(0);
+    // bob 的汇总在删除账号时一起删掉
+    (await ledger(b)).tx('manual');
+    day(3);
+    await scheduler().tick();
+    expect(rows(b)).toHaveLength(1);
+    expect((await admin.del(`/api/admin/users/${b.id}`)).status).toBe(200);
+    expect(rows(b)).toHaveLength(0);
+    // 过期清理：alice 重新绑定后连发几天，超过 7 天的被清掉
+    await bind(a, { fromId: 9010, chatId: 5010, username: 'alice2' });
+    day(4);
+    await scheduler().tick();
+    expect(rows(a).map((r) => r.day)).toEqual(['2026-12-09']);
+    day(12);
+    await scheduler().tick();
+    expect(rows(a).map((r) => r.day)).toEqual(['2026-12-17']);
   });
 });

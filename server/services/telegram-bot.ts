@@ -12,7 +12,7 @@ import { rule, RuleError } from './errors.ts';
 import { msg } from './messages.ts';
 import { allOn, channelOf, latestReminder, MAX_RETRIES, MAX_RETRY_AFTER_MS, remindUser } from './notify.ts';
 import { BOT_KEY, botSetting, getMe, OFFSET_KEY, tgCall, type BotSetting, type TgResult } from './notify-telegram.ts';
-import { handleCallback, sendDigests, type CallbackQuery, type TgCall } from './telegram-digest.ts';
+import { dropDigests, handleCallback, sendDigests, type CallbackQuery, type TgCall } from './telegram-digest.ts';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 type User = typeof users.$inferSelect;
@@ -65,6 +65,7 @@ function voidBindings(db: DB, now: Date) {
     remindUser(db, ch.userId, 'telegram-rebind', `telegram-rebind:${ch.id}:${at}`, t.reminder.telegramRebind);
   }
   db.delete(telegramBindCodes).run();
+  dropDigests(db);
 }
 
 /** 测试连接：用已保存的 token 调 getMe，成功返回 bot 用户名（顺带更新显示用的用户名） */
@@ -96,7 +97,10 @@ export function createBindCode(db: DB, user: User, now: Date) {
 export function unbindTelegram(db: DB, user: User, now: Date) {
   const ch = channelOf(db, user.id, 'telegram');
   if (!ch?.config.chatId) rule(m.tgNotBound);
-  db.update(notifyChannels).set({ config: {}, status: 'disabled', updatedAt: now.toISOString() }).where(eq(notifyChannels.id, ch!.id)).run();
+  db.transaction(() => {
+    db.update(notifyChannels).set({ config: {}, status: 'disabled', updatedAt: now.toISOString() }).where(eq(notifyChannels.id, ch!.id)).run();
+    dropDigests(db, user.id);
+  });
   return { ok: true, message: m.tgUnbound };
 }
 
@@ -132,6 +136,7 @@ function handleMessage(db: DB, message: TgMessage, now: Date): string | null {
     for (const other of db.select().from(notifyChannels).where(eq(notifyChannels.type, 'telegram')).all()) {
       if (other.userId !== user.id && other.config.tgUserId === config.tgUserId) {
         db.update(notifyChannels).set({ config: {}, status: 'disabled', updatedAt: at }).where(eq(notifyChannels.id, other.id)).run();
+        dropDigests(db, other.userId);
       }
     }
     const existing = channelOf(db, user.id, 'telegram');
@@ -201,5 +206,5 @@ const caller = (fetchImpl: Fetch, token: string, sleep: Sleep): TgCall => (metho
 export async function sendTelegramDigests(db: DB, deps: { fetchImpl?: Fetch; now: () => Date; publicOrigin?: string; sleep?: Sleep }) {
   const token = botSetting(db).token;
   if (!token) return;
-  await sendDigests(db, { now: deps.now(), publicOrigin: deps.publicOrigin, call: caller(deps.fetchImpl ?? fetch, token, deps.sleep ?? realSleep) });
+  await sendDigests(db, { now: deps.now(), publicOrigin: deps.publicOrigin, call: caller(deps.fetchImpl ?? fetch, token, deps.sleep ?? realSleep), redact: (x) => x.split(token).join('***') });
 }

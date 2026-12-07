@@ -557,7 +557,7 @@ function TelegramCard({ bot, ch, types }: { bot: { username: string } | null; ch
             <Button size="sm" variant="secondary" disabled={unbind.isPending} onClick={() => unbind.mutate(undefined)}>{nt.tgUnbind}</Button>
           </div>
           <TestResult channel="telegram" pending={send.isPending} test={test} />
-          <DigestSettings key={ch.digest.time} digest={ch.digest} active={state === 'enabled'} />
+          <DigestSettings digest={ch.digest} active={state === 'enabled'} />
         </>
       )}
       {ch && bot && <ChannelTypes channel="telegram" types={types} value={ch.types} active={state === 'enabled'} />}
@@ -565,31 +565,39 @@ function TelegramCard({ bot, ch, types }: { bot: { username: string } | null; ch
   );
 }
 
-/** 每日草稿汇总：开关与发送时间（用户时区）；只在已绑定时出现 */
+/** 每日草稿汇总：开关与发送时间（用户时区）；只在已绑定时出现。渠道停用时仍可改，整体降一档并说明暂不发送（同 ChannelTypes） */
 function DigestSettings({ digest, active }: { digest: { enabled: boolean; time: string }; active: boolean }) {
   const [time, setTime] = useState(digest.time);
+  const [saved, setSaved] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const save = useApiMutation((x: { enabled?: boolean; time?: string }) => api.put<Result>('/api/notify/telegram/digest', x), undefined, { queryKey: NOTIFY_KEY, onFieldError: (_f, message) => setErr(message) });
   const dirty = time !== digest.time;
+  // 65% 下正文对比度仍 ≥4.5:1（与 ChannelTypes 相同）
+  const dim = `transition-opacity duration-150 ${active ? '' : 'opacity-[.65]'}`;
   return (
-    <div className="grid gap-3 border-t border-sep pt-4" data-telegram-digest={digest.enabled ? 'on' : 'off'}>
+    <div className="grid gap-3 border-t border-sep pt-4" data-telegram-digest={digest.enabled ? 'on' : 'off'} data-inactive={active ? undefined : ''}>
       <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3">
         <span className="min-w-0">
           <span className="block text-[15px] font-medium">{nt.digestTitle}</span>
-          <span className="block text-[13px] text-text-2">{nt.digestLead}</span>
+          <span className="block text-[13px] text-text-2" data-telegram-digest-note={active ? undefined : 'inactive'}>{active ? nt.digestLead : nt.digestInactive}</span>
         </span>
-        <Switch checked={digest.enabled} disabled={save.isPending} onCheckedChange={(v) => save.mutate({ enabled: v })} aria-label={nt.digestTitle} />
+        <Switch className={dim} checked={digest.enabled} disabled={save.isPending} onCheckedChange={(v) => save.mutate({ enabled: v })} aria-label={nt.digestTitle} />
       </label>
-      {digest.enabled ? (
-        <form onSubmit={(e) => { e.preventDefault(); if (dirty && !err) save.mutate({ time }); }}>
-          <Field label={nt.digestTime} htmlFor="tg-digest-time" error={err ?? undefined} hint={active ? undefined : nt.digestInactive}>
-            <div className="flex flex-wrap items-center gap-2">
-              <Input id="tg-digest-time" type="time" step={60} required className="num w-36" value={time} aria-invalid={!!err} onChange={(e) => { setTime(e.target.value); setErr(null); }} />
-              <Button type="submit" size="sm" variant="secondary" disabled={!dirty || !time || !!err || save.isPending}>{nt.digestSave}</Button>
-            </div>
-          </Field>
-        </form>
-      ) : <p className="text-[13px] text-text-2">{nt.digestOffNote}</p>}
+      <div className={dim}>
+        {digest.enabled ? (
+          <form onSubmit={(e) => { e.preventDefault(); if (dirty && !err) save.mutate({ time }, { onSuccess: () => setSaved(time) }); }}>
+            <Field label={nt.digestTime} htmlFor="tg-digest-time" error={err ?? undefined}>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input id="tg-digest-time" type="time" step={60} required className="num w-36" value={time} aria-invalid={!!err} onChange={(e) => { setTime(e.target.value); setErr(null); setSaved(null); }} />
+                <Button type="submit" size="sm" variant="secondary" disabled={!dirty || !time || !!err || save.isPending}>{nt.digestSave}</Button>
+                <span aria-live="polite" data-telegram-digest-saved={saved && !dirty ? '' : undefined}>
+                  {saved && !dirty && <span className="flex items-center gap-1.5 text-[14px] text-ok-text"><CheckCircle2 className="size-4 shrink-0" aria-hidden /><span className="num">{nt.digestSaved(saved)}</span></span>}
+                </span>
+              </div>
+            </Field>
+          </form>
+        ) : <p className="text-[13px] text-text-2">{nt.digestOffNote}</p>}
+      </div>
     </div>
   );
 }
