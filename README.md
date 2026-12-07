@@ -36,15 +36,71 @@ docker run -d --name billing \
 | `DATA_DIR` | `/data`（镜像内） | 数据目录 |
 | `PORT` / `HOST` | `8787` / `0.0.0.0` | 监听地址 |
 | `TRUST_PROXY` | `false` | 信任 `X-Forwarded-For/Proto/Host`（只在确实有反向代理时打开） |
-| `PUBLIC_ORIGIN` | 按请求推断 | 对外地址，例如 `https://bills.example.com`，用于跨站请求校验 |
+| `PUBLIC_ORIGIN` | 不设（按请求推断） | 对外地址，例如 `https://bills.example.com`。用于跨站请求校验、MCP 端点的 Origin / Host 校验、设置页显示的接入地址，以及推送消息和 Telegram 草稿汇总里的网页链接（不设时推送不带链接） |
 | `COOKIE_SECURE` | `auto` | `true` / `false` 强制会话 Cookie 的 `Secure` |
-| `MAX_UPLOAD_MB` | `10` | 账单文件大小上限 |
+| `MAX_UPLOAD_MB` | `10` | 单个文件大小上限：导入的账单文件、AI 经 MCP 上传的附件都按它；从 JSON 恢复的请求上限也随它放大（见下文「导出、恢复与秘密」） |
 | `FX_SOURCE_URL` | `https://api.frankfurter.dev/v1` | 汇率源（Frankfurter 兼容接口） |
-| `SCHEDULER` | `true` | 进程内定时任务（每日扣费期、自动记账、提醒、汇率、备份） |
+| `SCHEDULER` | `true` | 进程内定时任务（每日扣费期、自动记账、提醒、汇率、备份、Bark / Telegram 推送、Telegram 长轮询与草稿汇总）；设为 `false` 时以上都不运行 |
 
 ### 出站请求
 
-只有汇率：每天向汇率源请求 USD、JPY 对人民币的公开汇率，请求里只有币种和日期，不含任何账本数据。Frankfurter 使用欧洲央行参考汇率，工作日更新；节假日与周末用最近一天的汇率，并在金额旁标「替代日期汇率」。拉取失败时提醒中心会提示。
+- 汇率：每天向汇率源请求 USD、JPY 对人民币的公开汇率，请求里只有币种和日期，不含任何账本数据。Frankfurter 使用欧洲央行参考汇率，工作日更新；节假日与周末用最近一天的汇率，并在金额旁标「替代日期汇率」。拉取失败时提醒中心会提示。
+- Bark：只在成员配置并启用了 Bark 渠道时，向成员填写的 Bark 服务器发推送（见下文「通知」）。
+- Telegram：只在管理员填了 bot token 时，向 `https://api.telegram.org` 长轮询并发消息（见下文「通知」）。
+
+### AI 接入（MCP）
+
+AI 客户端（Claude Code、Codex、pi、omp 等）通过 MCP 连接自己的账本。
+
+- 端点：部署地址 + `/mcp`，例如 `https://bills.example.com/mcp`。用 `Authorization: Bearer <令牌>` 鉴权，不走登录会话。
+- 令牌：每个成员在设置页「AI 接入（MCP 令牌）」里自己创建，每人最多 20 个有效令牌；令牌只在创建时显示一次，服务器只存它的哈希。档位三选一：
+  - 只读：查询账户、交易、分类、商户、订阅和汇率。
+  - 提交草稿：只读，加上提交交易 / 订阅草稿、提议修改或删除、上传附件；都要成员在草稿箱确认。
+  - 确认草稿：提交草稿，加上自动确认无阻碍项的交易 / 订阅草稿；修改和删除提议仍只能在网页上确认。
+- 客户端配置：设置页「AI 接入（MCP 令牌）」下的「接入配置」给出可直接复制的 JSON（Claude Code / pi / omp）和 TOML（Codex）配置及各客户端的注意事项，地址已按部署填好；令牌放在启动客户端的环境变量 `BILLING_MCP_TOKEN` 里。客户端里的地址要填最终的 https 地址，不要填会被反向代理跳转的地址。
+- `PUBLIC_ORIGIN`：
+  - 设了：设置页显示的接入地址就是它 + `/mcp`；请求的 Host（`TRUST_PROXY=true` 时取 `X-Forwarded-Host`）必须与它的主机一致，否则返回 403，所以反向代理要把原始 Host 传给后端；带 `Origin` 头的请求，Origin 必须等于它。
+  - 不设：接入地址和 Origin 校验按请求推断（协议与主机，信任代理时取转发头），不校验 Host。公网部署建议设上。
+- 限流：每个令牌每分钟 60 次，超出返回 429 并带 `Retry-After: 60`。
+- 附件：单个附件不超过 `MAX_UPLOAD_MB`，支持 PNG、JPEG、WebP、PDF，每条草稿最多 5 个。
+
+### 通知
+
+成员在设置页「通知渠道」里配置自己的 Bark 和 Telegram，并选择推送哪些提醒；管理员的全站设置在设置页「管理」里。推送和 Telegram 都依赖 `SCHEDULER=true`。
+
+**Bark**
+
+- 服务器地址默认是 Bark 官方服务器 `https://api.day.app`；自建的 bark-server 填它的地址（`http://` 或 `https://`，不能带账号密码、问号参数或 `#` 片段）。
+- 暂不支持开启了 Basic Auth 的自建服务器。
+- 内网、本机和链路本地地址默认拒绝。自建在内网的，管理员在设置页「管理」的「推送通知」里打开「允许内网 Bark 服务器」后才放行；服务器会替成员向这些地址发请求，只在信任所有成员时打开。
+
+**Telegram**
+
+- 整个部署共用一个机器人：管理员在 Telegram 里找 @BotFather 创建机器人，把 bot token 填在设置页「管理」的「Telegram 机器人」里，保存时会连一次 Telegram 校验。
+- 服务器用 getUpdates 长轮询收消息，不需要公网回调地址，也不需要开放入站端口；只要能访问 `https://api.telegram.org`。
+- 成员在「通知渠道」里点「绑定 Telegram」生成一次性链接（10 分钟内有效，只能用一次），在 Telegram 里打开后点「开始」即绑定到自己的私聊。
+- 换成另一个机器人会让所有成员的绑定作废，成员会在提醒中心收到重新绑定的提示；清空 bot token 会停用所有成员的 Telegram 推送。
+- 每日草稿汇总：绑定后每天到点（按成员的时区，默认 20:00，可在「通知渠道」里改或关闭）把待处理的草稿发到 Telegram，简单的可以直接点按钮确认或丢弃；没有草稿时不发。设了 `PUBLIC_ORIGIN` 时消息里带打开草稿箱的链接。
+
+### 导出、恢复与秘密
+
+个人 JSON 导出（设置页「数据」）包含账本数据、附件（base64）、通知渠道的提醒类型开关和 Bark 服务器地址，不含：
+
+- MCP 令牌；
+- Bark device key；
+- Telegram bot token（它是全站设置，不属于任何个人导出）；
+- Telegram 绑定。
+
+从 JSON 恢复后：
+
+- 该账号的 MCP 令牌全部失效，需要时在「AI 接入（MCP 令牌）」重新创建；
+- 账号里还没有 Bark 渠道时，按文件建一个停用的 Bark 渠道，需在「通知渠道」重新填写 device key 后启用；
+- 账号里还没有 Telegram 渠道时，类型开关恢复，但需在「通知渠道」重新绑定后启用；
+- 账号里已有同类渠道时，保留现有的地址、device key、绑定和启用状态，只按文件更新提醒类型开关。
+
+恢复请求的大小上限是 50 MB 加上 10 个满额附件的 base64 体积：`50 MB + 10 × MAX_UPLOAD_MB × 4/3`，默认约 183 MB。
+
+数据卷里的 `billing.db` 和 `backups/` 下的整库备份是数据库原样复制，包含 Bark device key 和 Telegram bot token（MCP 令牌只存哈希），要按秘密妥善保管。
 
 ## 功能（第一阶段）
 
