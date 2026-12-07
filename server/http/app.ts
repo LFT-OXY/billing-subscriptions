@@ -24,6 +24,7 @@ import { LedgerService, type DraftFilter, type TxQuery } from '../services/ledge
 import { msg } from '../services/messages.ts';
 import { logger } from '../logger.ts';
 import { createMcpRoute } from '../mcp/server.ts';
+import { notifySettings, saveBark, sendTest, setChannelEnabled, setChannelTypes } from '../services/notify.ts';
 
 interface AppConfig {
   dataDir: string;
@@ -36,6 +37,8 @@ export interface AppDeps {
   db: DB;
   config: AppConfig;
   now: () => Date;
+  /** 出站请求（Bark 测试消息）；测试里换成假服务器 */
+  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
 }
 type User = typeof users.$inferSelect;
 type Env = { Variables: { user: User; ledger: LedgerService; sessionToken?: string } };
@@ -228,6 +231,13 @@ export function createApp(deps: AppDeps) {
   authed.get('/mcp-tokens', (c) => c.json({ items: listApiTokens(db, c.get('user').id), limit: TOKEN_LIMIT, endpoint: `${expectedOrigin(c)}/mcp` }));
   authed.post('/mcp-tokens', async (c) => c.json(createApiToken(db, { userId: c.get('user').id, ledgerId: L(c).ledgerId }, await body(c), now())));
   authed.delete('/mcp-tokens/:id', (c) => c.json(revokeApiToken(db, c.get('user').id, c.req.param('id'), now())));
+
+  // ───────── 通知渠道（只作用于自己的渠道；秘密不回显） ─────────
+  authed.get('/notify', (c) => c.json(notifySettings(db, c.get('user'))));
+  authed.put('/notify/bark', async (c) => c.json(saveBark(db, c.get('user'), await body(c), now())));
+  authed.put('/notify/:type/status', async (c) => c.json(setChannelEnabled(db, c.get('user'), c.req.param('type'), (await body<{ enabled: unknown }>(c)).enabled, now())));
+  authed.put('/notify/:type/types', async (c) => c.json(setChannelTypes(db, c.get('user'), c.req.param('type'), (await body<{ types: unknown }>(c)).types)));
+  authed.post('/notify/:type/test', async (c) => c.json(await sendTest(db, c.get('user'), c.req.param('type'), { now, fetchImpl: deps.fetchImpl, publicOrigin: config.publicOrigin })));
 
   // ───────── 管理员：只有账号信息与备份，没有任何账本内容 ─────────
   const admin = new Hono<Env>();

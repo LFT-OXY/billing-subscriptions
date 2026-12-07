@@ -29,7 +29,7 @@ app.get('*', async (c) => {
   }
 });
 
-if (config.scheduler) createScheduler({ db, dataDir: config.dataDir, now, fxSource: config.fxSource }).start();
+if (config.scheduler) createScheduler({ db, dataDir: config.dataDir, now, fxSource: config.fxSource, publicOrigin: config.publicOrigin }).start();
 serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   logger.info('listening', { port: info.port, dataDir: config.dataDir, trustProxy: config.trustProxy });
 });

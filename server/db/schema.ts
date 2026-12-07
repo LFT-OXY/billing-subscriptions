@@ -372,3 +372,35 @@ export const backups = sqliteTable('backups', {
   error: text('error'),
   createdAt: createdAt(),
 });
+
+/** 推送渠道类型；工单 08 的 Telegram 在此追加 */
+export const CHANNEL_TYPES = ['bark'] as const;
+export type ChannelType = (typeof CHANNEL_TYPES)[number];
+/**
+ * 用户的推送渠道（每人每种一个）。config 含秘密（Bark device key），明文存库、接口不回显、导出不含。
+ * types 为各提醒类型开关；sinceReminder 是启用那一刻提醒表的最大 rowid，只推比它新的提醒（不补推）。
+ */
+export const notifyChannels = sqliteTable('notify_channels', {
+  id: id(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  type: text('type', { enum: CHANNEL_TYPES }).notNull(),
+  status: text('status', { enum: ['enabled', 'disabled', 'auto-disabled'] }).notNull(),
+  config: text('config', { mode: 'json' }).$type<Record<string, string>>().notNull(),
+  types: text('types', { mode: 'json' }).$type<Record<string, boolean>>().notNull(),
+  failCount: integer('fail_count').notNull().default(0),
+  sinceReminder: integer('since_reminder').notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: text('updated_at').notNull().default(now),
+}, (t) => [uniqueIndex('notify_channels_user_type').on(t.userId, t.type)]);
+
+/** 投递记录：同一提醒在同一渠道只投递一次（唯一约束保证） */
+export const notifyDeliveries = sqliteTable('notify_deliveries', {
+  id: id(),
+  channelId: text('channel_id').notNull().references(() => notifyChannels.id, { onDelete: 'cascade' }),
+  reminderId: text('reminder_id').notNull().references(() => reminders.id, { onDelete: 'cascade' }),
+  status: text('status', { enum: ['pending', 'sent', 'failed'] }).notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  error: text('error'),
+  createdAt: createdAt(),
+  sentAt: text('sent_at'),
+}, (t) => [uniqueIndex('notify_deliveries_reminder_channel').on(t.reminderId, t.channelId)]);

@@ -7,6 +7,7 @@ import { pruneSessions } from '../auth/sessions.ts';
 import { getAppSetting, getSettings, ledgerOf, setAppSetting } from '../services/accounts-admin.ts';
 import { getBackupSettings, runBackup } from '../services/backup.ts';
 import { fetchRates } from '../services/fx-fetch.ts';
+import { deliverNotifications } from '../services/notify.ts';
 import { LedgerService } from '../services/ledger.ts';
 import { logger } from '../logger.ts';
 
@@ -16,6 +17,10 @@ export interface SchedulerDeps {
   now: () => Date;
   fxSource?: string;
   fetchImpl?: Parameters<typeof fetchRates>[2] extends infer O ? (O extends { fetchImpl?: infer F } ? F : never) : never;
+  /** 推送里的跳转链接用部署的公网地址；没配就不带链接 */
+  publicOrigin?: string;
+  /** 推送重试之间的等待；测试里换成立即返回 */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export function createScheduler(deps: SchedulerDeps) {
@@ -54,6 +59,8 @@ export function createScheduler(deps: SchedulerDeps) {
         const r = await runBackup(deps.db, deps.dataDir, now, b.keep);
         if (!r.ok) logger.error('backup failed', { error: r.error });
       }
+      // 最后推送：本轮新写的提醒（每日核对、汇率、备份失败）同一轮里推出去
+      await deliverNotifications(deps.db, { now: deps.now, fetchImpl: deps.fetchImpl, publicOrigin: deps.publicOrigin, sleep: deps.sleep });
       pruneSessions(deps.db, now);
     } finally {
       running = false;

@@ -21,6 +21,7 @@ import type { Cycle, DraftFlags, DraftKind, Platform, StandardRow, TxKind, TxSou
 import { notFound, rule, RowsRuleError, RuleError, type Result, type RowError } from './errors.ts';
 import { rateFor, type FxDay } from './fx.ts';
 import { revokeAllApiTokens } from './api-tokens.ts';
+import { exportChannels, restoreChannels } from './notify.ts';
 
 export interface LedgerScope {
   ledgerId: string;
@@ -2423,7 +2424,8 @@ export class LedgerService {
     }
     const settings = this.db.select().from(userSettings).where(eq(userSettings.userId, this.scope.userId)).get();
     const { userId: _u, ...s } = settings ?? { userId: '' };
-    return { app: 'billing-subscriptions', format: 1, exportedAt: nowIso(), settings: s, data };
+    // 通知渠道只带类型开关与服务器地址，不含 device key
+    return { app: 'billing-subscriptions', format: 1, exportedAt: nowIso(), settings: s, data, notify: exportChannels(this.db, this.scope.userId) };
   }
   /** 恢复到空账本：所有 ID 重新生成，引用随之改写 */
   restoreAll(dump: unknown): Result {
@@ -2481,7 +2483,9 @@ export class LedgerService {
       }
       // 导出不含令牌；恢复后旧令牌一律失效，结果文字里说明
       revokeAllApiTokens(this.db, this.scope.userId, new Date());
-      return { ok: true, message: t.result.restored };
+      // 文件不含 device key：恢复出的 Bark 渠道处于停用状态，等用户重填
+      const bark = d.notify === undefined ? false : restoreChannels(this.db, this.scope.userId, d.notify);
+      return { ok: true, message: bark ? `${t.result.restored}${t.result.restoredBark}` : t.result.restored };
     });
   }
   /** 便于比较两次导出：ID 换成按出现顺序编号，去掉导出时间与原始文件位置 */
