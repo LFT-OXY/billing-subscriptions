@@ -2191,6 +2191,13 @@
           "autoincrement": false,
           "default": true
         },
+        "auto_post_from": {
+          "name": "auto_post_from",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "remind_days": {
           "name": "remind_days",
           "type": "integer",

@@ -2,6 +2,8 @@
 -- 期删除实际金额、对上方式、自动记账被撤销三列（被撤销过自动记账的未记账期转为已跳过，之后不再补记），删除价格变化表与来源的「无账单导入」列。
 -- 迁移在事务里执行，PRAGMA foreign_keys=OFF 不生效：重建订阅表时 DROP TABLE 会级联删掉各期与订阅附件，所以先暂存到临时表，重建后放回。
 UPDATE `subscription_periods` SET `state` = 'skipped', `matched_tx_id` = NULL WHERE `state` = 'scheduled' AND `auto_post_dismissed` = 1;--> statement-breakpoint
+-- 关联交易只用于记录自动记的那一笔：原来对上、手动关联的导入交易解除关联，期仍为已记账（删那笔交易不会把期转为已跳过）
+UPDATE `subscription_periods` SET `matched_tx_id` = NULL WHERE `state` = 'paid' AND (`matched_by` IS NULL OR `matched_by` <> 'auto-post');--> statement-breakpoint
 ALTER TABLE `subscription_periods` DROP COLUMN `actual`;--> statement-breakpoint
 ALTER TABLE `subscription_periods` DROP COLUMN `matched_by`;--> statement-breakpoint
 ALTER TABLE `subscription_periods` DROP COLUMN `auto_post_dismissed`;--> statement-breakpoint
@@ -28,6 +30,7 @@ CREATE TABLE `__new_subscriptions` (
 	`ends_on` text,
 	`category_id` text,
 	`auto_post` integer DEFAULT true NOT NULL,
+	`auto_post_from` text,
 	`remind_days` integer DEFAULT 3 NOT NULL,
 	`note` text DEFAULT '' NOT NULL,
 	`version` integer DEFAULT 1 NOT NULL,
@@ -36,7 +39,7 @@ CREATE TABLE `__new_subscriptions` (
 	FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
-INSERT INTO `__new_subscriptions`("id", "ledger_id", "name", "icon", "amount", "currency", "account_id", "cycle_unit", "cycle_every", "start_date", "anchor_day", "track_from", "trial_end", "trial_amount", "status", "ends_on", "category_id", "auto_post", "remind_days", "note", "version", "created_at") SELECT "id", "ledger_id", "name", "icon", "amount", "currency", "account_id", "cycle_unit", "cycle_every", "start_date", "anchor_day", "track_from", "trial_end", "trial_amount", "status", "ends_on", "category_id", COALESCE((SELECT `no_bill_import` FROM `accounts` WHERE `accounts`.`id` = `subscriptions`.`account_id`), 0), "remind_days", "note", "version", "created_at" FROM `subscriptions`;--> statement-breakpoint
+INSERT INTO `__new_subscriptions`("id", "ledger_id", "name", "icon", "amount", "currency", "account_id", "cycle_unit", "cycle_every", "start_date", "anchor_day", "track_from", "trial_end", "trial_amount", "status", "ends_on", "category_id", "auto_post", "auto_post_from", "remind_days", "note", "version", "created_at") SELECT "id", "ledger_id", "name", "icon", "amount", "currency", "account_id", "cycle_unit", "cycle_every", "start_date", "anchor_day", "track_from", "trial_end", "trial_amount", "status", "ends_on", "category_id", COALESCE((SELECT `no_bill_import` FROM `accounts` WHERE `accounts`.`id` = `subscriptions`.`account_id`), 0), NULL, "remind_days", "note", "version", "created_at" FROM `subscriptions`;--> statement-breakpoint
 DROP TABLE `subscriptions`;--> statement-breakpoint
 ALTER TABLE `__new_subscriptions` RENAME TO `subscriptions`;--> statement-breakpoint
 PRAGMA foreign_keys=ON;--> statement-breakpoint

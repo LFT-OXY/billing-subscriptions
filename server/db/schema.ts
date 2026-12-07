@@ -258,6 +258,8 @@ export const subscriptions = sqliteTable('subscriptions', {
   categoryId: text('category_id'),
   /** 到期自动记一笔：打开时扣费日当天记一笔支出；关掉时只提醒不记账 */
   autoPost: integer('auto_post', { mode: 'boolean' }).notNull().default(true),
+  /** 重新打开自动记账的那天：只自动记这天及以后到期的期，之前已过扣费日的保持「已到期」；新建时为空 */
+  autoPostFrom: text('auto_post_from'),
   remindDays: integer('remind_days').notNull().default(3),
   note: text('note').notNull().default(''),
   version: integer('version').notNull().default(1),

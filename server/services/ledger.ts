@@ -203,7 +203,7 @@ const REF_KEYS = new Set([
 ]);
 const isRefKey = (k: string) => REF_KEYS.has(k);
 /** 只存 'YYYY-MM-DD' 的列 */
-const DATE_COLUMNS = new Set(['date', 'startDate', 'trackFrom', 'trialEnd', 'endsOn', 'due', 'learnedOn']);
+const DATE_COLUMNS = new Set(['date', 'startDate', 'trackFrom', 'trialEnd', 'endsOn', 'autoPostFrom', 'due', 'learnedOn']);
 /** 恢复数据逐列校验：必填、类型、整数金额、枚举取值、日期与币种 */
 function restoreValueOk(key: string, col: SQLiteColumn, v: unknown) {
   if (v === undefined) return !col.notNull || col.hasDefault;
@@ -1973,6 +1973,8 @@ export class LedgerService {
         if (x[k] !== undefined) (set as Record<string, unknown>)[k] = x[k];
       }
       if (x.cycle) Object.assign(set, { cycleUnit: x.cycle.unit, cycleEvery: x.cycle.every });
+      // 重新打开自动记账：只记今天及以后到期的期，已过扣费日的保持「已到期」
+      if (x.autoPost === true && !s.autoPost) set.autoPostFrom = this.today;
       if (x.startDate) set.anchorDay = dayOfMonth(x.startDate);
       const scheduleChanged = !!(x.cycle || x.startDate || x.trialEnd !== undefined || x.currency);
       const row = this.db.update(subscriptions).set({ ...set, version: s.version + 1 }).where(eq(subscriptions.id, id)).returning().get();
@@ -2043,7 +2045,7 @@ export class LedgerService {
     for (const p of duePeriods) {
       const s = subMap.get(p.subscriptionId);
       const acc = s && accs.get(s.accountId);
-      if (!s?.autoPost || !acc || acc.archived) continue;
+      if (!s?.autoPost || !acc || acc.archived || (s.autoPostFrom && p.due < s.autoPostFrom)) continue;
       const c = this.convertBetween(p.expected, p.currency, acc.currency, p.due);
       if ('missing' in c) continue; // 没汇率：这期先不记，等有汇率的那次每日处理再记
       const amount = c.value;

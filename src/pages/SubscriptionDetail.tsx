@@ -61,13 +61,17 @@ export function SubscriptionDetail() {
           <CardTitle extra={d.periodsCount(x.periods.length)}>{d.periods}</CardTitle>
           <ul>
             {x.periods.map((p) => (
-              <li key={p.id} className="grid grid-cols-[88px_1fr] items-center gap-x-3 gap-y-2 border-t border-sep py-3 first:border-t-0 sm:grid-cols-[96px_150px_1fr_auto]">
+              // 手机上日期、金额与标签、操作并排成一行（金额在上、标签在下）；桌面四列
+              <li key={p.id} className="grid grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-x-3 border-t border-sep py-3 first:border-t-0 sm:grid-cols-[96px_150px_1fr_auto]">
                 <div><p className="num text-[16px] font-semibold">{md(p.due)}</p><p className="num text-[13px] text-text-2">{t.date.year(p.due.slice(0, 4))}</p></div>
-                <div><p className="num text-[16px] font-medium">{d.expected(formatMoney(p.expected, p.currency))}</p></div>
-                <div className="col-start-2 sm:col-start-auto"><PeriodTag v={p} /></div>
-                <div className="col-span-2 flex flex-wrap gap-1.5 sm:col-span-1 sm:justify-end">
-                  {p.state === 'scheduled' && <Button size="sm" variant="secondary" onClick={() => act.mutate({ url: `/api/periods/${p.id}/skip` })}><SkipForward aria-hidden />{d.skip}</Button>}
-                  {p.state === 'skipped' && <Button size="sm" variant="secondary" onClick={() => act.mutate({ url: `/api/periods/${p.id}/unskip` })}><Undo2 aria-hidden />{d.unskip}</Button>}
+                <div className="grid min-w-0 justify-items-start gap-1 sm:contents">
+                  <p className="num truncate text-[16px] font-medium">{d.expected(formatMoney(p.expected, p.currency))}</p>
+                  <div><PeriodTag v={p} /></div>
+                </div>
+                <div className="flex justify-end">
+                  {/* 已过扣费日的期跳过只是补个标记，用文字按钮，和未来的期区分 */}
+                  {p.state === 'scheduled' && <Button size="sm" variant={p.status === 'expired' ? 'ghost' : 'secondary'} aria-label={d.skipAria(md(p.due))} onClick={() => act.mutate({ url: `/api/periods/${p.id}/skip` })}><SkipForward aria-hidden />{d.skip}</Button>}
+                  {p.state === 'skipped' && <Button size="sm" variant="secondary" aria-label={d.unskipAria(md(p.due))} onClick={() => act.mutate({ url: `/api/periods/${p.id}/unskip` })}><Undo2 aria-hidden />{d.unskip}</Button>}
                 </div>
               </li>
             ))}

@@ -49,7 +49,7 @@ export const ui = {
     back: '订阅', next: '下次扣费', avg: '月均 / 年均', since: '开始于', daysLeft: (n: number) => `${n} 天后`, noNext: '没有待扣的期',
     noRenew: '不续费', resume: '恢复扣费', cancel: '退订', edit: '编辑', cancelTitle: '退订这个订阅？', cancelBody: '退订后会删除之后还没到期的扣费期，订阅不再出现在列表里。之后可以恢复。',
     endsOn: (d: string) => `服务到 ${d} 为止，不再续费`, periods: '每期记录', periodsCount: (n: number) => `${n} 期`, expected: (s: string) => `应扣 ${s}`,
-    skip: '跳过这一期', unskip: '撤销跳过', notFound: '找不到这个订阅，可能已被删除',
+    skip: '跳过这一期', unskip: '撤销跳过', skipAria: (d: string) => `跳过 ${d} 这一期`, unskipAria: (d: string) => `撤销跳过 ${d} 这一期`, notFound: '找不到这个订阅，可能已被删除',
     settings: '记账与提醒', on: '已打开', off: '已关闭', autoPost: '到期自动记一笔', autoPostOn: '扣费日当天自动记一笔支出', autoPostOff: '只提醒，不记账', remind: '提前提醒',
     remindDays: (n: number) => (n ? `扣费前 ${n} 天` : '扣费当天'),
   },

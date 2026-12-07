@@ -20,6 +20,8 @@ const app = createApp({ db, config, now });
 const relRoot = path.relative(process.cwd(), config.webDir) || '.';
 app.use('/assets/*', serveStatic({ root: relRoot }));
 app.use('/favicon.svg', serveStatic({ root: relRoot }));
+app.use('/icons/*', serveStatic({ root: relRoot }));
+app.use('/manifest.webmanifest', serveStatic({ root: relRoot }));
 app.get('*', async (c) => {
   if (c.req.path.startsWith('/api/')) return c.notFound();
   try {

@@ -198,14 +198,14 @@ test('订阅提醒清单：打开自动记账的到期自动记一笔；关掉�
   await expect(pastRow.getByText('已记账', { exact: true })).toBeVisible();
   await expect(page.getByText('扣费日当天自动记一笔支出')).toBeVisible();
   await expect(page.getByText('扣费前 3 天')).toBeVisible();
-  // 跳过下一期，再撤销
-  const nextRow = periods.filter({ has: page.getByRole('button', { name: '跳过这一期' }) }).last();
-  const nextDate = (await nextRow.locator('p').first().textContent())!;
-  await nextRow.getByRole('button', { name: '跳过这一期' }).click();
+  // 跳过下一期，再撤销（按钮的可访问名称带日期）
+  const nextBtn = page.getByRole('button', { name: /^跳过 .+ 这一期$/ }).last();
+  const nextDate = (await nextBtn.getAttribute('aria-label'))!.replace(/^跳过 | 这一期$/g, '');
+  await nextBtn.click();
   const skippedRow = periods.filter({ hasText: nextDate });
   await expect(skippedRow.getByText('已跳过', { exact: true })).toBeVisible();
-  await skippedRow.getByRole('button', { name: '撤销跳过' }).click();
-  await expect(skippedRow.getByRole('button', { name: '跳过这一期' })).toBeVisible();
+  await page.getByRole('button', { name: `撤销跳过 ${nextDate} 这一期` }).click();
+  await expect(page.getByRole('button', { name: `跳过 ${nextDate} 这一期` })).toBeVisible();
   await expect(page.getByText(/可能漏扣|宽限期|已对上|手动关联/)).toHaveCount(0);
 
   await page.goto('/transactions');

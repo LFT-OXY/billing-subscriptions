@@ -108,14 +108,19 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
             items={[{ value: '', label: f.noCategory }, ...categoryItems(expenseCats, { selected: categoryId })]} />
         </Field>
       </div>
-      <div className="grid items-start gap-3 sm:grid-cols-[1fr_140px]">
-        <label htmlFor="sf-auto" className="flex min-h-[72px] items-center justify-between gap-3 rounded-inner bg-inset px-4 py-3">
-          <span><span className="block text-[15px] font-medium">{f.autoPost}</span><span className="block text-[13px] text-text-2">{f.autoPostHint}</span></span>
+      {/* 两项常用设置做成等高的两张同样的设置卡，桌面并排、手机各占一行 */}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label htmlFor="sf-auto" className="flex items-center justify-between gap-3 rounded-inner bg-inset px-4 py-3">
+          <span><span className="block text-[15px] font-medium">{f.autoPost}</span><span className="block text-[13px] text-balance text-text-2">{f.autoPostHint}</span></span>
           <Switch id="sf-auto" checked={autoPost} onCheckedChange={setAutoPost} />
         </label>
-        <Field label={f.remind} error={err('remindDays')} hint={f.remindHint} htmlFor="sf-remind">
-          <Input id="sf-remind" inputMode="numeric" className="num" value={remindDays} onChange={(e) => setRemindDays(e.target.value)} aria-invalid={!!err('remindDays')} />
-        </Field>
+        <div className="grid content-center gap-1 rounded-inner bg-inset px-4 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor="sf-remind"><span className="block text-[15px] font-medium">{f.remind}</span><span className="block text-[13px] text-text-2">{f.remindHint}</span></label>
+            <Input id="sf-remind" inputMode="numeric" className="num w-20 shrink-0 text-center" value={remindDays} onChange={(e) => setRemindDays(e.target.value)} aria-invalid={!!err('remindDays')} />
+          </div>
+          {err('remindDays') && <p className="text-[13px] font-medium text-warn-text in-data-[slot=dialog-content]:text-[color-mix(in_srgb,var(--warn-text)_85%,var(--text))]" role="alert">{err('remindDays')}</p>}
+        </div>
       </div>
       <div className="grid items-start gap-3 sm:grid-cols-2">
         <Field label={f.trialEnd} error={err('trialEnd')} hint={f.trialHint} htmlFor="sf-trial">

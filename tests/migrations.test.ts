@@ -191,8 +191,9 @@ describe('迁移：订阅变成提醒清单', () => {
     expect(subs.map((s) => [s.id, s.autoPost, s.remindDays])).toEqual([['s-pan', true, 1], ['s-icloud', false, 2]]);
     const state = (id: string) => L.periodsOf(id === 'p-match' || id === 'p-manual' || id === 'p-skip' || id === 'p-trial' ? 's-icloud' : 's-pan').find((p) => p.id === id);
     expect([state('p-auto')?.state, state('p-auto')?.matchedTxId]).toEqual(['paid', 't-auto']);
-    expect([state('p-match')?.state, state('p-match')?.matchedTxId]).toEqual(['paid', 't-match']);
-    expect([state('p-manual')?.state, state('p-manual')?.matchedTxId]).toEqual(['paid', 't-manual']);
+    // 关联只记自动记的那一笔：原来对上、手动关联的期仍是已记账，但不再关联导入或手记的交易
+    expect([state('p-match')?.state, state('p-match')?.matchedTxId]).toEqual(['paid', null]);
+    expect([state('p-manual')?.state, state('p-manual')?.matchedTxId]).toEqual(['paid', null]);
     expect(state('p-skip')?.state).toBe('skipped');
     expect(state('p-trial')?.state).toBe('trial');
     expect(state('p-future')?.state).toBe('scheduled');
@@ -202,6 +203,12 @@ describe('迁移：订阅变成提醒清单', () => {
     expect(labels).toMatchObject({ 'p-match': '已记账', 'p-manual': '已记账', 'p-skip': '已跳过', 'p-trial': '试用中' });
     expect(L.subscriptionDetail('s-icloud')!.attachments.map((a) => a.id)).toEqual(['f-sub']);
     expect(L.subscriptionDetail('s-icloud')).not.toHaveProperty('priceChanges');
+    // 删掉原来对上的导入交易与手记交易，期仍是已记账；删掉自动记的那一笔，期转为已跳过
+    L.deleteTransaction('t-match');
+    L.deleteTransaction('t-manual');
+    expect([state('p-match')?.state, state('p-manual')?.state]).toEqual(['paid', 'paid']);
+    L.deleteTransaction('t-auto');
+    expect(state('p-auto')?.state).toBe('skipped');
     db.$client.close();
   });
 });
