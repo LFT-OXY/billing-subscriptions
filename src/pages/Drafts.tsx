@@ -263,7 +263,7 @@ function SubDraft({ d }: { d: Draft }) {
             <p className="num text-[14px] text-text-2">{p.cycle ? t.cycleLabel(p.cycle.every, p.cycle.unit) : ''} · {formatMoney(p.amount, p.currency)}{p.startDate ? ` · ${t.ui.subForm.start} ${md(p.startDate)}` : ''}</p>
           </div>
         </div>
-        <p className="num mt-2 text-[14px] text-text-2">{t.ui.subForm.autoPost}：{onOff(p.autoPost ?? SUB_DEFAULTS.autoPost)} · {t.ui.subForm.remind}：{dr.days(p.remindDays ?? SUB_DEFAULTS.remindDays)}</p>
+        <p className="num mt-2 text-[14px] text-text-2">{t.ui.subForm.autoPost}：{onOff(p.autoPost ?? SUB_DEFAULTS.autoPost)} · {t.ui.subForm.remind}：{t.ui.common.days(p.remindDays ?? SUB_DEFAULTS.remindDays)}</p>
         {p.note && <p className="mt-2 text-[14px] text-text-2">{p.note}</p>}
         <Attachments items={d.attachments} className="mt-3" />
       </div>
@@ -300,7 +300,7 @@ function ProposalDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; c
     }
     if (k === 'date' || k === 'startDate' || k === 'trialEnd') return md(String(v));
     if (k === 'autoPost') return onOff(Boolean(v));
-    if (k === 'remindDays') return dr.days(Number(v));
+    if (k === 'remindDays') return t.ui.common.days(Number(v));
     return String(v);
   };
   const keys = Object.keys(p.after ?? p.before ?? {});
