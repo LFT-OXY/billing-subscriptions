@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { AlertTriangle, Ban, Bell, Calendar, CheckCircle2, Clock, Info, Play, SkipForward, TrendingUp, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Ban, Bell, Calendar, CheckCircle2, Clock, Info, Play, SkipForward, type LucideIcon } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -42,7 +42,8 @@ const TONE: Record<Tone, string> = {
   danger: 'bg-danger-soft text-danger-text',
   success: 'bg-ok-soft text-ok-text',
 };
-const STATUS_ICON: Record<string, LucideIcon> = { matched: CheckCircle2, changed: TrendingUp, grace: Clock, missed: AlertTriangle, upcoming: Calendar, due: Bell, trial: Info, skipped: SkipForward, active: Play, cancelled: Ban };
+// 订阅期：paid 已记账、expired 已到期（中性）……；matched / missed 只给设置页的通知渠道状态用
+const STATUS_ICON: Record<string, LucideIcon> = { paid: CheckCircle2, expired: Clock, matched: CheckCircle2, missed: AlertTriangle, upcoming: Calendar, due: Bell, trial: Info, skipped: SkipForward, active: Play, cancelled: Ban };
 /** 状态标签：圆角胶囊 + 图标 + 文字（状态不只靠颜色） */
 export function StatusTag({ tone, label, status, className }: { tone: Tone; label: string; status?: string; className?: string }) {
   const Icon = (status && STATUS_ICON[status]) || null;

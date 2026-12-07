@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { categoryItems, Field } from '@/components/common';
 import { Select } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import { DatePicker } from '@/components/ui/calendar';
 import { api, ApiError, type Result } from '@/lib/api';
 import { CURRENCIES, CURRENCY_CODES, t, toMajor, toMinor, type Currency } from '@/lib/i18n';
@@ -38,8 +39,8 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
   const [categoryId, setCategoryId] = useState(edit?.categoryId ?? '');
   const [trialEnd, setTrialEnd] = useState(edit?.trialEnd ?? '');
   const [trialAmount, setTrialAmount] = useState(edit && edit.trialEnd ? String(toMajor(edit.trialAmount, edit.currency)) : '');
-  const [keywords, setKeywords] = useState(edit?.keywords.join('，') ?? '');
-  const [adv, setAdv] = useState({ tolerancePct: String(edit?.tolerancePct ?? 7.5), earlyDays: String(edit?.earlyDays ?? 2), lateDays: String(edit?.lateDays ?? 7), graceDays: String(edit?.graceDays ?? 3), remindDays: String(edit?.remindDays ?? 1) });
+  const [autoPost, setAutoPost] = useState(edit?.autoPost ?? true);
+  const [remindDays, setRemindDays] = useState(String(edit?.remindDays ?? 3));
   const [errors, setErrors] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!accountId && accs[0]) setAccountId(accs[0].id);
@@ -48,7 +49,7 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
   const body = () => ({
     name, amount: Number.isFinite(num(amount)) ? toMinor(num(amount), currency) : 0, currency, accountId, startDate, cycle: { unit, every: num(every) },
     categoryId: categoryId || null, trialEnd: trialEnd || null, trialAmount: trialEnd && trialAmount ? toMinor(num(trialAmount), currency) : 0,
-    keywords: keywords.split(/[,，、\s]+/).filter(Boolean), tolerancePct: num(adv.tolerancePct), earlyDays: num(adv.earlyDays), lateDays: num(adv.lateDays), graceDays: num(adv.graceDays), remindDays: num(adv.remindDays),
+    autoPost, remindDays: num(remindDays),
   });
   const save = useLedgerAction(() => (edit ? api.put<Result>(`/api/subscriptions/${edit.id}`, { changes: body(), version: edit.version }) : api.post<Result>('/api/subscriptions', body())), { fieldErrors: ['categoryId'], onDone: onDone });
   const submit = (e: React.FormEvent) => {
@@ -57,6 +58,7 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
     if (!name.trim()) local.name = t.rule.nameRequired;
     if (!(num(amount) > 0)) local.amount = t.rule.amountPositive;
     if (!(Number.isInteger(num(every)) && num(every) > 0)) local.cycleEvery = t.rule.cycleEveryPositive;
+    if (!(Number.isInteger(num(remindDays)) && num(remindDays) >= 0 && num(remindDays) <= 90)) local.remindDays = t.rule.remindDaysInvalid(90);
     setErrors(local);
     if (Object.keys(local).length) return;
     save.mutate(undefined, { onError: (err) => err instanceof ApiError && err.field && setErrors({ [err.field]: err.message }) });
@@ -106,6 +108,15 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
             items={[{ value: '', label: f.noCategory }, ...categoryItems(expenseCats, { selected: categoryId })]} />
         </Field>
       </div>
+      <div className="grid items-start gap-3 sm:grid-cols-[1fr_140px]">
+        <label htmlFor="sf-auto" className="flex min-h-[72px] items-center justify-between gap-3 rounded-inner bg-inset px-4 py-3">
+          <span><span className="block text-[15px] font-medium">{f.autoPost}</span><span className="block text-[13px] text-text-2">{f.autoPostHint}</span></span>
+          <Switch id="sf-auto" checked={autoPost} onCheckedChange={setAutoPost} />
+        </label>
+        <Field label={f.remind} error={err('remindDays')} hint={f.remindHint} htmlFor="sf-remind">
+          <Input id="sf-remind" inputMode="numeric" className="num" value={remindDays} onChange={(e) => setRemindDays(e.target.value)} aria-invalid={!!err('remindDays')} />
+        </Field>
+      </div>
       <div className="grid items-start gap-3 sm:grid-cols-2">
         <Field label={f.trialEnd} error={err('trialEnd')} hint={f.trialHint} htmlFor="sf-trial">
           <DatePicker id="sf-trial" value={trialEnd} onChange={setTrialEnd} clearable />
@@ -114,19 +125,6 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
           <Input id="sf-tamt" inputMode="decimal" className="num" placeholder="0" disabled={!trialEnd} value={trialAmount} onChange={(e) => setTrialAmount(e.target.value)} />
         </Field>
       </div>
-      <Field label={f.keywords} hint={f.keywordsHint} htmlFor="sf-kw">
-        <Input id="sf-kw" placeholder={name} value={keywords} onChange={(e) => setKeywords(e.target.value)} />
-      </Field>
-      <details className="rounded-inner bg-inset px-4 py-3">
-        <summary className="cursor-pointer text-[15px] font-semibold">{f.advanced}</summary>
-        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
-          {([['tolerancePct', f.tolerance], ['earlyDays', f.early], ['lateDays', f.late], ['graceDays', f.grace], ['remindDays', f.remind]] as const).map(([k, label]) => (
-            <Field key={k} label={label} htmlFor={`sf-${k}`}>
-              <Input id={`sf-${k}`} inputMode="decimal" className="num" value={adv[k]} onChange={(e) => setAdv({ ...adv, [k]: e.target.value })} />
-            </Field>
-          ))}
-        </div>
-      </details>
       <DialogFooter>
         <Button type="button" variant="secondary" onClick={onDone}>{t.ui.common.cancel}</Button>
         <Button type="submit" disabled={save.isPending || !!err('categoryId')}>{save.isPending ? t.ui.common.saving : t.ui.common.save}</Button>

@@ -1,4 +1,4 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、AI 草稿按批次处理、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则、AI 附件、Bark 通知渠道、Telegram 未配置时的提示
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、订阅到期自动记账 / 只提醒 / 跳过某期、AI 草稿按批次处理、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则、AI 附件、Bark 通知渠道、Telegram 未配置时的提示
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { deflateSync } from 'node:zlib';
@@ -61,8 +61,9 @@ test('统计：只有订阅、没有交易时，空状态旁照常显示订阅�
     expect((await p.request.post('/api/auth/login', { data: user })).ok()).toBe(true);
     expect((await p.request.post('/api/me/onboarded')).ok()).toBe(true);
     const today = shanghaiToday();
+    // 关掉到期自动记一笔：今天扣费也不生成交易
     const acc = await (await p.request.post('/api/accounts', { data: { name: '储蓄卡', type: 'debit', currency: 'CNY' } })).json();
-    expect((await p.request.post('/api/subscriptions', { data: { name: '只有订阅的会员', amount: 3000, currency: 'CNY', accountId: acc.data.id, startDate: today, cycle: { unit: 'month', every: 1 } } })).ok()).toBe(true);
+    expect((await p.request.post('/api/subscriptions', { data: { name: '只有订阅的会员', amount: 3000, currency: 'CNY', accountId: acc.data.id, startDate: today, cycle: { unit: 'month', every: 1 }, autoPost: false } })).ok()).toBe(true);
 
     await p.goto('/reports');
     await expect(p.getByText('还没有可统计的交易').first()).toBeVisible();
@@ -158,38 +159,74 @@ test('导入账单：预览 → 导入 → 对应付款方式 → 选分类确�
   await expect(page.getByText(/已撤销「支付宝交易明细.csv」：删除 1 笔交易、丢弃 1 条草稿/)).toBeVisible();
 });
 
-test('订阅核对：过了扣费日没对上显示「可能漏扣」，手动关联一笔交易后变为「已手动关联」', async ({ page }) => {
+test('订阅提醒清单：打开自动记账的到期自动记一笔；关掉后只提醒、过了扣费日显示「已到期」；跳过某期并撤销', async ({ page }) => {
   await login(page);
   const today = shanghaiToday();
   const shift = (n: number) => { const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const md = (iso: string) => `${Number(iso.slice(5, 7))}月${Number(iso.slice(8, 10))}日`;
   await page.goto('/subscriptions');
   await page.getByRole('button', { name: '添加订阅' }).first().click();
   const dialog = page.getByRole('dialog');
+  // 不展开任何区域就能看到「到期自动记一笔」（默认打开）与「提前几天提醒」（默认 3）
+  const autoSwitch = dialog.getByRole('switch', { name: /到期自动记一笔/ });
+  await expect(autoSwitch).toBeVisible();
+  await expect(autoSwitch).toBeChecked();
+  await expect(dialog.getByLabel('提前几天提醒')).toHaveValue('3');
+  await expect(dialog.getByText('匹配关键词')).toHaveCount(0);
+  await expect(dialog.getByText('核对参数')).toHaveCount(0);
   await dialog.getByLabel('名称').fill('iCloud+ 200GB');
   await dialog.locator('#sf-amount').fill('21');
   await dialog.getByLabel('首次扣费日').fill(shift(-10));
   await dialog.getByRole('button', { name: '保存' }).click();
   await expect(page.getByText('已添加订阅：iCloud+ 200GB')).toBeVisible();
 
-  await page.goto('/');
-  await expect(page.getByText('可能漏扣，已过 10 天').first()).toBeVisible();
+  // 关掉自动记账的订阅：到期只提醒不记账
+  await page.getByRole('button', { name: '添加订阅' }).first().click();
+  await dialog.getByLabel('名称').fill('Netflix');
+  await dialog.locator('#sf-amount').fill('68');
+  await dialog.getByLabel('首次扣费日').fill(shift(-3));
+  await dialog.getByRole('switch', { name: /到期自动记一笔/ }).click();
+  await expect(dialog.getByRole('switch', { name: /到期自动记一笔/ })).not.toBeChecked();
+  await dialog.getByLabel('提前几天提醒').fill('5');
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByText('已添加订阅：Netflix')).toBeVisible();
 
-  // 记一笔名字对不上关键词的支出，再手动关联
-  await page.getByRole('button', { name: '记一笔' }).click();
-  const qa = page.getByRole('dialog');
-  await qa.getByLabel('金额').fill('21');
-  await qa.getByLabel('商户').fill('苹果服务');
-  await qa.getByLabel('日期').fill(shift(-9));
-  await qa.getByRole('button', { name: '保存' }).click();
-  await expect(page.getByText(/已记一笔支出：苹果服务/)).toBeVisible();
+  // iCloud：过去那期已自动记一笔
+  await page.getByRole('link', { name: /iCloud\+ 200GB/ }).click();
+  const periods = page.locator('li').filter({ has: page.getByText('应扣 ¥21.00') });
+  const pastRow = periods.filter({ hasText: md(shift(-10)) });
+  await expect(pastRow.getByText('已记账', { exact: true })).toBeVisible();
+  await expect(page.getByText('扣费日当天自动记一笔支出')).toBeVisible();
+  await expect(page.getByText('扣费前 3 天')).toBeVisible();
+  // 跳过下一期，再撤销
+  const nextRow = periods.filter({ has: page.getByRole('button', { name: '跳过这一期' }) }).last();
+  const nextDate = (await nextRow.locator('p').first().textContent())!;
+  await nextRow.getByRole('button', { name: '跳过这一期' }).click();
+  const skippedRow = periods.filter({ hasText: nextDate });
+  await expect(skippedRow.getByText('已跳过', { exact: true })).toBeVisible();
+  await skippedRow.getByRole('button', { name: '撤销跳过' }).click();
+  await expect(skippedRow.getByRole('button', { name: '跳过这一期' })).toBeVisible();
+  await expect(page.getByText(/可能漏扣|宽限期|已对上|手动关联/)).toHaveCount(0);
+
+  await page.goto('/transactions');
+  await expect(page.getByText('iCloud+ 200GB').first()).toBeVisible();
+  await expect(page.getByText('Netflix')).toHaveCount(0);
+
+  // Netflix：过了扣费日显示中性的「已到期」，没有记账
+  await page.goto('/subscriptions');
+  await page.getByRole('link', { name: /Netflix/ }).click();
+  const netflixPast = page.locator('li').filter({ hasText: md(shift(-3)) }).filter({ has: page.getByText('应扣 ¥68.00') });
+  await expect(netflixPast.getByText('已到期', { exact: true })).toBeVisible();
+  await expect(page.getByText('只提醒，不记账')).toBeVisible();
+  await expect(page.getByText('扣费前 5 天')).toBeVisible();
+  await expect(page.getByText(/可能漏扣|宽限期/)).toHaveCount(0);
+  // 后面统计订阅成本的用例只算它自己加的订阅：Netflix 直接退订
+  const netflixId = page.url().split('/').pop()!;
+  const netflix = await (await page.request.get(`/api/subscriptions/${netflixId}`)).json();
+  expect((await page.request.post(`/api/subscriptions/${netflixId}/status`, { data: { status: 'cancelled', version: netflix.version } })).ok()).toBe(true);
 
   await page.goto('/subscriptions');
   await page.getByRole('link', { name: /iCloud\+ 200GB/ }).click();
-  await page.getByRole('button', { name: '关联交易' }).last().click();
-  await page.getByRole('dialog').getByRole('button', { name: /苹果服务/ }).click();
-  await expect(page.getByText(/已手动关联：iCloud\+ 200GB/)).toBeVisible();
-  await expect(page.getByText('已手动关联', { exact: true })).toBeVisible();
-
   // 退订后只弹一条提示，且带「恢复扣费」
   await page.getByRole('button', { name: '退订' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '退订' }).click();

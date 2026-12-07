@@ -85,7 +85,6 @@ export const accounts = sqliteTable('accounts', {
   type: text('type', { enum: ['cash', 'debit', 'credit', 'credit_line', 'platform'] }).notNull(),
   currency: text('currency', { enum: ['CNY', 'USD', 'JPY'] }).notNull().default('CNY'),
   last4: text('last4'),
-  noBillImport: integer('no_bill_import', { mode: 'boolean' }).notNull().default(false),
   archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
   sort: integer('sort').notNull().default(0),
   version: integer('version').notNull().default(1),
@@ -250,19 +249,16 @@ export const subscriptions = sqliteTable('subscriptions', {
   cycleEvery: integer('cycle_every').notNull().default(1),
   startDate: text('start_date').notNull(),
   anchorDay: integer('anchor_day').notNull(),
-  /** 从这天起生成扣费期（默认添加订阅的当天），避免补出大量历史「漏扣」 */
+  /** 从这天起生成扣费期（默认添加订阅的当天），避免补出大量历史期数 */
   trackFrom: text('track_from').notNull(),
   trialEnd: text('trial_end'),
   trialAmount: integer('trial_amount').notNull().default(0),
   status: text('status', { enum: ['active', 'no-renew', 'cancelled'] }).notNull().default('active'),
   endsOn: text('ends_on'),
-  keywords: text('keywords', { mode: 'json' }).$type<string[]>().notNull(),
   categoryId: text('category_id'),
-  tolerancePct: real('tolerance_pct').notNull().default(7.5),
-  earlyDays: integer('early_days').notNull().default(2),
-  lateDays: integer('late_days').notNull().default(7),
-  graceDays: integer('grace_days').notNull().default(3),
-  remindDays: integer('remind_days').notNull().default(1),
+  /** 到期自动记一笔：打开时扣费日当天记一笔支出；关掉时只提醒不记账 */
+  autoPost: integer('auto_post', { mode: 'boolean' }).notNull().default(true),
+  remindDays: integer('remind_days').notNull().default(3),
   note: text('note').notNull().default(''),
   version: integer('version').notNull().default(1),
   createdAt: createdAt(),
@@ -305,29 +301,12 @@ export const subscriptionPeriods = sqliteTable('subscription_periods', {
   currency: text('currency', { enum: ['CNY', 'USD', 'JPY'] }).notNull(),
   trial: integer('trial', { mode: 'boolean' }).notNull().default(false),
   state: text('state', { enum: ['scheduled', 'paid', 'skipped', 'trial'] }).notNull(),
+  /** 这一期自动记的那一笔；那笔被删除时这一期转为已跳过 */
   matchedTxId: text('matched_tx_id'),
-  actual: integer('actual'),
-  matchedBy: text('matched_by', { enum: ['auto', 'manual', 'auto-post'] }),
-  /** 用户撤销过这一期的自动记账：之后不再自动记账 */
-  autoPostDismissed: integer('auto_post_dismissed', { mode: 'boolean' }).notNull().default(false),
 }, (t) => [
   uniqueIndex('periods_sub_due').on(t.subscriptionId, t.due),
   index('periods_ledger_due').on(t.ledgerId, t.due),
 ]);
-
-export const priceChanges = sqliteTable('price_changes', {
-  id: id(),
-  ledgerId: ledgerId(),
-  subscriptionId: text('subscription_id').notNull().references(() => subscriptions.id, { onDelete: 'cascade' }),
-  periodId: text('period_id'),
-  fromAmount: integer('from_amount').notNull(),
-  toAmount: integer('to_amount').notNull(),
-  onDate: text('on_date').notNull(),
-  applied: integer('applied', { mode: 'boolean' }).notNull().default(false),
-  /** detected：核对时发现；manual：用户改价 */
-  kind: text('kind', { enum: ['detected', 'manual'] }).notNull().default('detected'),
-  createdAt: createdAt(),
-});
 
 /** 公共汇率（自动拉取，全站共用；只含汇率，不含任何账本数据） */
 export const fxRates = sqliteTable('fx_rates', {

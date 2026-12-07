@@ -32,7 +32,7 @@ export const ui = {
   },
   overview: {
     title: '总览', upcoming: '即将扣费', next30: '未来 30 天', countOf: (n: number) => `共 ${n} 笔`, fxNote: '外币按扣费日汇率折合人民币', allSubs: '全部订阅',
-    attention: '需要处理', attentionEmpty: '每一期都对上了，没有需要处理的', recent: '最近核对', recentEmpty: '最近还没有到期的扣费',
+    attention: '需要处理', attentionEmpty: '没有快要试用转正的订阅', recent: '最近到期', recentEmpty: '最近还没有到期的扣费',
     drafts: '草稿箱', pending: '条待确认', bySource: '来源', needFirst: '需要先处理', goConfirm: '去确认', importBill: '导入账单', draftsEmpty: '草稿箱是空的，导入的账单会先放在这里',
     month: '本月支出', monthNote: (m: number) => `${m} 月 · 已扣除退款`, ofSubs: '其中订阅', refund: '退款冲减', income: '本月收入', fxFallback: '部分外币用了替代日期汇率',
     noSubsTitle: '还没有订阅', noSubsLead: '添加订阅后，这里按扣费日叠放接下来 30 天要扣的每一笔。', addSub: '添加订阅',
@@ -42,22 +42,21 @@ export const ui = {
   },
   subs: {
     title: '订阅', countActive: (n: number) => `${n} 个扣费中`, add: '添加订阅', perMonth: '每月约', perYear: '每年约', active: '扣费中', noRenew: '不续费', cancelled: '已退订',
-    account: '扣款来源', next: '下次扣费', monthly: (s: string) => `${s}/月`, yearly: (s: string) => `${s}/年`, emptyTitle: '还没有订阅', emptyLead: '把会员、云服务、服务器、房租和保险都加进来，系统按周期算出每一期扣费，并和实际支出核对。',
+    account: '扣款来源', next: '下次扣费', monthly: (s: string) => `${s}/月`, yearly: (s: string) => `${s}/年`, emptyTitle: '还没有订阅', emptyLead: '把会员、云服务、服务器、房租和保险都加进来，到期前提醒你，也可以到期自动记一笔。',
     count: (n: number) => `${n} 个`, showCancelled: '显示已退订',
   },
   subDetail: {
     back: '订阅', next: '下次扣费', avg: '月均 / 年均', since: '开始于', daysLeft: (n: number) => `${n} 天后`, noNext: '没有待扣的期',
-    noRenew: '不续费', resume: '恢复扣费', cancel: '退订', edit: '编辑', cancelTitle: '退订这个订阅？', cancelBody: '退订后会删除之后还没对上的扣费期，订阅不再出现在列表里。之后可以恢复。',
-    endsOn: (d: string) => `服务到 ${d} 为止，不再续费`, periods: '每期记录', periodsCount: (n: number) => `${n} 期`, expected: (s: string) => `应扣 ${s}`, actual: (s: string) => `实扣 ${s}`,
-    skip: '跳过这一期', unskip: '撤销跳过', link: '关联交易', unlink: '取消关联', undoAuto: '撤销自动记账', priceChanges: '价格变化', priceNone: '还没有价格变化',
-    priceNotice: (d: string, a: string, b: string) => `${d} 实际扣费 ${a}，和订阅价 ${b} 不一致。`, updatePrice: '按实际扣费更新价格', pendingChange: '待处理', appliedChange: '已更新', manualChange: '手动改价',
-    matchRule: (early: number, late: number, tol: number, grace: number) => `提前 ${early} 天到延后 ${late} 天内、金额相差不超过 ${tol}% 的扣款会自动对上；过了扣费日 ${grace} 天还没对上，会标为可能漏扣。`,
-    linkTitle: '关联一笔交易', linkLead: '从扣款来源在扣费日前后 20 天、还没关联订阅的支出里选。', linkEmpty: '这个来源在扣费日前后没有可以关联的支出', notFound: '找不到这个订阅，可能已被删除',
+    noRenew: '不续费', resume: '恢复扣费', cancel: '退订', edit: '编辑', cancelTitle: '退订这个订阅？', cancelBody: '退订后会删除之后还没到期的扣费期，订阅不再出现在列表里。之后可以恢复。',
+    endsOn: (d: string) => `服务到 ${d} 为止，不再续费`, periods: '每期记录', periodsCount: (n: number) => `${n} 期`, expected: (s: string) => `应扣 ${s}`,
+    skip: '跳过这一期', unskip: '撤销跳过', notFound: '找不到这个订阅，可能已被删除',
+    settings: '记账与提醒', on: '已打开', off: '已关闭', autoPost: '到期自动记一笔', autoPostOn: '扣费日当天自动记一笔支出', autoPostOff: '只提醒，不记账', remind: '提前提醒',
+    remindDays: (n: number) => (n ? `扣费前 ${n} 天` : '扣费当天'),
   },
   subForm: {
     titleAdd: '添加订阅', titleEdit: '编辑订阅', name: '名称', namePh: '例如：iCloud+ 200GB', amount: '金额', currency: '币种', every: '每', unit: '周期', account: '扣款来源', start: '首次扣费日',
-    category: '分类', trialEnd: '试用结束日', trialAmount: '试用价格', trialHint: '试用期内按试用价算，结束日起按正价', keywords: '匹配关键词', keywordsHint: '用逗号分隔；支出的商户或备注包含任一关键词就会对上',
-    advanced: '核对参数', tolerance: '金额误差（%）', early: '可提前（天）', late: '可延后（天）', grace: '宽限期（天）', remind: '提前提醒（天）', noAccount: '先添加一个来源', selectAccount: '选择来源…', noCategory: '不选分类',
+    category: '分类', trialEnd: '试用结束日', trialAmount: '试用价格', trialHint: '试用期内按试用价算，结束日起按正价',
+    autoPost: '到期自动记一笔', autoPostHint: '扣款已在导入账单里就关掉，只提醒', remind: '提前几天提醒', remindHint: '0 表示扣费当天提醒', noAccount: '先添加一个来源', selectAccount: '选择来源…', noCategory: '不选分类',
   },
   drafts: {
     title: '草稿箱', lead: (n: number) => `${n} 条待确认 · 确认后才会入账`, confirmAll: (n: number) => `批量确认 ${n} 条没问题的`, importBill: '导入账单',
@@ -84,7 +83,7 @@ export const ui = {
     allAccounts: '全部来源', allCategories: '全部分类', allMerchants: '全部商户', emptyTitle: '还没有交易', emptyLead: '记一笔或导入一份账单，入账的记录会按日期排在这里。', noMatch: '没有符合条件的交易', noMatchLead: '换个关键词或放宽日期、金额范围试试。',
     dayCount: (n: number) => `${n} 笔`, loadMore: '加载更多', original: (s: string) => `原币 ${s}`, fxFallback: '替代日期汇率', refundOf: (s: string) => `退款 · 原支出 ${s}`, byOriginal: (s: string) => `按原支出：${s}`, subscription: (s: string) => s,
     detail: '交易详情', kind: '类型', source: '录入方式', version: (n: number) => `第 ${n} 版`, platformTxId: '平台交易单号', merchantOrderId: '商户单号', counterparty: '交易对方', payMethod: '付款方式原文', status: '状态原文',
-    deleteTitle: '删除这笔交易？', deleteBody: '删除后不能恢复；关联的订阅扣费会恢复为未对上。', undoAuto: '撤销自动记账', note: '备注', time: '时间', export: '导出 CSV',
+    deleteTitle: '删除这笔交易？', deleteBody: '删除后不能恢复；如果是订阅自动记的一笔，那一期会转为已跳过，不再补记。', undoAuto: '撤销自动记账', note: '备注', time: '时间', export: '导出 CSV',
   },
   quickAdd: {
     title: '记一笔', expense: '支出', income: '收入', amount: '金额', payAccount: '付款来源', inAccount: '入账来源',
@@ -92,7 +91,7 @@ export const ui = {
   },
   accounts: {
     title: '来源', lead: '每笔钱从哪付，记账和筛选时用', add: '添加来源', groups: { credit: '信用卡与花呗', debit: '储蓄卡', platform: '支付平台', cash: '现金' } as Record<string, string>,
-    last4: (s: string) => `尾号 ${s}`, more: (n: string) => `「${n}」的更多操作`, noBill: '无账单导入', noBillHint: '这个来源上的订阅到期当天自动记账', archive: '归档', unarchive: '恢复', archived: '已归档',
+    last4: (s: string) => `尾号 ${s}`, more: (n: string) => `「${n}」的更多操作`, archive: '归档', unarchive: '恢复', archived: '已归档',
     formAdd: '添加来源', formEdit: '编辑来源', name: '名称', namePh: '例如：招商银行信用卡', type: '类型', currency: '币种', last4Label: '卡号后四位',
     emptyTitle: '还没有来源', emptyLead: '先添加一个常用的付款来源，记账和导入账单都要用到它。', showArchived: (n: number) => `已归档（${n}）`,
   },

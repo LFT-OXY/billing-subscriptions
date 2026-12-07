@@ -103,7 +103,7 @@ describe('定时任务', () => {
   it('同一轮里先拉汇率、再跑每日核对：外币订阅当天按新汇率自动记账', async () => {
     const { user, ledger } = createUserWithLedger(db, { username: 'alice', password: 'correct horse battery', role: 'user' });
     const L = new LedgerService(db, { ledgerId: ledger.id, userId: user.id, today: () => '2026-12-05' });
-    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', noBillImport: true }).data!.id;
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY' }).data!.id;
     L.addSubscription({ name: 'ChatGPT Plus', amount: 2000, currency: 'USD', accountId: acc, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 } });
     const s = createScheduler({ db, dataDir: dir, now: () => new Date('2026-12-06T01:00:00Z'), fetchImpl: async () => ok({ '2026-12-05': 7.1 }) });
     await s.tick();

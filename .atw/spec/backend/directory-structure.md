@@ -31,7 +31,7 @@ shared/          # 前后端共用：money.ts、dates.ts、notify.ts（推送重
 ## 约定
 
 - **新规则先写进 `server/domain` 的纯函数并测试**，`LedgerService` 只负责读写与调用它们。原型逻辑模块（父任务 `references/prototype/src/billing-logic.prototype.js`）是规则来源；6 个演练场景在 `tests/scenarios.test.ts`。
-- **每个修改操作在一个事务里完成，结束前调用 `settle()`**（生成扣费期、无账单导入账户自动记账、自动匹配）。新增会影响订阅核对的写操作时照做。
+- **每个修改操作在一个事务里完成，结束前调用 `settle()`**（生成扣费期、打开「到期自动记一笔」的订阅到期自动记账）。新增会影响订阅期的写操作时照做。
 - **账本作用域**：`LedgerService` 由 `{ ledgerId, userId, today }` 构造；所有查询带 `eq(<table>.ledgerId, this.ledgerId)`，包括按 id 批量取（`inArray` 也要加账本条件）。
 - **HTTP 层不写业务规则**：路由只解析请求、调 service、把 `Result` 或错误转成响应。
 

@@ -1,4 +1,4 @@
-// 项目约定的自动检查：界面文字集中管理；红色只用于可能漏扣与危险操作
+// 项目约定的自动检查：界面文字集中管理；红色只用于危险操作
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -31,7 +31,7 @@ describe('界面文字全部来自消息目录（shared/i18n/zh-CN*.ts）', () =
   });
 });
 
-describe('红色（danger 令牌）只用于可能漏扣与危险操作', () => {
+describe('红色（danger 令牌）只用于危险操作', () => {
   it('只在状态色映射、按钮危险变体与提示色映射里引用 danger', () => {
     // 这几处把「状态 → 颜色」集中定义一次，页面只能通过 tone / variant="destructive" 使用
     const ALLOWED = new Set(['src/components/common.tsx', 'src/components/ui/button.tsx', 'src/lib/toast.tsx', 'src/lib/types.ts', 'src/index.css']);

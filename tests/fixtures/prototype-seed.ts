@@ -74,7 +74,7 @@ export function createSeedEnv(opts: Parameters<typeof createTestEnv>[1] = {}, to
   };
   addAcc('cmb', '招商银行信用卡', 'credit', { last4: '0123' });
   addAcc('huabei', '花呗', 'credit_line');
-  addAcc('ccb', '建设银行储蓄卡', 'debit', { last4: '4567', noBillImport: true });
+  addAcc('ccb', '建设银行储蓄卡', 'debit', { last4: '4567' });
   addAcc('alipay', '支付宝', 'platform');
   addAcc('wechat', '微信零钱', 'platform');
   addAcc('cash', '现金', 'cash');
@@ -83,22 +83,28 @@ export function createSeedEnv(opts: Parameters<typeof createTestEnv>[1] = {}, to
   L.mapPayMethod('wechat', '零钱', acc.wechat);
   L.mapPayMethod('wechat', '招商银行信用卡(0123)', acc.cmb);
 
-  const sub = (name: string, icon: string, amount: number, currency: Currency, accountKey: string, startDate: string, extra: Record<string, unknown> = {}) =>
-    L.addSubscription({ name, icon, amount: toMinor(amount, currency), currency, accountId: acc[accountKey], startDate, trackFrom: '2026-10-01', cycle: { unit: 'month', every: 1 }, ...extra }).data!;
+  // 扣款会出现在导入账单里的订阅关掉自动记账（只提醒）；建行储蓄卡不导账单，房租到期自动记一笔。
+  // keyword 只用来给下面的历史导入交易找商户
+  const keywordOf = new Map<string, string>();
+  const sub = (name: string, icon: string, amount: number, currency: Currency, accountKey: string, startDate: string, { keyword, ...extra }: Record<string, unknown> & { keyword: string }) => {
+    const s = L.addSubscription({ name, icon, amount: toMinor(amount, currency), currency, accountId: acc[accountKey], startDate, trackFrom: '2026-10-01', cycle: { unit: 'month', every: 1 }, autoPost: accountKey === 'ccb', ...extra }).data!;
+    keywordOf.set(s.id, keyword);
+    return s;
+  };
   const subs = [
-    sub('iCloud+ 200GB', 'icloud', 21, 'CNY', 'cmb', '2025-03-06', { keywords: ['icloud'], categoryId: cat('digital-cloud') }),
-    sub('腾讯视频 VIP', 'tencent-video', 30, 'CNY', 'wechat', '2025-08-08', { keywords: ['腾讯视频'], categoryId: cat('digital-video') }),
-    sub('ChatGPT Plus', 'openai', 20, 'USD', 'cmb', '2025-11-09', { keywords: ['openai', 'chatgpt'], categoryId: cat('digital-cloud') }),
-    sub('阿里云 ECS 2核4G', 'aliyun', 99, 'CNY', 'alipay', '2026-02-12', { keywords: ['阿里云'], categoryId: cat('digital-cloud') }),
-    sub('网易云音乐黑胶 VIP', 'netease-music', 15, 'CNY', 'alipay', '2026-01-15', { keywords: ['网易云音乐'], categoryId: cat('digital-video') }),
-    sub('房租', 'home', 3200, 'CNY', 'ccb', '2026-03-18', { keywords: ['房租'], categoryId: cat('housing-rent'), graceDays: 5 }),
-    sub('Nintendo Switch Online', 'nintendo', 2400, 'JPY', 'cmb', '2025-12-20', { cycle: { unit: 'year', every: 1 }, keywords: ['nintendo'], categoryId: cat('digital-game') }),
-    sub('平安百万医疗险', 'insurance', 136, 'CNY', 'alipay', '2026-01-25', { keywords: ['平安'], categoryId: cat('insurance-health') }),
-    sub('Notion Plus', 'notion', 10, 'USD', 'cmb', '2026-11-28', { trialEnd: '2026-12-28', trialAmount: 0, keywords: ['notion'], categoryId: cat('digital-cloud') }),
-    sub('Apple Music', 'apple-music', 11, 'CNY', 'alipay', '2025-06-01', { keywords: ['apple music'], categoryId: cat('digital-video') }),
-    sub('哔哩哔哩大会员', 'bilibili', 15, 'CNY', 'alipay', '2025-09-02', { keywords: ['哔哩哔哩', 'bilibili'], categoryId: cat('digital-video') }),
-    sub('百度网盘 SVIP', 'baidu-pan', 30, 'CNY', 'alipay', '2026-04-03', { keywords: ['百度网盘'], categoryId: cat('digital-cloud') }),
-    sub('爱奇艺黄金 VIP', 'iqiyi', 25, 'CNY', 'wechat', '2026-05-26', { keywords: ['爱奇艺'], categoryId: cat('digital-video') }),
+    sub('iCloud+ 200GB', 'icloud', 21, 'CNY', 'cmb', '2025-03-06', { keyword: 'icloud', categoryId: cat('digital-cloud') }),
+    sub('腾讯视频 VIP', 'tencent-video', 30, 'CNY', 'wechat', '2025-08-08', { keyword: '腾讯视频', categoryId: cat('digital-video') }),
+    sub('ChatGPT Plus', 'openai', 20, 'USD', 'cmb', '2025-11-09', { keyword: 'openai', categoryId: cat('digital-cloud') }),
+    sub('阿里云 ECS 2核4G', 'aliyun', 99, 'CNY', 'alipay', '2026-02-12', { keyword: '阿里云', categoryId: cat('digital-cloud') }),
+    sub('网易云音乐黑胶 VIP', 'netease-music', 15, 'CNY', 'alipay', '2026-01-15', { keyword: '网易云音乐', categoryId: cat('digital-video') }),
+    sub('房租', 'home', 3200, 'CNY', 'ccb', '2026-03-18', { keyword: '房租', categoryId: cat('housing-rent') }),
+    sub('Nintendo Switch Online', 'nintendo', 2400, 'JPY', 'cmb', '2025-12-20', { cycle: { unit: 'year', every: 1 }, keyword: 'nintendo', categoryId: cat('digital-game') }),
+    sub('平安百万医疗险', 'insurance', 136, 'CNY', 'alipay', '2026-01-25', { keyword: '平安', categoryId: cat('insurance-health') }),
+    sub('Notion Plus', 'notion', 10, 'USD', 'cmb', '2026-11-28', { trialEnd: '2026-12-28', trialAmount: 0, keyword: 'notion', categoryId: cat('digital-cloud') }),
+    sub('Apple Music', 'apple-music', 11, 'CNY', 'alipay', '2025-06-01', { keyword: 'apple music', categoryId: cat('digital-video') }),
+    sub('哔哩哔哩大会员', 'bilibili', 15, 'CNY', 'alipay', '2025-09-02', { keyword: '哔哩哔哩', categoryId: cat('digital-video') }),
+    sub('百度网盘 SVIP', 'baidu-pan', 30, 'CNY', 'alipay', '2026-04-03', { keyword: '百度网盘', categoryId: cat('digital-cloud') }),
+    sub('爱奇艺黄金 VIP', 'iqiyi', 25, 'CNY', 'wechat', '2026-05-26', { keyword: '爱奇艺', categoryId: cat('digital-video') }),
   ];
 
   // 历史：除百度网盘 12/3、爱奇艺 11/26 外，过去各期都有对应的导入交易（夹具直接写库，等同原型 push）
@@ -113,7 +119,7 @@ export function createSeedEnv(opts: Parameters<typeof createTestEnv>[1] = {}, to
       let amount = L.convertToCNY(p.expected, p.currency, p.due).value;
       if (s.name.startsWith('哔哩哔哩') && p.due === '2026-12-02') amount = toMinor(25);
       const platform = s.accountId === acc.wechat ? 'wechat' : 'alipay';
-      const m = L.merchantFor(s.keywords[0]);
+      const m = L.merchantFor(keywordOf.get(s.id));
       insert({ kind: 'expense', date: p.due, amount, accountId: s.accountId, merchantId: m?.id ?? null, merchantName: s.name, categoryId: s.categoryId, source: platform, platform, platformTxId: `2026${String(++n).padStart(4, '0')}22001`, batchId: histBatch, originalAmount: p.currency !== 'CNY' ? p.expected : null, originalCurrency: p.currency !== 'CNY' ? p.currency : null });
     }
   }
@@ -135,7 +141,7 @@ export function createSeedEnv(opts: Parameters<typeof createTestEnv>[1] = {}, to
   L.submitTransactionDraft('ai', { kind: 'expense', date: '2026-12-03', time: '08:40', amount: toMinor(13.9), accountId: acc.wechat, merchantName: '瑞幸咖啡', note: '来自微信支付截图' });
   L.submitTransactionDraft('ai', { kind: 'expense', date: '2026-12-04', time: '22:36', amount: toMinor(23.5), accountId: acc.cmb, merchantName: '滴滴出行', note: '来自短信：招商银行信用卡消费提醒' });
   L.submitTransactionDraft('ai', { kind: 'expense', date: '2026-12-05', time: '09:02', amount: toMinor(186.4), accountId: acc.cmb, merchantName: '国家电网', note: '来自邮件：11月电费账单' });
-  L.submitSubscriptionDraft('ai', { name: 'Claude Pro', icon: 'claude', amount: toMinor(20, 'USD'), currency: 'USD', accountId: acc.cmb, startDate: '2026-12-05', keywords: ['anthropic', 'claude'], categoryId: cat('digital-cloud'), cycle: { unit: 'month', every: 1 }, note: '来自邮件：订阅确认' });
+  L.submitSubscriptionDraft('ai', { name: 'Claude Pro', icon: 'claude', amount: toMinor(20, 'USD'), currency: 'USD', accountId: acc.cmb, startDate: '2026-12-05', categoryId: cat('digital-cloud'), cycle: { unit: 'month', every: 1 }, note: '来自邮件：订阅确认' });
   const jd = L.listTransactions({ keyword: '京东', from: '2026-12-01', to: '2026-12-01' })[0];
   L.proposeModify('ai', jd.id, { categoryId: cat('shopping-digital') }, '截图显示购买的是 USB-C 扩展坞，归为「购物 / 数码」更准确');
   return { ...env, acc, cat, subs };

@@ -10,23 +10,21 @@ export interface Me {
 }
 export interface Account {
   id: string; name: string; type: 'cash' | 'debit' | 'credit' | 'credit_line' | 'platform'; currency: Currency;
-  last4: string | null; noBillImport: boolean; archived: boolean; typeLabel: string; version: number;
+  last4: string | null; archived: boolean; typeLabel: string; version: number;
 }
 export interface PeriodView {
   id: string; subscriptionId: string; name: string; icon: string; due: string; expected: number; currency: Currency; expectedCNY: number; fxFallback: boolean; accountName: string;
-  state: 'scheduled' | 'paid' | 'skipped' | 'trial'; matchedTxId: string | null; actual: number | null; matchedBy: 'auto' | 'manual' | 'auto-post' | null;
-  status: 'trial' | 'skipped' | 'changed' | 'matched' | 'upcoming' | 'due' | 'grace' | 'missed'; label: string; tone: Tone; daysUntil?: number; daysLate?: number; convertsFromTrial?: boolean;
-  priceChange: { id: string; fromAmount: number; toAmount: number; applied: boolean } | null;
+  state: 'scheduled' | 'paid' | 'skipped' | 'trial'; matchedTxId: string | null;
+  status: 'trial' | 'skipped' | 'paid' | 'upcoming' | 'due' | 'expired'; label: string; tone: Tone; daysUntil?: number; convertsFromTrial?: boolean;
 }
 export interface Subscription {
   id: string; name: string; icon: string; amount: number; currency: Currency; accountId: string; accountName: string; cycle: { unit: 'day' | 'week' | 'month' | 'year'; every: number };
-  startDate: string; trialEnd: string | null; trialAmount: number; status: 'active' | 'no-renew' | 'cancelled'; endsOn: string | null; keywords: string[]; categoryId: string | null;
-  tolerancePct: number; earlyDays: number; lateDays: number; graceDays: number; remindDays: number; note: string; version: number;
+  startDate: string; trialEnd: string | null; trialAmount: number; status: 'active' | 'no-renew' | 'cancelled'; endsOn: string | null; categoryId: string | null;
+  autoPost: boolean; remindDays: number; note: string; version: number;
   cycleLabel: string; priceLabel: string; monthlyCNY: number; yearlyCNY: number; next: PeriodView | null; statusLabel: string;
 }
 export interface SubscriptionDetail extends Subscription {
   periods: PeriodView[];
-  priceChanges: { id: string; fromAmount: number; toAmount: number; onDate: string; applied: boolean; kind: 'detected' | 'manual' }[];
   attachments: Attachment[];
 }
 export interface Tx {

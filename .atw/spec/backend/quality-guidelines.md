@@ -46,7 +46,7 @@
 | 登录限流按 IP 与用户名，代理后按 X-Forwarded-For；不读其他客户端可伪造的头 | test | `tests/http.test.ts`「连续登录失败」「同一 IP 换着用户名」 | 评审发现（P1） | — |
 | 汇率请求只含币种与日期，不含账本数据 | test | `tests/jobs.test.ts`「汇率拉取」 | 12-06-billing-p1-core | — |
 | 所有 `/api` 请求体先限 64 KB，超出 413；导入与恢复按路径豁免（`server/http/app.ts` 的 `except` 名单），新增大上传接口必须加进豁免名单；登录先判 IP 限流再读请求体 | test | `tests/http.test.ts`「请求体大小上限」 | 跨模型复查（P1）工单 07 | — |
-| 需要换算却没有汇率时不记 0：自动记账推迟、确认草稿拒绝并说明缺哪种币种、金额变化不写；定时任务先拉汇率再核对 | test | `tests/review-fixes.test.ts`「没有汇率时不记 0 元」、`tests/jobs.test.ts`「同一轮里先拉汇率」 | 跨模型复查（P1）工单 02 | — |
+| 需要换算却没有汇率时不记 0：自动记账推迟、确认草稿拒绝并说明缺哪种币种；定时任务先拉汇率再跑每日处理 | test | `tests/review-fixes.test.ts`「没有汇率时不记 0 元」、`tests/jobs.test.ts`「同一轮里先拉汇率」 | 跨模型复查（P1）工单 02 | — |
 | 返回 `ok:false` 的拒绝不回滚事务：会被拒绝的检查放在任何写入之前 | test | `tests/review-fixes.test.ts`「缺汇率被拒绝的确认不留下任何写入」「批量确认里缺汇率的一条只留在草稿箱」 | 整任务审查（P1 修复） | — |
 | 新增引用列或日期列时同步 `REF_KEYS`/`DATE_COLUMNS` | Docs only | `database-guidelines.md`「恢复导出数据」 | 整任务审查判断项（P1 修复） | — |
 | 删除分类：交易、订阅、规则在用且未给目标时返回计数（409）不改任何数据；给目标时一个事务内迁移交易、订阅、商户默认分类、规则、待确认草稿后删除，迁移不改版本号；跨收支类型、自己或自己的子分类作目标被拒；有子分类的大类不能删（422）；迁移删除后导出的备份能恢复 | test | `tests/categories.test.ts`（:104–:195，含 :144 撤销导入、:162 提议不冲突）、`tests/review-fixes.test.ts`「删除分类」 | 12-06-billing-p1-defects 工单 01；12-06-billing-p2-reports 工单 05 改为迁移再删（用户 2026-12-06 定迁移不升版本号） | — |
@@ -54,7 +54,6 @@
 | 批量操作里单条记录的新拒绝条件做成阻止项（或 `ok:false`），不能抛 `RuleError` 让整批回滚：草稿分类不合法是阻止项 `categoryInvalid`，批量确认跳过它、计入「有问题」，单条确认仍 422 带 field | test | `tests/categories.test.ts:378`；实现 `server/domain/drafts.ts:12`、`server/services/ledger.ts` 的 `draftBlockers` | 12-06-billing-p2-reports 工单 12 审查 | — |
 | 新增指向分类的列时，同步 `deleteCategory` 的拒绝或清理 | Docs only | `database-guidelines.md`「恢复导出数据」；检查在 `server/services/ledger.ts:211`（`deleteCategory`） | 12-06-billing-p1-defects 工单 01 | — |
 | 导入时非消费流水（不计收支行里的信用卡还款、充值提现、余额宝 / 零钱通转入转出、理财买入赎回、自己账户之间互转）直接跳过，计入 `skippedNonConsumption`（预览、导入结果、批次记录），与交易关闭、已导入过、格式不对（批次记录 `skippedMalformed`）并列；整份都是非消费流水也能完成导入，0 条进草稿箱、留下批次记录；收 / 支为支出的转账（转给他人）仍按支出进草稿箱；认不出类型的不计收支行按支出进草稿箱并标需人工处理。记一笔只收支出、收入；AI 提交交易草稿只收支出、收入、退款，转账与余额调整给专门原因 | test | `server/domain/classify.test.ts`、`tests/ledger.test.ts`「信用卡还款、充值提现…」「记一笔只能是支出或收入…」、`tests/mcp.test.ts`「参数非法时整次拒绝…」 | 12-07-flow-and-subscriptions 工单 03 | — |
-| 「交易能否对上某期扣费」（支出、同一扣款账户、在匹配窗口内、命中关键词）只由 `fitsPeriod()` 判定；自动匹配、重新核对等调用方不再自己拼条件 | test | `server/domain/periods.test.ts`「一笔交易能否对上某期扣费」 | 工单 14（P1 验收） | — |
 | 后端新增拒绝条件或新前提（必填字段、状态限制）时，同一张工单里确认界面调用方能满足它，满足不了就一起改前端 | Docs only | 本文件「新增拒绝条件」；`guides/cross-layer-thinking-guide.md` 清单 | P1 复盘（编辑跨币种转账没有到账金额输入框） | — |
 | 账本的每个写操作都配逆操作或往返测试：改后读回、撤销后可重做、删后导出再恢复 | Docs only | 本文件「写操作要有往返测试」 | P1 复盘（外部复查的正确性缺陷多在逆路径） | — |
 | 不写空 catch | script | `floor_guard.py`（评审时） | 评审发现（P1） | — |
@@ -68,7 +67,7 @@
 
 原型场景只覆盖正向流程。新增或修改写操作（新建、修改、撤销、删除、导入、恢复）时，至少再写一条往返测试：
 
-- 修改后重新读取，派生数据（核对结果、统计）跟着变；
+- 修改后重新读取，派生数据（期的显示状态、统计）跟着变；
 - 撤销导入后，同一份文件能重新导入；
 - 删除任何记录后导出备份，再恢复这份备份能成功。
 

@@ -81,8 +81,13 @@ describe('月度趋势：空账本', () => {
   });
 });
 
+/**
+ * 工单 04 起导入的扣款不再拿去对订阅，「订阅」一栏只算到期自动记的那几笔：演示数据里只有建行卡上的房租（¥3,200，每月 18 日）打开了自动记账，
+ * 10、11 月各记一笔，9 月还没开始追踪，12 月 18 日还没到。其余各栏与改造前一致
+ */
+const SUBSCRIPTION_NOW: Record<string, number> = { '2026-09': 0, '2026-10': 320000, '2026-11': 320000, '2026-12': 0 };
 function withoutAdjustment(months: Record<string, { adjustment?: number; byCategory: { name: string; value: number }[] }>) {
-  return Object.fromEntries(Object.entries(months).map(([k, { adjustment: _a, ...m }]) => [k, m]));
+  return Object.fromEntries(Object.entries(months).map(([k, { adjustment: _a, ...m }]) => [k, { ...m, subscription: SUBSCRIPTION_NOW[k] }]));
 }
 
 describe('统计口径：交易只剩三种后，支出、收入、退款的月度收支与分类占比与迁移前一致', () => {

@@ -1,5 +1,5 @@
 // 账本服务：一个账本内的全部业务操作。领域规则来自 server/domain 的纯函数，这里负责持久化与编排。
-// 约定：每个修改操作都在一个 SQLite 事务里完成，并在结束前调用 settle()（生成扣费期、自动记账、自动匹配）。
+// 约定：每个修改操作都在一个 SQLite 事务里完成，并在结束前调用 settle()（生成扣费期、到期自动记账）。
 import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { alias, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
@@ -9,13 +9,13 @@ import { CURRENCIES, CURRENCY_CODES, convertFromBase, convertToBase, formatMoney
 import type { DB } from '../db/index.ts';
 import {
   accounts, attachments, categories, categoryRules, drafts, fxOverrides, fxRates, importBatches, ledgers, merchantAliases, merchantMerges, merchants, payMethodMaps,
-  priceChanges, reminders, subscriptionPeriods, subscriptions, transactions, userSettings, isTheme, type AttachmentType, type MergeSnapshot, type Theme,
+  reminders, subscriptionPeriods, subscriptions, transactions, userSettings, isTheme, type AttachmentType, type MergeSnapshot, type Theme,
 } from '../db/schema.ts';
 import { classifyRow } from '../domain/classify.ts';
 import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cycle.ts';
 import { subscriptionCosts, type LatestRates, type SubCost } from '../domain/sub-cost.ts';
 import { blockers, isRefundOf, isSuspectedDuplicate } from '../domain/drafts.ts';
-import { exceedsTolerance, fitsPeriod, periodStatus } from '../domain/periods.ts';
+import { periodStatus } from '../domain/periods.ts';
 import { summarizeByCategory, summarizeByMonth, trendMonths, trendTotals, type CategoryShare, type StatItem } from '../domain/stats.ts';
 import type { Cycle, DraftFlags, DraftKind, Platform, RowSkip, StandardRow, TxKind, TxSource } from '../domain/types.ts';
 import { notFound, rule, RowsRuleError, RuleError, type Result, type RowError } from './errors.ts';
@@ -76,12 +76,10 @@ export interface SubscriptionInput {
   startDate: string;
   trialEnd?: string | null;
   trialAmount?: number;
-  keywords?: string[];
   categoryId?: string | null;
-  tolerancePct?: number;
-  earlyDays?: number;
-  lateDays?: number;
-  graceDays?: number;
+  /** 到期自动记一笔，默认打开 */
+  autoPost?: boolean;
+  /** 提前几天提醒，默认 3 */
   remindDays?: number;
   note?: string;
   trackFrom?: string;
@@ -104,7 +102,7 @@ export interface AiTxItem {
 }
 export interface AiSubItem {
   name?: string; amount?: number; currency?: string; accountId?: string; cycleUnit?: string; cycleEvery?: number; startDate?: string;
-  trialEnd?: string; categoryId?: string; note?: string;
+  trialEnd?: string; categoryId?: string; note?: string; autoPost?: boolean; remindDays?: number;
 }
 /** 同一次 AI 调用：幂等键与来源说明原样传入，在这里校验；tokenName 是令牌当前名称，存为快照 */
 export interface AiSubmitMeta { idempotencyKey: unknown; sourceNote: unknown; tokenName: string }
@@ -191,19 +189,21 @@ export interface MergeRecordView {
 
 const PICK_KEYS = ['date', 'amount', 'merchantName', 'categoryId', 'accountId', 'note'] as const;
 /** 订阅修改提议可改的字段（与订阅表列同名，前后对比按列取值） */
-const SUB_PICK_KEYS = ['name', 'amount', 'accountId', 'cycleUnit', 'cycleEvery', 'startDate', 'trialEnd', 'categoryId', 'note'] as const;
+const SUB_PICK_KEYS = ['name', 'amount', 'accountId', 'cycleUnit', 'cycleEvery', 'startDate', 'trialEnd', 'categoryId', 'note', 'autoPost', 'remindDays'] as const;
 const EDITABLE_TX = ['date', 'time', 'amount', 'merchantName', 'categoryId', 'note', 'accountId', 'originalAmount', 'originalCurrency'] as const;
 const HORIZON_DAYS = 90;
+/** 提前几天提醒的上限：只生成未来 90 天内的期 */
+const REMIND_DAYS_MAX = HORIZON_DAYS;
 /** 批量写入、删除汇率的单次上限 */
 const FX_BATCH_MAX = 366;
 /** 恢复时视为引用、需要改写的字段（表列与草稿负载、标记里的同名字段）；平台单号等普通字符串不在其中 */
 const REF_KEYS = new Set([
-  'id', 'accountId', 'batchId', 'categoryId', 'parentId', 'merchantId', 'draftId', 'resultId', 'subscriptionId', 'periodId',
+  'id', 'accountId', 'batchId', 'categoryId', 'parentId', 'merchantId', 'draftId', 'resultId', 'subscriptionId',
   'matchedTxId', 'refundOf', 'targetId', 'refundCandidate', 'suspectedDuplicateOf', 'transactionId',
 ]);
 const isRefKey = (k: string) => REF_KEYS.has(k);
 /** 只存 'YYYY-MM-DD' 的列 */
-const DATE_COLUMNS = new Set(['date', 'startDate', 'trackFrom', 'trialEnd', 'endsOn', 'due', 'onDate', 'learnedOn']);
+const DATE_COLUMNS = new Set(['date', 'startDate', 'trackFrom', 'trialEnd', 'endsOn', 'due', 'learnedOn']);
 /** 恢复数据逐列校验：必填、类型、整数金额、枚举取值、日期与币种 */
 function restoreValueOk(key: string, col: SQLiteColumn, v: unknown) {
   if (v === undefined) return !col.notNull || col.hasDefault;
@@ -224,7 +224,6 @@ function restoreValueOk(key: string, col: SQLiteColumn, v: unknown) {
     default: return false;
   }
 }
-const LINK_RANGE_DAYS = 20;
 const nowIso = () => new Date().toISOString();
 // 账单里付款方式为空的行（多为收入）：钱进了平台余额。这是账单格式的取值，不是界面文字
 const DEFAULT_PAY_METHOD: Record<Platform, string> = { alipay: '余额', wechat: '零钱' };
@@ -936,22 +935,22 @@ export class LedgerService {
     if (!partial || x.type !== undefined) if (!x.type || !(x.type in t.accountType)) rule(t.rule.selectAccount, 'type');
     if (!partial || x.currency !== undefined) if (!isCurrency(x.currency)) rule(t.rule.invalidCurrency, 'currency');
   }
-  addAccount(input: { name: string; type: AccountType; currency: Currency; last4?: string | null; noBillImport?: boolean }): Result<AccountRow> {
+  addAccount(input: { name: string; type: AccountType; currency: Currency; last4?: string | null }): Result<AccountRow> {
     this.validateAccountInput(input, false);
     const row = this.db.insert(accounts).values({
       id: randomUUID(), ledgerId: this.ledgerId, name: input.name.trim(), type: input.type, currency: input.currency,
-      last4: input.last4 || null, noBillImport: !!input.noBillImport, sort: Date.now() % 1e9,
+      last4: input.last4 || null, sort: Date.now() % 1e9,
     }).returning().get();
     return { ok: true, message: t.result.accountAdded(row.name), data: row };
   }
-  updateAccount(id: string, changes: Partial<{ name: string; type: AccountType; currency: Currency; last4: string | null; noBillImport: boolean }>, expectedVersion?: number): Result<AccountRow> {
+  updateAccount(id: string, changes: Partial<{ name: string; type: AccountType; currency: Currency; last4: string | null }>, expectedVersion?: number): Result<AccountRow> {
     return this.atomic(() => {
       const a = this.account(id) ?? notFound(t.rule.accountNotFound);
       assertVersion(a.version, expectedVersion);
       this.validateAccountInput(changes, true);
       // 只接受可编辑字段，其余（如 ledgerId、已删除的余额相关字段）一律忽略
       const set: Partial<AccountRow> = {};
-      for (const k of ['name', 'type', 'last4', 'noBillImport'] as const) if (changes[k] !== undefined) (set as Record<string, unknown>)[k] = changes[k];
+      for (const k of ['name', 'type', 'last4'] as const) if (changes[k] !== undefined) (set as Record<string, unknown>)[k] = changes[k];
       const row = this.db.update(accounts).set({ ...set, name: changes.name?.trim() ?? a.name, version: a.version + 1 }).where(eq(accounts.id, id)).returning().get();
       this.settle();
       return { ok: true, message: t.result.accountSaved(row.name), data: row };
@@ -1025,8 +1024,8 @@ export class LedgerService {
         set.merchantId = m?.id ?? null;
         set.merchantName = m?.name ?? set.merchantName.trim();
       }
+      // 自动记的那一笔被修改：保留与那一期的关联，这一期仍显示已记账
       const row = this.db.update(transactions).set({ ...set, version: tx.version + 1, updatedAt: nowIso() }).where(eq(transactions.id, id)).returning().get();
-      this.recheckMatched(row);
       this.settle();
       return { ok: true, message: t.result.edited(row.merchantName || t.kind[row.kind], row.version), data: row };
     });
@@ -1049,16 +1048,9 @@ export class LedgerService {
       return { ok: true, message: t.result.autoPostUndone };
     });
   }
-  /** 扣费期恢复为未对上，并丢弃由这次对上产生、尚未应用的价格变化 */
-  private unmatchPeriod(p: PeriodRow, extra: Partial<PeriodRow> = {}) {
-    this.db.update(subscriptionPeriods).set({ state: 'scheduled', matchedTxId: null, actual: null, matchedBy: null, ...extra }).where(eq(subscriptionPeriods.id, p.id)).run();
-    this.db.delete(priceChanges).where(and(eq(priceChanges.periodId, p.id), eq(priceChanges.applied, false))).run();
-  }
-  /** 删除交易：关联的扣费期恢复为未对上；自动记账被撤销的期不再自动记账。交易的附件由外键级联一并删除 */
+  /** 删除交易：记着这一笔的那一期转为已跳过，之后不再补记。交易的附件由外键级联一并删除 */
   private removeTx(id: string) {
-    for (const p of this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.matchedTxId, id))).all()) {
-      this.unmatchPeriod(p, { autoPostDismissed: p.matchedBy === 'auto-post' || p.autoPostDismissed });
-    }
+    this.db.update(subscriptionPeriods).set({ state: 'skipped', matchedTxId: null }).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.matchedTxId, id))).run();
     this.db.update(transactions).set({ refundOf: null }).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.refundOf, id))).run();
     this.db.delete(transactions).where(and(eq(transactions.id, id), eq(transactions.ledgerId, this.ledgerId))).run();
   }
@@ -1644,6 +1636,7 @@ export class LedgerService {
         name: x.name?.trim() ?? '', amount: this.aiAmount(x.amount, currency), currency, accountId: acc.id,
         cycle: { unit: x.cycleUnit as Cycle['unit'], every: x.cycleEvery ?? 1 }, startDate: x.startDate!,
         ...(x.trialEnd !== undefined ? { trialEnd: x.trialEnd } : {}), categoryId: x.categoryId ?? null, note: x.note?.trim() ?? '',
+        ...(x.autoPost !== undefined ? { autoPost: x.autoPost } : {}), ...(x.remindDays !== undefined ? { remindDays: x.remindDays } : {}),
       };
       // 与网页新建订阅同一套校验（名称、周期、分类须为支出类等）
       this.validateSub(sub, false);
@@ -1895,7 +1888,7 @@ export class LedgerService {
       return { ok: true, message: t.result.proposalDeleted(tx.merchantName, t.date.md(tx.date)) };
     }
     const after = Object.fromEntries(Object.entries(p.after ?? {}).filter(([k]) => (PICK_KEYS as readonly string[]).includes(k)));
-    // 与直接修改同一套校验与写入（含重新核对）；不合法时抛错，整个确认回滚，提议留在草稿箱
+    // 与直接修改同一套校验与写入；不合法时抛错，整个确认回滚，提议留在草稿箱
     const row = this.editTransaction(tx.id, after, tx.version).data!;
     return { ok: true, message: t.result.proposalModified(row.merchantName, t.date.md(row.date), row.version) };
   }
@@ -1950,17 +1943,17 @@ export class LedgerService {
     if (need('startDate') && !isIsoDate(x.startDate)) rule(t.rule.invalidDate, 'startDate');
     if (x.trialEnd && !isIsoDate(x.trialEnd)) rule(t.rule.invalidDate, 'trialEnd');
     if (x.trialAmount != null && !(Number.isInteger(x.trialAmount) && x.trialAmount >= 0)) rule(t.rule.trialAmountInvalid, 'trialAmount');
+    if (x.autoPost !== undefined && typeof x.autoPost !== 'boolean') rule(t.rule.autoPostInvalid, 'autoPost');
+    if (x.remindDays !== undefined && !(Number.isInteger(x.remindDays) && x.remindDays >= 0 && x.remindDays <= REMIND_DAYS_MAX)) rule(t.rule.remindDaysInvalid(REMIND_DAYS_MAX), 'remindDays');
   }
   private createSubscription(x: SubscriptionInput): SubRow {
     this.validateSub(x, false);
-    // 首次扣费日在 40 天内的从首次扣费日开始核对，更早的从今天开始，避免补出大量历史「漏扣」
+    // 首次扣费日在 40 天内的从首次扣费日开始生成，更早的从今天开始，避免补出大量历史期数与自动记账
     const trackFrom = x.trackFrom ?? (x.startDate >= addDays(this.today, -40) ? x.startDate : this.today);
     return this.db.insert(subscriptions).values({
       id: randomUUID(), ledgerId: this.ledgerId, name: x.name.trim(), icon: x.icon ?? '', amount: x.amount, currency: x.currency, accountId: x.accountId,
       cycleUnit: x.cycle.unit, cycleEvery: x.cycle.every, startDate: x.startDate, anchorDay: dayOfMonth(x.startDate), trackFrom,
-      trialEnd: x.trialEnd || null, trialAmount: x.trialAmount ?? 0, keywords: x.keywords?.filter((k) => k.trim()).length ? x.keywords : [x.name.trim()],
-      categoryId: x.categoryId ?? null, tolerancePct: x.tolerancePct ?? 7.5, earlyDays: x.earlyDays ?? 2, lateDays: x.lateDays ?? 7, graceDays: x.graceDays ?? 3,
-      remindDays: x.remindDays ?? 1, note: x.note ?? '',
+      trialEnd: x.trialEnd || null, trialAmount: x.trialAmount ?? 0, categoryId: x.categoryId ?? null, autoPost: x.autoPost ?? true, remindDays: x.remindDays ?? 3, note: x.note ?? '',
     }).returning().get();
   }
   addSubscription(x: SubscriptionInput): Result<SubRow> {
@@ -1976,17 +1969,13 @@ export class LedgerService {
       assertVersion(s.version, expectedVersion);
       this.validateSub(x, true, s);
       const set: Partial<SubRow> = {};
-      for (const k of ['name', 'icon', 'amount', 'currency', 'accountId', 'startDate', 'trialEnd', 'trialAmount', 'categoryId', 'tolerancePct', 'earlyDays', 'lateDays', 'graceDays', 'remindDays', 'note'] as const) {
+      for (const k of ['name', 'icon', 'amount', 'currency', 'accountId', 'startDate', 'trialEnd', 'trialAmount', 'categoryId', 'autoPost', 'remindDays', 'note'] as const) {
         if (x[k] !== undefined) (set as Record<string, unknown>)[k] = x[k];
       }
-      if (x.keywords) set.keywords = x.keywords.filter((k) => k.trim());
       if (x.cycle) Object.assign(set, { cycleUnit: x.cycle.unit, cycleEvery: x.cycle.every });
       if (x.startDate) set.anchorDay = dayOfMonth(x.startDate);
       const scheduleChanged = !!(x.cycle || x.startDate || x.trialEnd !== undefined || x.currency);
       const row = this.db.update(subscriptions).set({ ...set, version: s.version + 1 }).where(eq(subscriptions.id, id)).returning().get();
-      if (x.amount !== undefined && x.amount !== s.amount) {
-        this.db.insert(priceChanges).values({ id: randomUUID(), ledgerId: this.ledgerId, subscriptionId: id, fromAmount: s.amount, toAmount: x.amount, onDate: this.today, applied: true, kind: 'manual' }).run();
-      }
       const future = and(eq(subscriptionPeriods.subscriptionId, id), eq(subscriptionPeriods.state, 'scheduled'), gte(subscriptionPeriods.due, this.today));
       if (scheduleChanged) this.db.delete(subscriptionPeriods).where(future).run();
       else if (x.amount !== undefined) this.db.update(subscriptionPeriods).set({ expected: x.amount }).where(and(future, eq(subscriptionPeriods.trial, false))).run();
@@ -2032,81 +2021,7 @@ export class LedgerService {
       return { ok: true, message: t.result.done };
     });
   }
-  linkCandidates(periodId: string) {
-    const p = this.period(periodId) ?? notFound(t.rule.periodNotFound);
-    const s = this.sub(p.subscriptionId)!;
-    const used = this.db.select({ id: subscriptionPeriods.matchedTxId }).from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), sql`${subscriptionPeriods.matchedTxId} is not null`)).all().map((x) => x.id);
-    const rows = this.db.select().from(transactions).where(and(
-      eq(transactions.ledgerId, this.ledgerId), eq(transactions.kind, 'expense'), eq(transactions.accountId, s.accountId),
-      gte(transactions.date, addDays(p.due, -LINK_RANGE_DAYS)), lte(transactions.date, addDays(p.due, LINK_RANGE_DAYS)),
-    )).all().filter((x) => !used.includes(x.id));
-    rows.sort((a, b) => Math.abs(diffDays(a.date, p.due)) - Math.abs(diffDays(b.date, p.due)));
-    return this.decorateTx(rows);
-  }
-  linkPeriod(periodId: string, txId: string): Result {
-    return this.atomic(() => {
-      const p = this.period(periodId) ?? notFound(t.rule.periodNotFound);
-      if (p.state === 'paid') rule(t.rule.onlyUnmatchedLink);
-      const tx = this.getTransaction(txId) ?? notFound(t.rule.txNotFound);
-      if (tx.kind !== 'expense') rule(t.rule.linkNeedsExpense);
-      if (this.db.select().from(subscriptionPeriods).where(eq(subscriptionPeriods.matchedTxId, tx.id)).get()) rule(t.rule.txAlreadyLinked);
-      this.matchPeriod(p, tx, 'manual');
-      return { ok: true, message: t.result.linked(this.sub(p.subscriptionId)!.name, t.date.md(p.due), tx.merchantName, formatMoney(tx.amount, tx.currency)) };
-    });
-  }
-  unlinkPeriod(periodId: string): Result {
-    return this.atomic(() => {
-      const p = this.period(periodId) ?? notFound(t.rule.periodNotFound);
-      if (p.matchedBy === 'auto-post' && p.matchedTxId) {
-        this.removeTx(p.matchedTxId);
-      } else {
-        this.unmatchPeriod(p);
-      }
-      return { ok: true, message: t.result.done };
-    });
-  }
-  updatePriceFromActual(subscriptionId: string, expectedVersion?: number): Result {
-    return this.atomic(() => {
-      const s = this.sub(subscriptionId) ?? notFound(t.rule.subscriptionNotFound);
-      assertVersion(s.version, expectedVersion);
-      const pc = this.db.select().from(priceChanges).where(and(eq(priceChanges.subscriptionId, s.id), eq(priceChanges.applied, false))).orderBy(desc(priceChanges.onDate)).get() ?? rule(t.rule.noPriceChange);
-      if (s.currency !== 'CNY') rule(t.rule.foreignPriceManual);
-      this.db.update(subscriptions).set({ amount: pc.toAmount, version: s.version + 1 }).where(eq(subscriptions.id, s.id)).run();
-      this.db.update(priceChanges).set({ applied: true }).where(eq(priceChanges.id, pc.id)).run();
-      this.db.update(subscriptionPeriods).set({ expected: pc.toAmount })
-        .where(and(eq(subscriptionPeriods.subscriptionId, s.id), eq(subscriptionPeriods.state, 'scheduled'), gte(subscriptionPeriods.due, this.today), eq(subscriptionPeriods.trial, false))).run();
-      return { ok: true, message: t.result.priceUpdated(s.name, formatMoney(s.amount), formatMoney(pc.toAmount)) };
-    });
-  }
-  private matchPeriod(p: PeriodRow, tx: TxRow, by: 'auto' | 'manual' | 'auto-post') {
-    this.db.update(subscriptionPeriods).set({ state: 'paid', matchedTxId: tx.id, actual: tx.amount, matchedBy: by }).where(eq(subscriptionPeriods.id, p.id)).run();
-    const s = this.sub(p.subscriptionId)!;
-    const exp = this.convertToCNY(p.expected, p.currency, p.due);
-    const act = this.convertToCNY(tx.amount, tx.currency, tx.date);
-    // 任一边没汇率就没法比较，不按 0 元记金额变化
-    if (exp.missing || act.missing) return;
-    if (exceedsTolerance(exp.value, act.value, s.tolerancePct)) {
-      this.db.insert(priceChanges).values({ id: randomUUID(), ledgerId: this.ledgerId, subscriptionId: s.id, periodId: p.id, fromAmount: exp.value, toAmount: act.value, onDate: tx.date, applied: false }).run();
-    }
-  }
-
-  /** 已对上的交易被修改后重算核对：自动匹配不再符合条件的撤销（交给 settle 重新匹配），其余按新金额重判金额变化 */
-  private recheckMatched(tx: TxRow) {
-    for (const p of this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.matchedTxId, tx.id))).all()) {
-      this.db.delete(priceChanges).where(and(eq(priceChanges.periodId, p.id), eq(priceChanges.applied, false))).run();
-      const s = this.sub(p.subscriptionId)!;
-      if (p.matchedBy === 'auto' && !fitsPeriod(tx, p.due, s)) {
-        this.unmatchPeriod(p);
-        continue;
-      }
-      // 已应用过的金额变化（订阅价格已按它更新）保留，不再重复生成提议
-      const applied = this.db.select().from(priceChanges).where(and(eq(priceChanges.periodId, p.id), eq(priceChanges.applied, true))).get();
-      if (applied) this.db.update(subscriptionPeriods).set({ actual: tx.amount }).where(eq(subscriptionPeriods.id, p.id)).run();
-      else this.matchPeriod(p, tx, p.matchedBy ?? 'auto');
-    }
-  }
-
-  /** 生成各期扣费、对「无账单导入」账户自动记账、自动匹配交易 */
+  /** 生成各期扣费；打开自动记账的订阅，已到期、未跳过的期记一笔支出 */
   settle() {
     const today = this.today;
     const horizon = addDays(today, HORIZON_DAYS);
@@ -2124,54 +2039,36 @@ export class LedgerService {
     }
     const subMap = new Map(subs.map((s) => [s.id, s]));
     const accs = this.accountMap();
-    // 无账单导入账户：到期当天自动记账
-    const duePeriods = this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.state, 'scheduled'), lte(subscriptionPeriods.due, today), eq(subscriptionPeriods.autoPostDismissed, false))).all();
+    const duePeriods = this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.state, 'scheduled'), lte(subscriptionPeriods.due, today))).all();
     for (const p of duePeriods) {
       const s = subMap.get(p.subscriptionId);
       const acc = s && accs.get(s.accountId);
-      if (!s || !acc?.noBillImport || acc.archived) continue;
+      if (!s?.autoPost || !acc || acc.archived) continue;
       const c = this.convertBetween(p.expected, p.currency, acc.currency, p.due);
-      if ('missing' in c) continue; // 没汇率：这期保持未对上，等有汇率的那次每日核对再记
+      if ('missing' in c) continue; // 没汇率：这期先不记，等有汇率的那次每日处理再记
       const amount = c.value;
       const tx = this.db.insert(transactions).values({
         id: randomUUID(), ledgerId: this.ledgerId, kind: 'expense', date: p.due, amount, currency: acc.currency, accountId: acc.id, merchantName: s.name, categoryId: s.categoryId,
         note: t.autoPostNote, source: 'subscription-auto', originalAmount: p.currency !== acc.currency ? p.expected : null, originalCurrency: p.currency !== acc.currency ? p.currency : null,
       }).returning().get();
-      this.matchPeriod(p, tx, 'auto-post');
+      this.db.update(subscriptionPeriods).set({ state: 'paid', matchedTxId: tx.id }).where(eq(subscriptionPeriods.id, p.id)).run();
       this.remind('auto-posted', `auto-post:${p.id}`, t.reminder.autoPosted(s.name, formatMoney(tx.amount, tx.currency)), `/subscriptions/${s.id}`, 'success');
-    }
-    // 自动匹配：按扣费日从早到晚，挑日期窗口内最接近、关键词命中的未关联支出
-    const open = this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.state, 'scheduled'), lte(subscriptionPeriods.due, addDays(today, 31)))).orderBy(asc(subscriptionPeriods.due)).all();
-    if (!open.length) return;
-    const used = new Set(this.db.select({ id: subscriptionPeriods.matchedTxId }).from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), sql`${subscriptionPeriods.matchedTxId} is not null`)).all().map((x) => x.id));
-    const minFrom = addDays(open[0].due, -31);
-    const txs = this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.kind, 'expense'), gte(transactions.date, minFrom))).all();
-    for (const p of open) {
-      const s = subMap.get(p.subscriptionId);
-      if (!s) continue;
-      const cands = txs.filter((x) => !used.has(x.id) && fitsPeriod(x, p.due, s));
-      if (!cands.length) continue;
-      cands.sort((a, b) => Math.abs(diffDays(a.date, p.due)) - Math.abs(diffDays(b.date, p.due)));
-      this.matchPeriod(p, cands[0], 'auto');
-      used.add(cands[0].id);
     }
   }
 
-  private periodView(p: PeriodRow, s: SubRow, accs: Map<string, AccountRow>, pcs: Map<string, { fromAmount: number; toAmount: number; applied: boolean; id: string }>) {
+  private periodView(p: PeriodRow, s: SubRow, accs: Map<string, AccountRow>) {
     const exp = this.convertToCNY(p.expected, p.currency, p.due);
-    const pc = pcs.get(p.id) ?? null;
-    const st = periodStatus(p, this.subRule(s), this.today, pc ? { from: pc.fromAmount, to: pc.toAmount } : null);
+    const st = periodStatus(p, this.subRule(s), this.today);
     return {
       ...p, ...st, subscriptionId: s.id, name: s.name, icon: s.icon, accountName: accs.get(s.accountId)?.name ?? t.unmappedAccount, expectedCNY: exp.value, fxFallback: exp.fallback,
-      priceChange: pc, dateLabel: t.date.md(p.due),
+      dateLabel: t.date.md(p.due),
     };
   }
   private periodViews(where: SQL | undefined, order: 'asc' | 'desc') {
     const rows = this.db.select({ p: subscriptionPeriods, s: subscriptions }).from(subscriptionPeriods).innerJoin(subscriptions, eq(subscriptions.id, subscriptionPeriods.subscriptionId))
       .where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), where)).orderBy(order === 'asc' ? asc(subscriptionPeriods.due) : desc(subscriptionPeriods.due)).all();
     const accs = this.accountMap();
-    const pcs = new Map(this.db.select().from(priceChanges).where(and(eq(priceChanges.ledgerId, this.ledgerId), sql`${priceChanges.periodId} is not null`)).all().map((x) => [x.periodId!, x]));
-    return rows.map(({ p, s }) => this.periodView(p, s, accs, pcs));
+    return rows.map(({ p, s }) => this.periodView(p, s, accs));
   }
   upcoming(days = 30) {
     return this.periodViews(and(eq(subscriptionPeriods.state, 'scheduled'), gte(subscriptionPeriods.due, this.today), lte(subscriptionPeriods.due, addDays(this.today, days))), 'asc');
@@ -2182,10 +2079,9 @@ export class LedgerService {
   recentChecks(days = 40) {
     return this.periodViews(and(ne(subscriptionPeriods.state, 'trial'), sql`${subscriptionPeriods.due} < ${this.today}`, gte(subscriptionPeriods.due, addDays(this.today, -days))), 'desc');
   }
-  /** 需要处理：宽限期、可能漏扣、未处理的金额变化、7 天内试用转正 */
+  /** 需要处理：7 天内试用转正 */
   attention() {
-    const out = this.recentChecks(60).filter((v) => v.status === 'grace' || v.status === 'missed' || (v.status === 'changed' && !v.priceChange?.applied));
-    return out.concat(this.upcoming(7).filter((v) => v.convertsFromTrial));
+    return this.upcoming(7).filter((v) => v.convertsFromTrial);
   }
   listSubscriptions(opts: { includeCancelled?: boolean } = {}) {
     const subs = this.db.select().from(subscriptions).where(and(eq(subscriptions.ledgerId, this.ledgerId), opts.includeCancelled ? undefined : ne(subscriptions.status, 'cancelled'))).orderBy(asc(subscriptions.createdAt), sql`rowid`).all();
@@ -2216,17 +2112,14 @@ export class LedgerService {
     }));
     return { asOf: this.today, ...subscriptionCosts(input, rates, this.today) };
   }
-  /** 某订阅的各期及核对状态（新到旧），与订阅详情页同一口径 */
+  /** 某订阅的各期及显示状态（新到旧），与订阅详情页同一口径 */
   subscriptionPeriodViews(id: string) {
     return this.periodViews(eq(subscriptionPeriods.subscriptionId, id), 'desc');
   }
   subscriptionDetail(id: string) {
     const x = this.listSubscriptions({ includeCancelled: true }).find((s) => s.id === id);
     if (!x) return null;
-    return {
-      ...x, periods: this.subscriptionPeriodViews(id), attachments: this.attachmentsBy('subscriptionId', [id]).get(id) ?? [],
-      priceChanges: this.db.select().from(priceChanges).where(and(eq(priceChanges.ledgerId, this.ledgerId), eq(priceChanges.subscriptionId, id))).orderBy(desc(priceChanges.onDate), desc(priceChanges.createdAt)).all(),
-    };
+    return { ...x, periods: this.subscriptionPeriodViews(id), attachments: this.attachmentsBy('subscriptionId', [id]).get(id) ?? [] };
   }
 
   // ───────────────────────── 统计 ─────────────────────────
@@ -2289,13 +2182,6 @@ export class LedgerService {
       }
       if (v.convertsFromTrial) this.remind('trial', `trial:${v.id}`, t.reminder.trial(s.name, t.date.md(v.due)), `/subscriptions/${v.subscriptionId}`, 'warning');
     }
-    for (const v of this.recentChecks(60)) {
-      if (v.status === 'grace') this.remind('grace', `grace:${v.id}`, t.reminder.grace(v.name, t.date.md(v.due)), `/subscriptions/${v.subscriptionId}`, 'warning');
-      if (v.status === 'missed') this.remind('missed', `missed:${v.id}`, t.reminder.missed(v.name, t.date.md(v.due)), `/subscriptions/${v.subscriptionId}`, 'danger');
-      if (v.status === 'changed' && v.priceChange && !v.priceChange.applied) {
-        this.remind('price-change', `price:${v.priceChange.id}`, t.reminder.priceChange(v.name, formatMoney(v.priceChange.fromAmount), formatMoney(v.priceChange.toAmount)), `/subscriptions/${v.subscriptionId}`, 'warning');
-      }
-    }
   }
   runDaily() {
     this.atomic(() => {
@@ -2315,7 +2201,7 @@ export class LedgerService {
 
   // ───────────────────────── 导出与恢复 ─────────────────────────
   private static readonly EXPORT_TABLES = {
-    accounts, categories, merchants, merchantAliases, categoryRules, payMethodMaps, importBatches, transactions, drafts, subscriptions, subscriptionPeriods, priceChanges, fxOverrides,
+    accounts, categories, merchants, merchantAliases, categoryRules, payMethodMaps, importBatches, transactions, drafts, subscriptions, subscriptionPeriods, fxOverrides,
     // 附件放最后：恢复时按这个顺序写入，它引用的草稿、交易、订阅已经在库里
     attachments,
   } as const;

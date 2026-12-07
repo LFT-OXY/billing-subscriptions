@@ -33,8 +33,13 @@ function row(o: Partial<StandardRow> & { amount: number; counterparty: string })
   return { line: seq, time: '2026-12-03 10:00:00', direction: '支出', goods: '', payMethod: '余额', status: '交易成功', platformTxId: `T${seq}`, merchantOrderId: `M${seq}`, txType: '', note: '', raw: { 原文: `第 ${seq} 行` }, ...o };
 }
 
-/** 来源记录的全部字段：名称、类型、币种、卡号后四位、归档，加上标识、排序、版本等内部字段（无账单导入由工单 04 删除） */
-const SOURCE_KEYS = ['id', 'ledgerId', 'name', 'type', 'currency', 'last4', 'noBillImport', 'archived', 'sort', 'version', 'createdAt'];
+/** 来源记录的全部字段：名称、类型、币种、卡号后四位、归档，加上标识、排序、版本等内部字段 */
+const SOURCE_KEYS = ['id', 'ledgerId', 'name', 'type', 'currency', 'last4', 'archived', 'sort', 'version', 'createdAt'];
+/** 订阅记录的全部字段：没有匹配关键词、金额容差、提前 / 延后 / 宽限天数 */
+const SUB_KEYS = [
+  'id', 'ledgerId', 'name', 'icon', 'amount', 'currency', 'accountId', 'cycleUnit', 'cycleEvery', 'startDate', 'anchorDay', 'trackFrom', 'trialEnd', 'trialAmount',
+  'status', 'endsOn', 'categoryId', 'autoPost', 'remindDays', 'note', 'version', 'createdAt',
+];
 
 describe('账户与记账', () => {
   it('来源只有名称、类型、币种、卡号后四位和归档，不带余额、期初、校准、还款日', () => {
@@ -278,7 +283,7 @@ describe('草稿箱', () => {
   });
 });
 
-describe('订阅与核对', () => {
+describe('订阅提醒清单', () => {
   it('表单错误指出字段', () => {
     const env = createTestEnv();
     const a = basicAccounts(env);
@@ -307,31 +312,107 @@ describe('订阅与核对', () => {
     expect(env.ledger.upcomingTotal(30)).toBe(up.reduce((n, v) => n + v.expectedCNY, 0));
     expect(up.length).toBeGreaterThan(6);
   });
-  it('手动关联：候选为该账户扣费日前后 20 天的未关联支出；关联后已手动关联', () => {
-    const env = createSeedEnv();
-    const L = env.ledger;
-    const baidu = env.subs.find((s) => s.name.startsWith('百度网盘'))!;
-    const p = L.subscriptionDetail(baidu.id)!.periods.find((x) => x.due === '2026-12-03')!;
-    L.addTransaction({ kind: 'expense', amount: 3000, accountId: env.acc.alipay, merchantName: '网盘会员', date: '2026-12-04' });
-    const cands = L.linkCandidates(p.id);
-    expect(cands.some((t) => t.merchantName === '网盘会员')).toBe(true);
-    expect(cands.every((t) => t.accountId === env.acc.alipay && t.kind === 'expense')).toBe(true);
-    const t = cands.find((x) => x.merchantName === '网盘会员')!;
-    expect(L.linkPeriod(p.id, t.id).message).toBe('已手动关联：百度网盘 SVIP 12月3日 ↔ 网盘会员 ¥30.00');
-    expect(L.subscriptionDetail(baidu.id)!.periods.find((x) => x.due === '2026-12-03')!.label).toBe('已手动关联');
+  it('新建订阅默认到期自动记一笔、提前 3 天提醒；只接受保留字段，匹配关键词、容差、提前 / 延后 / 宽限天数被忽略', () => {
+    const env = createTestEnv();
+    const a = basicAccounts(env);
+    const extra = { keywords: ['icloud'], tolerancePct: 10, earlyDays: 1, lateDays: 5, graceDays: 2 };
+    const added = env.ledger.addSubscription({ name: 'iCloud', amount: 2100, currency: 'CNY', accountId: a.card, startDate: '2026-12-20', cycle: { unit: 'month', every: 1 }, ...extra } as never);
+    expect(added.data).toMatchObject({ autoPost: true, remindDays: 3 });
+    expect(Object.keys(added.data!).sort()).toEqual([...SUB_KEYS].sort());
+    const edited = env.ledger.updateSubscription(added.data!.id, { autoPost: false, remindDays: 0, ...extra } as never, added.data!.version);
+    expect(edited.data).toMatchObject({ autoPost: false, remindDays: 0 });
+    expect(Object.keys(edited.data!).sort()).toEqual([...SUB_KEYS].sort());
+    expect(ruleOf(() => env.ledger.updateSubscription(added.data!.id, { remindDays: -1 }))).toMatchObject({ field: 'remindDays' });
+    expect(ruleOf(() => env.ledger.updateSubscription(added.data!.id, { remindDays: 1.5 }))).toMatchObject({ field: 'remindDays' });
+    expect(ruleOf(() => env.ledger.updateSubscription(added.data!.id, { autoPost: 'yes' } as never))).toMatchObject({ field: 'autoPost' });
   });
-  it('无账单导入账户：到期当天自动记账并提醒一次；撤销后该期恢复为未对上，不再自动记账', () => {
-    const env = createSeedEnv();
+  it('打开自动记账：扣费日当天记一笔支出（外币按当天汇率记在来源上，分类取订阅分类），这一期显示已记账并提醒一次', () => {
+    const env = createTestEnv('2026-12-04');
+    const a = basicAccounts(env);
     const L = env.ledger;
-    env.clock.set('2026-12-18');
+    env.setRate('USD', '2026-12-05', 7.2);
+    const cat = L.categoryIdByKey('digital-cloud')!;
+    const sub = L.addSubscription({ name: 'ChatGPT Plus', amount: 2000, currency: 'USD', accountId: a.card, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 }, categoryId: cat }).data!;
+    const period = () => L.subscriptionPeriodViews(sub.id).find((p) => p.due === '2026-12-05')!;
+    expect(period()).toMatchObject({ status: 'upcoming', label: '明天扣费' });
+    expect(L.listTransactions({})).toEqual([]);
+    env.clock.set('2026-12-05');
     L.runDaily();
-    const rent = env.subs.find((s) => s.name === '房租')!;
-    const p = L.subscriptionDetail(rent.id)!.periods.find((x) => x.due === '2026-12-18')!;
-    expect(p.label).toBe('已自动记账');
-    expect(L.listReminders().filter((r) => r.kind === 'auto-posted').map((r) => r.title)).toContain('房租 已自动记账 ¥3,200.00');
-    expect(L.undoAutoPost(p.matchedTxId!).message).toBe('已撤销自动记账，这一期恢复为未对上');
+    const tx = L.listTransactions({}).find((x) => x.source === 'subscription-auto')!;
+    expect(tx).toMatchObject({ kind: 'expense', date: '2026-12-05', amount: 14400, currency: 'CNY', accountId: a.card, categoryId: cat, merchantName: 'ChatGPT Plus', originalAmount: 2000, originalCurrency: 'USD' });
+    expect(period()).toMatchObject({ status: 'paid', label: '已记账', tone: 'success', matchedTxId: tx.id });
     L.runDaily();
-    expect(L.subscriptionDetail(rent.id)!.periods.find((x) => x.due === '2026-12-18')!.label).toBe('今天扣费');
+    expect(L.listTransactions({}).filter((x) => x.source === 'subscription-auto')).toHaveLength(1);
+    expect(L.listReminders().filter((r) => r.kind === 'auto-posted').map((r) => r.title)).toEqual(['ChatGPT Plus 已自动记账 ¥144.00']);
+  });
+  it('关掉自动记账：到期只显示今天扣费、不记账，过了扣费日显示「已到期」；同来源同名的支出也不会被拿去对上', () => {
+    const env = createTestEnv('2026-12-05');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    const sub = L.addSubscription({ name: 'iCloud', amount: 2100, currency: 'CNY', accountId: a.card, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 }, autoPost: false }).data!;
+    expect(sub.autoPost).toBe(false);
+    const period = () => L.subscriptionPeriodViews(sub.id).find((p) => p.due === '2026-12-05')!;
+    L.runDaily();
+    expect(period()).toMatchObject({ status: 'due', label: '今天扣费' });
+    L.addTransaction({ kind: 'expense', amount: 2100, accountId: a.card, merchantName: 'iCloud', date: '2026-12-05' });
+    env.clock.set('2026-12-06');
+    L.runDaily();
+    expect(period()).toMatchObject({ status: 'expired', label: '已到期', tone: 'neutral', matchedTxId: null });
+    expect(L.listTransactions({}).filter((x) => x.source === 'subscription-auto')).toEqual([]);
+  });
+  it('自动记的那一笔被删除：这一期转为已跳过，之后不再补记；被修改：保留关联、显示已记账', () => {
+    const env = createTestEnv('2026-12-05');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    const rent = L.addSubscription({ name: '房租', amount: 320000, currency: 'CNY', accountId: a.cash, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } }).data!;
+    const gym = L.addSubscription({ name: '健身房', amount: 19900, currency: 'CNY', accountId: a.cash, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } }).data!;
+    const period = (id: string) => L.subscriptionPeriodViews(id).find((p) => p.due === '2026-12-05')!;
+    const rentTx = period(rent.id).matchedTxId!;
+    const gymTx = L.getTransaction(period(gym.id).matchedTxId!)!;
+    expect(L.deleteTransaction(rentTx).ok).toBe(true);
+    expect(period(rent.id)).toMatchObject({ state: 'skipped', status: 'skipped', label: '已跳过', matchedTxId: null });
+    L.runDaily();
+    expect(period(rent.id).state).toBe('skipped');
+    expect(L.listTransactions({ keyword: '房租' })).toEqual([]);
+    L.editTransaction(gymTx.id, { amount: 25000, note: '涨价了' }, gymTx.version);
+    L.runDaily();
+    expect(period(gym.id)).toMatchObject({ state: 'paid', label: '已记账', matchedTxId: gymTx.id });
+    expect(L.listTransactions({ keyword: '健身房' }).map((x) => x.amount)).toEqual([25000]);
+  });
+  it('撤销自动记账（交易详情里的按钮）：删掉那一笔，这一期转为已跳过', () => {
+    const env = createTestEnv('2026-12-05');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    const rent = L.addSubscription({ name: '房租', amount: 320000, currency: 'CNY', accountId: a.cash, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } }).data!;
+    const p = L.subscriptionPeriodViews(rent.id).find((x) => x.due === '2026-12-05')!;
+    expect(L.undoAutoPost(p.matchedTxId!).message).toBe('已撤销自动记账，这一期已跳过');
+    L.runDaily();
+    expect(L.subscriptionPeriodViews(rent.id).find((x) => x.due === '2026-12-05')).toMatchObject({ state: 'skipped', label: '已跳过' });
+  });
+  it('跳过某一期：到期不自动记账；撤销跳过后恢复为未到期', () => {
+    const env = createTestEnv('2026-12-01');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    const sub = L.addSubscription({ name: '健身房', amount: 19900, currency: 'CNY', accountId: a.cash, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } }).data!;
+    const period = () => L.subscriptionPeriodViews(sub.id).find((p) => p.due === '2026-12-05')!;
+    expect(L.skipPeriod(period().id).message).toBe('已跳过 健身房 12月5日 这一期');
+    env.clock.set('2026-12-05');
+    L.runDaily();
+    expect(period()).toMatchObject({ state: 'skipped', label: '已跳过' });
+    expect(L.listTransactions({})).toEqual([]);
+    env.clock.set('2026-12-02');
+    L.unskipPeriod(period().id);
+    expect(period()).toMatchObject({ state: 'scheduled', label: '3 天后' });
+  });
+  it('追踪起点：首次扣费日在 40 天内的从那天起生成（打开自动记账时补记这几期），更早的从今天起；只生成未来 90 天', () => {
+    const env = createTestEnv('2026-12-05');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    const recent = L.addSubscription({ name: '近期', amount: 1000, currency: 'CNY', accountId: a.cash, startDate: '2026-11-01', cycle: { unit: 'month', every: 1 } }).data!;
+    const old = L.addSubscription({ name: '很早', amount: 1000, currency: 'CNY', accountId: a.cash, startDate: '2025-01-10', cycle: { unit: 'month', every: 1 } }).data!;
+    expect(L.periodsOf(recent.id).map((p) => [p.due, p.state])).toEqual([['2026-11-01', 'paid'], ['2026-12-01', 'paid'], ['2027-01-01', 'scheduled'], ['2027-02-01', 'scheduled'], ['2027-03-01', 'scheduled']]);
+    expect(L.periodsOf(old.id).map((p) => p.due)).toEqual(['2026-12-10', '2027-01-10', '2027-02-10']);
+    expect(L.listTransactions({ keyword: '很早' })).toEqual([]);
   });
   it('试用转正前 7 天内出现在需要处理', () => {
     const env = createSeedEnv();
@@ -351,11 +432,6 @@ describe('订阅与核对', () => {
     L.setSubscriptionStatus(icloud.id, 'active');
     expect(L.subscriptionDetail(icloud.id)!.periods.find((p) => p.due === '2026-12-06')!.label).toBe('明天扣费');
   });
-  it('详情里能看到价格变化历史', () => {
-    const env = createSeedEnv();
-    const bili = env.subs.find((s) => s.name.startsWith('哔哩哔哩'))!;
-    expect(env.ledger.subscriptionDetail(bili.id)!.priceChanges).toEqual([expect.objectContaining({ fromAmount: 1500, toAmount: 2500, applied: false })]);
-  });
 });
 
 describe('汇率', () => {
@@ -371,17 +447,17 @@ describe('汇率', () => {
 });
 
 describe('提醒中心', () => {
-  it('包含明天扣费、试用转正、金额变化、宽限期/可能漏扣，不再有还款日与余额校准；每条有链接，可标为已读', () => {
+  it('包含明天扣费、试用转正，不再有金额变化、宽限期、可能漏扣、还款日与余额校准；每条有链接，可标为已读', () => {
     const env = createSeedEnv();
     const L = env.ledger;
-    L.runDaily(); // 12-05：明天扣费、宽限期、可能漏扣、金额变化
+    L.runDaily(); // 12-05：明天扣费
     env.clock.set('2026-12-08');
     L.runDaily();
     env.clock.set('2026-12-22');
     L.runDaily(); // Notion 12-28 试用转正前 7 天内
     const kinds = new Set(L.listReminders().map((r) => r.kind));
-    for (const k of ['due-tomorrow', 'trial', 'price-change', 'grace', 'missed']) expect(kinds).toContain(k);
-    for (const k of ['repayment', 'calibrate']) expect(kinds).not.toContain(k);
+    for (const k of ['due-tomorrow', 'trial']) expect(kinds).toContain(k);
+    for (const k of ['price-change', 'grace', 'missed', 'repayment', 'calibrate']) expect(kinds).not.toContain(k);
     const r = L.listReminders()[0];
     expect(r.link).toMatch(/^\//);
     L.markReminderRead(r.id);

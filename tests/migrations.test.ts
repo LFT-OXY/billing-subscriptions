@@ -55,8 +55,7 @@ describe('迁移：来源去掉余额相关列', () => {
     const db = openDatabase(file);
     const columns = (db.$client.prepare('PRAGMA table_info(accounts)').all() as { name: string }[]).map((c) => c.name);
     for (const c of ['opening_balance', 'opening_date', 'repayment_day', 'last_calibrated_on']) expect(columns).not.toContain(c);
-    // 无账单导入留给工单 04 的迁移
-    expect(columns).toEqual(expect.arrayContaining(['name', 'type', 'currency', 'last4', 'archived', 'no_bill_import']));
+    expect(columns).toEqual(expect.arrayContaining(['name', 'type', 'currency', 'last4', 'archived']));
     const L = new LedgerService(db, { ledgerId: 'L1', userId: 'u1', today: () => '2026-12-05' });
     const all = L.listAccounts({ includeArchived: true });
     expect(all.map((a) => a.name)).toEqual(['招行信用卡', '现金', '旧钱包']);
@@ -137,6 +136,72 @@ describe('迁移：交易只剩支出、收入、退款', () => {
     // 草稿：未处理的转账草稿丢弃，其余草稿不动
     expect(L.listDrafts('all').map((d) => d.id)).toEqual(['d-exp']);
     expect(() => L.confirmDraft('d-tr')).toThrow('这条草稿已经处理过了');
+    db.$client.close();
+  });
+});
+
+describe('迁移：订阅变成提醒清单', () => {
+  it('订阅的「到期自动记一笔」取来源原「无账单导入」；各期按新规则归为已记账 / 已跳过 / 试用 / 已排期；删掉的列与价格变化表不在了，期与订阅附件保留', () => {
+    const { file, sqlite } = databaseAt('0011_import_skipped_malformed');
+    sqlite.exec(`
+      INSERT INTO users (id, username, password_hash) VALUES ('u1', 'alice', 'x');
+      INSERT INTO ledgers (id, owner_user_id, name) VALUES ('L1', 'u1', 'alice');
+      INSERT INTO user_settings (user_id) VALUES ('u1');
+      INSERT INTO accounts (id, ledger_id, name, type, currency, no_bill_import, sort)
+        VALUES ('a-oxy', 'L1', 'oxy', 'debit', 'CNY', 1, 1), ('a-card', 'L1', '招行信用卡', 'credit', 'CNY', 0, 2);
+      INSERT INTO transactions (id, ledger_id, kind, date, amount, currency, account_id, merchant_name, source)
+        VALUES ('t-auto', 'L1', 'expense', '2026-11-03', 3000, 'CNY', 'a-oxy', '百度网盘 SVIP', 'subscription-auto'),
+               ('t-match', 'L1', 'expense', '2026-11-06', 2100, 'CNY', 'a-card', 'iCloud', 'alipay'),
+               ('t-manual', 'L1', 'expense', '2026-10-06', 2100, 'CNY', 'a-card', '苹果服务', 'manual');
+      INSERT INTO subscriptions (id, ledger_id, name, amount, currency, account_id, cycle_unit, cycle_every, start_date, anchor_day, track_from, keywords, tolerance_pct, early_days, late_days, grace_days, remind_days)
+        VALUES ('s-pan', 'L1', '百度网盘 SVIP', 3000, 'CNY', 'a-oxy', 'month', 1, '2026-10-03', 3, '2026-10-03', '["百度网盘"]', 7.5, 2, 7, 3, 1),
+               ('s-icloud', 'L1', 'iCloud+', 2100, 'CNY', 'a-card', 'month', 1, '2026-10-06', 6, '2026-10-06', '["icloud"]', 10, 1, 5, 2, 2);
+      INSERT INTO subscription_periods (id, ledger_id, subscription_id, due, expected, currency, trial, state, matched_tx_id, actual, matched_by, auto_post_dismissed)
+        VALUES ('p-auto', 'L1', 's-pan', '2026-11-03', 3000, 'CNY', 0, 'paid', 't-auto', 3000, 'auto-post', 0),
+               ('p-dismissed', 'L1', 's-pan', '2026-10-03', 3000, 'CNY', 0, 'scheduled', NULL, NULL, NULL, 1),
+               ('p-future', 'L1', 's-pan', '2026-12-03', 3000, 'CNY', 0, 'scheduled', NULL, NULL, NULL, 0),
+               ('p-match', 'L1', 's-icloud', '2026-11-06', 2100, 'CNY', 0, 'paid', 't-match', 2100, 'auto', 0),
+               ('p-manual', 'L1', 's-icloud', '2026-10-06', 2100, 'CNY', 0, 'paid', 't-manual', 2100, 'manual', 0),
+               ('p-skip', 'L1', 's-icloud', '2026-12-06', 2100, 'CNY', 0, 'skipped', NULL, NULL, NULL, 0),
+               ('p-trial', 'L1', 's-icloud', '2026-09-06', 0, 'CNY', 1, 'trial', NULL, NULL, NULL, 0);
+      INSERT INTO price_changes (id, ledger_id, subscription_id, period_id, from_amount, to_amount, on_date, applied)
+        VALUES ('pc1', 'L1', 's-icloud', 'p-match', 2100, 2500, '2026-11-06', 0);
+      INSERT INTO attachments (id, ledger_id, subscription_id, file_name, mime_type, size, content)
+        VALUES ('f-sub', 'L1', 's-icloud', '订阅截图.png', 'image/png', 4, X'89504e47');
+    `);
+    sqlite.close();
+
+    const db = openDatabase(file);
+    const cols = (table: string) => (db.$client.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+    expect(cols('accounts')).not.toContain('no_bill_import');
+    const subCols = cols('subscriptions');
+    for (const c of ['keywords', 'tolerance_pct', 'early_days', 'late_days', 'grace_days']) expect(subCols).not.toContain(c);
+    expect(subCols).toEqual(expect.arrayContaining(['auto_post', 'remind_days', 'trial_end', 'trial_amount', 'status', 'ends_on', 'track_from']));
+    const periodCols = cols('subscription_periods');
+    for (const c of ['actual', 'matched_by', 'auto_post_dismissed']) expect(periodCols).not.toContain(c);
+    expect(periodCols).toEqual(expect.arrayContaining(['state', 'matched_tx_id', 'expected', 'trial']));
+    expect(db.$client.prepare(`SELECT name FROM sqlite_master WHERE name IN ('price_changes', '__sub_periods', '__sub_attachments')`).all()).toEqual([]);
+    expect(db.$client.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    // 新建订阅时「提前几天提醒」的库默认值为 3
+    const remindDefault = (db.$client.prepare('PRAGMA table_info(subscriptions)').all() as { name: string; dflt_value: string | null }[]).find((c) => c.name === 'remind_days')!.dflt_value;
+    expect(remindDefault).toBe('3');
+
+    const L = new LedgerService(db, { ledgerId: 'L1', userId: 'u1', today: () => '2026-11-20' });
+    const subs = L.listSubscriptions();
+    expect(subs.map((s) => [s.id, s.autoPost, s.remindDays])).toEqual([['s-pan', true, 1], ['s-icloud', false, 2]]);
+    const state = (id: string) => L.periodsOf(id === 'p-match' || id === 'p-manual' || id === 'p-skip' || id === 'p-trial' ? 's-icloud' : 's-pan').find((p) => p.id === id);
+    expect([state('p-auto')?.state, state('p-auto')?.matchedTxId]).toEqual(['paid', 't-auto']);
+    expect([state('p-match')?.state, state('p-match')?.matchedTxId]).toEqual(['paid', 't-match']);
+    expect([state('p-manual')?.state, state('p-manual')?.matchedTxId]).toEqual(['paid', 't-manual']);
+    expect(state('p-skip')?.state).toBe('skipped');
+    expect(state('p-trial')?.state).toBe('trial');
+    expect(state('p-future')?.state).toBe('scheduled');
+    // 撤销过自动记账、还没记账的期：转为已跳过，不会被补记
+    expect(state('p-dismissed')?.state).toBe('skipped');
+    const labels = Object.fromEntries(L.subscriptionPeriodViews('s-icloud').map((v) => [v.id, v.label]));
+    expect(labels).toMatchObject({ 'p-match': '已记账', 'p-manual': '已记账', 'p-skip': '已跳过', 'p-trial': '试用中' });
+    expect(L.subscriptionDetail('s-icloud')!.attachments.map((a) => a.id)).toEqual(['f-sub']);
+    expect(L.subscriptionDetail('s-icloud')).not.toHaveProperty('priceChanges');
     db.$client.close();
   });
 });

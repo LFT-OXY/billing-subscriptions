@@ -3,10 +3,9 @@ import { useSearchParams } from 'react-router';
 import { Archive, ArchiveRestore, Banknote, CreditCard, Landmark, MoreHorizontal, Pencil, Plus, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Card, EmptyState, ErrorState, Field, PageHeader, SkeletonRows, StatusTag } from '@/components/common';
+import { Card, EmptyState, ErrorState, Field, PageHeader, SkeletonRows } from '@/components/common';
 import { Select } from '@/components/ui/select';
 import { api, ApiError, type Result } from '@/lib/api';
 import { CURRENCY_CODES, t, type Currency } from '@/lib/i18n';
@@ -52,11 +51,8 @@ export function Accounts() {
                           <p className="truncate text-[16px] font-medium">{x.name}</p>
                           <p className="num flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] text-text-2">
                             <span>{x.typeLabel}</span>{x.last4 && <span>{a.last4(x.last4)}</span>}{x.currency !== 'CNY' && <span>{x.currency}</span>}
-                            {/* 手机上标签放进副标题行，不和名称抢宽度 */}
-                            {x.noBillImport && <span className="md:hidden"><StatusTag tone="neutral" label={a.noBill} /></span>}
                           </p>
                         </div>
-                        {x.noBillImport && <span className="shrink-0 max-md:hidden"><StatusTag tone="neutral" label={a.noBill} /></span>}
                         <div className="flex shrink-0 gap-1.5 max-md:hidden">
                           <Button size="sm" variant="ghost" onClick={() => setForm({ edit: x })}><Pencil aria-hidden />{t.ui.common.edit}</Button>
                           <Button size="sm" variant="ghost" onClick={() => archive.mutate({ id: x.id })}><Archive aria-hidden />{a.archive}</Button>
@@ -111,9 +107,8 @@ export function AccountForm({ edit, onDone, onCancel, inline }: { edit?: Account
   const [type, setType] = useState<Account['type']>(edit?.type ?? 'credit');
   const [currency, setCurrency] = useState<Currency>(edit?.currency ?? 'CNY');
   const [last4, setLast4] = useState(edit?.last4 ?? '');
-  const [noBill, setNoBill] = useState(edit?.noBillImport ?? false);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const body = { name, type, currency, last4: last4 || null, noBillImport: noBill };
+  const body = { name, type, currency, last4: last4 || null };
   const save = useLedgerAction(() => (edit ? api.put<Result>(`/api/accounts/${edit.id}`, { changes: body, version: edit.version }) : api.post<Result>('/api/accounts', body)), { onDone });
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,10 +129,6 @@ export function AccountForm({ edit, onDone, onCancel, inline }: { edit?: Account
         </Field>
       </div>
       <Field label={a.last4Label} htmlFor="af-l4"><Input id="af-l4" inputMode="numeric" maxLength={4} className="num" placeholder={t.ui.common.optional} value={last4} onChange={(e) => setLast4(e.target.value)} /></Field>
-      <label className="flex items-center justify-between gap-3 rounded-inner bg-inset px-4 py-3">
-        <span><span className="block text-[15px] font-medium">{a.noBill}</span><span className="block text-[13px] text-text-2">{a.noBillHint}</span></span>
-        <Switch checked={noBill} onCheckedChange={setNoBill} />
-      </label>
       <DialogFooter className={inline ? 'mx-0 mb-0 border-0 px-0 pb-0' : ''}>
         {onCancel && <Button type="button" variant="secondary" onClick={onCancel}>{t.ui.common.cancel}</Button>}
         <Button type="submit" disabled={save.isPending}>{save.isPending ? t.ui.common.saving : t.ui.common.save}</Button>

@@ -517,7 +517,7 @@ describe('/mcp 协议与工具', () => {
     expect([...(fx.required ?? [])].sort()).toEqual(['currency', 'date']);
   });
 
-  it('列出订阅及各期核对状态，与网页订阅详情一致；只看到令牌所属用户的订阅', async () => {
+  it('列出订阅、到期自动记一笔与提前提醒天数，各期为新的派生状态，与网页订阅详情一致；只看到令牌所属用户的订阅', async () => {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');
     const b = await userVia(admin, 'bob');
@@ -525,8 +525,10 @@ describe('/mcp 协议与工具', () => {
     const acc = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY' })).data.data;
     await a.post('/api/transactions', { kind: 'expense', amount: 2100, accountId: acc.id, merchantName: 'iCloud', date: '2026-11-06' });
     const icloud = (await a.post('/api/subscriptions', { name: 'iCloud', amount: 2100, currency: 'CNY', accountId: acc.id, startDate: '2026-11-06', cycle: { unit: 'month', every: 1 } })).data.data;
-    const netflix = (await a.post('/api/subscriptions', { name: 'Netflix', amount: 6800, currency: 'CNY', accountId: acc.id, startDate: '2026-12-03', cycle: { unit: 'month', every: 1 } })).data.data;
-    const spotify = (await a.post('/api/subscriptions', { name: 'Spotify', amount: 1500, currency: 'CNY', accountId: acc.id, startDate: '2026-11-20', cycle: { unit: 'month', every: 1 } })).data.data;
+    const netflix = (await a.post('/api/subscriptions', { name: 'Netflix', amount: 6800, currency: 'CNY', accountId: acc.id, startDate: '2026-12-03', cycle: { unit: 'month', every: 1 }, autoPost: false, remindDays: 5 })).data.data;
+    const spotify = (await a.post('/api/subscriptions', { name: 'Spotify', amount: 1500, currency: 'CNY', accountId: acc.id, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 }, autoPost: false })).data.data;
+    const janSpotify = (await a.get(`/api/subscriptions/${spotify.id}`)).data.periods.find((p: { due: string }) => p.due === '2027-01-05');
+    expect((await a.post(`/api/periods/${janSpotify.id}/skip`)).status).toBe(200);
     const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'credit', currency: 'CNY' })).data.data;
     await b.post('/api/subscriptions', { name: 'Bob 的会员', amount: 100, currency: 'CNY', accountId: bobAcc.id, startDate: '2026-11-20', cycle: { unit: 'month', every: 1 } });
     const { token } = await newToken(a);
@@ -534,11 +536,18 @@ describe('/mcp 协议与工具', () => {
     const r = await callTool(token, 'list_subscriptions');
     expect(r.items.map((x: { name: string }) => x.name)).toEqual(['iCloud', 'Netflix', 'Spotify']);
     const byId = (id: string) => r.items.find((x: { id: string }) => x.id === id);
-    expect(byId(icloud.id)).toMatchObject({ status: 'active', amount: '21.00', currency: 'CNY', accountName: '招行信用卡' });
+    expect(byId(icloud.id)).toMatchObject({ status: 'active', amount: '21.00', currency: 'CNY', accountName: '招行信用卡', autoPost: true, remindDays: 3 });
+    expect(byId(netflix.id)).toMatchObject({ autoPost: false, remindDays: 5 });
     const periodOn = (id: string, due: string) => byId(id).periods.find((p: { due: string }) => p.due === due);
-    expect(periodOn(icloud.id, '2026-11-06')).toMatchObject({ status: 'matched', label: '已对上' });
-    expect(periodOn(netflix.id, '2026-12-03')).toMatchObject({ status: 'grace', label: '宽限期中，已过 2 天' });
-    expect(periodOn(spotify.id, '2026-11-20')).toMatchObject({ status: 'missed', label: '可能漏扣，已过 15 天' });
+    // 打开自动记账的期到期自动记一笔，记的是自动记账那一笔，不是之前手动记的 iCloud
+    const autoTx = (await a.get('/api/transactions')).data.items.find((x: { source: string }) => x.source === 'subscription-auto');
+    expect(periodOn(icloud.id, '2026-11-06')).toMatchObject({ status: 'paid', label: '已记账', matchedTxId: autoTx.id });
+    expect(periodOn(icloud.id, '2026-12-06')).toMatchObject({ status: 'upcoming', label: '明天扣费' });
+    expect(periodOn(netflix.id, '2026-12-03')).toMatchObject({ status: 'expired', label: '已到期' });
+    expect(periodOn(spotify.id, '2026-12-05')).toMatchObject({ status: 'due', label: '今天扣费' });
+    expect(periodOn(spotify.id, '2027-01-05')).toMatchObject({ status: 'skipped', label: '已跳过' });
+    const statuses = new Set(r.items.flatMap((x: { periods: { status: string }[] }) => x.periods.map((p) => p.status)));
+    expect([...statuses].every((st) => ['upcoming', 'due', 'paid', 'skipped', 'trial', 'expired'].includes(st as string))).toBe(true);
 
     // 与网页订阅详情逐期一致
     for (const s of [icloud, netflix, spotify]) {
@@ -708,21 +717,33 @@ describe('AI 提交草稿', () => {
     expect((await pending(a))[0]).toMatchObject({ source: 'ai', tokenName: 'Claude Code', sourceNote: '截图' });
   });
 
-  it('提交订阅草稿：确认后成为正式订阅；参数非法返回可读错误', async () => {
+  it('提交订阅草稿：可设到期自动记一笔与提前提醒天数，确认后成为正式订阅；删除的核对字段不再接受，参数非法返回可读错误', async () => {
     const { a, card, token } = await setup();
-    const args = { idempotencyKey: KEY, sourceNote: '订阅确认邮件', name: 'Netflix', amount: 68, accountId: card.id, cycleUnit: 'month', startDate: '2026-12-10' };
+    const args = { idempotencyKey: KEY, sourceNote: '订阅确认邮件', name: 'Netflix', amount: 68, accountId: card.id, cycleUnit: 'month', startDate: '2026-12-10', autoPost: false, remindDays: 7 };
     expect(await callToolError(token, 'submit_subscription_draft', { ...args, amount: 0 })).toContain('金额');
     expect(await callToolError(token, 'submit_subscription_draft', { ...args, cycleUnit: 'fortnight' })).toContain('cycleUnit');
     expect(await callToolError(token, 'submit_subscription_draft', { ...args, accountId: 'nope' })).toContain('来源');
+    expect(await callToolError(token, 'submit_subscription_draft', { ...args, autoPost: 'yes' })).toMatch(/autoPost.*true 或 false/);
+    expect(await callToolError(token, 'submit_subscription_draft', { ...args, remindDays: -1 })).toContain('提前几天提醒');
+    for (const k of ['keywords', 'tolerancePct', 'earlyDays', 'lateDays', 'graceDays']) {
+      expect(await callToolError(token, 'submit_subscription_draft', { ...args, [k]: k === 'keywords' ? ['Netflix'] : 3 })).toContain(k);
+    }
     const r = await callTool(token, 'submit_subscription_draft', args);
     expect(r.draftIds).toHaveLength(1);
     const [d] = await pending(a);
     expect(d).toMatchObject({ id: r.draftIds[0], kind: 'subscription', source: 'ai', batchId: r.batchId, tokenName: 'Claude Code', sourceNote: '订阅确认邮件' });
-    expect(d.payload).toMatchObject({ name: 'Netflix', amount: 6800, currency: 'CNY', cycle: { unit: 'month', every: 1 }, startDate: '2026-12-10' });
+    expect(d.payload).toMatchObject({ name: 'Netflix', amount: 6800, currency: 'CNY', cycle: { unit: 'month', every: 1 }, startDate: '2026-12-10', autoPost: false, remindDays: 7 });
     expect((await a.get('/api/subscriptions')).data.items).toEqual([]);
     expect((await a.post(`/api/drafts/${d.id}/confirm`, {})).data.ok).toBe(true);
     const subs = (await a.get('/api/subscriptions')).data.items;
-    expect(subs.map((s: { name: string; amount: number }) => [s.name, s.amount])).toEqual([['Netflix', 6800]]);
+    expect(subs.map((s: { name: string; amount: number; autoPost: boolean; remindDays: number }) => [s.name, s.amount, s.autoPost, s.remindDays])).toEqual([['Netflix', 6800, false, 7]]);
+  });
+  it('提交订阅草稿不写这两项时：到期自动记一笔打开、提前 3 天提醒', async () => {
+    const { a, card, token } = await setup();
+    await callTool(token, 'submit_subscription_draft', { idempotencyKey: KEY, sourceNote: '邮件', name: 'Spotify', amount: 15, accountId: card.id, cycleUnit: 'month', startDate: '2026-12-20' });
+    const [d] = await pending(a);
+    expect((await a.post(`/api/drafts/${d.id}/confirm`, {})).data.ok).toBe(true);
+    expect((await a.get('/api/subscriptions')).data.items[0]).toMatchObject({ name: 'Spotify', autoPost: true, remindDays: 3 });
   });
 
   it('查询 AI 草稿状态：待处理 / 已确认 / 已丢弃，三档可见，只看自己账本', async () => {
@@ -894,6 +915,9 @@ describe('AI 修改 / 删除提议', () => {
     expect(await modify({ targetType: 'subscription', targetId: sub.id, changes: { merchantName: 'x' } })).toMatch(/changes\.merchantName/);
     expect(await modify({ targetType: 'subscription', targetId: sub.id, changes: { cycleUnit: 'fortnight' } })).toContain('cycleUnit');
     expect(await modify({ targetType: 'subscription', targetId: sub.id, changes: { name: ' ' } })).toMatch(/[一-龥]/);
+    expect(await modify({ targetType: 'subscription', targetId: sub.id, changes: { autoPost: 'no' } })).toMatch(/changes\.autoPost.*true 或 false/);
+    expect(await modify({ targetType: 'subscription', targetId: sub.id, changes: { remindDays: 1.5 } })).toContain('提前几天提醒');
+    for (const k of ['keywords', 'tolerancePct', 'graceDays']) expect(await modify({ targetType: 'subscription', targetId: sub.id, changes: { [k]: 1 } })).toContain(`changes.${k}`);
     expect(await pending(a)).toEqual([]);
   });
 
@@ -958,7 +982,7 @@ describe('AI 修改 / 删除提议', () => {
     const { a, cash, sub, token } = await setup();
     const r = await callTool(token, 'propose_modify', {
       idempotencyKey: KEY, sourceNote: 'Netflix 涨价邮件', targetType: 'subscription', targetId: sub.id,
-      changes: { amount: 78, accountId: cash.id, cycleUnit: 'year', cycleEvery: 1, name: 'Netflix 高级' }, reason: '12 月起涨价',
+      changes: { amount: 78, accountId: cash.id, cycleUnit: 'year', cycleEvery: 1, name: 'Netflix 高级', autoPost: false, remindDays: 7 }, reason: '12 月起涨价',
     });
     expect(r.message).toBe('已提交修改提议到草稿箱，等用户在网页上确认后才会生效');
     expect(await pending(a)).toHaveLength(1);
@@ -967,7 +991,7 @@ describe('AI 修改 / 删除提议', () => {
     expect(d.payload).toMatchObject({
       targetType: 'subscription', targetId: sub.id, targetVersion: 1,
       before: { amount: 6800, accountId: sub.accountId, cycleUnit: 'month', cycleEvery: 1, name: 'Netflix' },
-      after: { amount: 7800, accountId: cash.id, cycleUnit: 'year', cycleEvery: 1, name: 'Netflix 高级' },
+      after: { amount: 7800, accountId: cash.id, cycleUnit: 'year', cycleEvery: 1, name: 'Netflix 高级', autoPost: false, remindDays: 7 },
     });
     expect(d.targetSubscription).toMatchObject({ id: sub.id, name: 'Netflix', amount: 6800, currency: 'CNY' });
     expect(d.title).toContain('Netflix');
@@ -987,7 +1011,7 @@ describe('AI 修改 / 删除提议', () => {
     const ok = await a.post(`/api/drafts/${d.id}/confirm`, {});
     expect(ok.data.ok).toBe(true);
     const subs = (await a.get('/api/subscriptions')).data.items as any[];
-    expect(subs.find((s) => s.id === sub.id)).toMatchObject({ name: 'Netflix 高级', amount: 7800, accountId: cash.id, cycleUnit: 'year', cycleEvery: 1, note: '家庭共享', version: 3 });
+    expect(subs.find((s) => s.id === sub.id)).toMatchObject({ name: 'Netflix 高级', amount: 7800, accountId: cash.id, cycleUnit: 'year', cycleEvery: 1, note: '家庭共享', autoPost: false, remindDays: 7, version: 3 });
     expect((await callTool(token, 'list_ai_drafts')).items[0]).toMatchObject({ id: d.id, status: 'confirmed', resultId: sub.id });
   });
 });
@@ -1300,12 +1324,12 @@ describe('AI 确认草稿', () => {
   const CONFIRM_TOOL = 'confirm_drafts';
   const toolNames = async (token: string) => ((await mcp(token, 'tools/list')).body.result.tools as { name: string }[]).map((x) => x.name);
   const pending = async (c: Client) => (await c.get('/api/drafts')).data.items as any[];
-  /** 一个用户的账本：人民币卡、美元卡、一个支出二级分类、按关键词 Netflix 对账的月订阅（12-01 起） */
+  /** 一个用户的账本：人民币卡、美元卡、一个支出二级分类、关掉自动记账的 Netflix 月订阅（12-01 起） */
   async function ledgerOf(c: Client) {
     const card = (await c.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY' })).data.data;
     const usd = (await c.post('/api/accounts', { name: '美元卡', type: 'credit', currency: 'USD' })).data.data;
     const cat = (await c.get('/api/categories')).data.items.find((x: { kind: string; parentId: string | null }) => x.kind === 'expense' && x.parentId) as { id: string };
-    const sub = (await c.post('/api/subscriptions', { name: 'Netflix', amount: 6800, currency: 'CNY', accountId: card.id, cycle: { unit: 'month', every: 1 }, startDate: '2026-12-01', keywords: ['Netflix'], categoryId: cat.id })).data.data;
+    const sub = (await c.post('/api/subscriptions', { name: 'Netflix', amount: 6800, currency: 'CNY', accountId: card.id, cycle: { unit: 'month', every: 1 }, startDate: '2026-12-01', autoPost: false, categoryId: cat.id })).data.data;
     return { card, usd, cat: cat.id, sub };
   }
   async function setup() {
@@ -1338,7 +1362,7 @@ describe('AI 确认草稿', () => {
     expect((await a.get('/api/transactions')).data.items).toEqual([]);
   });
 
-  it('确认结果与网页确认一致：生成交易和订阅、新商户记住分类、交易对上订阅的一期', async () => {
+  it('确认结果与网页确认一致：生成交易和订阅、新商户记住分类；同名交易不会拿去对订阅的一期', async () => {
     const { admin, a, card, cat, token } = await setup();
     const b = await userVia(admin, 'bob');
     const lb = await ledgerOf(b);
@@ -1362,7 +1386,7 @@ describe('AI 确认草稿', () => {
       .sort((x, y) => x.merchantName.localeCompare(y.merchantName));
     const aliceTxs = await txs(a);
     expect(aliceTxs).toEqual(await txs(b));
-    expect(aliceTxs.map((x) => [x.merchantName, x.amount, x.source, x.subscriptionName])).toEqual([['Netflix', 6800, 'ai', 'Netflix'], ['面包房', 1250, 'ai', null]]);
+    expect(aliceTxs.map((x) => [x.merchantName, x.amount, x.source, x.subscriptionName])).toEqual([['Netflix', 6800, 'ai', null], ['面包房', 1250, 'ai', null]]);
     // 新商户带上确认时的分类，之后自动归类
     const merchants = async (c: Client) => ((await c.get('/api/merchants')).data.items as any[]).map((m) => [m.name, m.autoCategoryLabel]).sort();
     expect(await merchants(a)).toEqual(await merchants(b));
@@ -1370,11 +1394,11 @@ describe('AI 确认草稿', () => {
     const subs = async (c: Client) => ((await c.get('/api/subscriptions')).data.items as any[]).map((s) => [s.name, s.amount, s.cycleLabel]).sort();
     expect(await subs(a)).toEqual(await subs(b));
     expect((await subs(a)).map((s) => s[0])).toEqual(['Netflix', 'Spotify']);
-    // Netflix 12-01 这一期由 AI 确认的交易对上
+    // Netflix 12-01 这一期关掉了自动记账：只提醒，不和 AI 确认的同名交易对上
     const netflix = (await callTool(token, 'list_subscriptions')).items.find((s: { name: string }) => s.name === 'Netflix');
     const dec = netflix.periods.find((p: { due: string }) => p.due === '2026-12-01');
     const netflixTx = ((await a.get('/api/transactions')).data.items as any[]).find((x) => x.merchantName === 'Netflix');
-    expect(dec).toMatchObject({ status: 'matched', matchedTxId: netflixTx.id });
+    expect(dec).toMatchObject({ status: 'expired', matchedTxId: null });
     // AI 查得到处理结果，resultId 即生成的记录
     const st = (await callTool(token, 'list_ai_drafts')).items as { id: string; status: string; resultId: string | null }[];
     expect(st.find((x) => x.id === ra.draftIds[1])).toMatchObject({ status: 'confirmed', resultId: netflixTx.id });

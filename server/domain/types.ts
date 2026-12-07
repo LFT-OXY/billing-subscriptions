@@ -9,7 +9,7 @@ export interface Cycle {
   every: number;
 }
 
-/** 订阅里与周期计算、匹配有关的字段 */
+/** 订阅里与周期计算、提醒有关的字段 */
 export interface SubscriptionRule {
   startDate: string;
   anchorDay: number;
@@ -18,29 +18,22 @@ export interface SubscriptionRule {
   currency: Currency;
   trialEnd: string | null;
   trialAmount: number;
-  tolerancePct: number;
-  earlyDays: number;
-  lateDays: number;
-  graceDays: number;
   remindDays: number;
-  keywords: string[];
 }
 
 type PeriodState = 'scheduled' | 'paid' | 'skipped' | 'trial';
-type MatchedBy = 'auto' | 'manual' | 'auto-post';
 export interface PeriodFacts {
   due: string;
   state: PeriodState;
-  matchedBy: MatchedBy | null;
 }
-type PeriodStatus = 'trial' | 'skipped' | 'changed' | 'matched' | 'upcoming' | 'due' | 'grace' | 'missed';
+/** 期的显示状态：已到期只出现在扣费日已过、还没记账也没跳过的期（关掉自动记账的订阅） */
+type PeriodStatus = 'trial' | 'skipped' | 'paid' | 'upcoming' | 'due' | 'expired';
 type Tone = 'neutral' | 'accent' | 'warning' | 'danger' | 'success';
 export interface PeriodStatusView {
   status: PeriodStatus;
   label: string;
   tone: Tone;
   daysUntil?: number;
-  daysLate?: number;
   convertsFromTrial?: boolean;
 }
 

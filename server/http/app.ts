@@ -445,12 +445,8 @@ export function createApp(deps: AppDeps) {
     if (!['active', 'no-renew', 'cancelled'].includes(s)) throw new RuleError(msg.badRequest, 'status');
     return c.json(L(c).setSubscriptionStatus(c.req.param('id'), s as 'active', b.version));
   });
-  authed.post('/subscriptions/:id/update-price', async (c) => c.json(L(c).updatePriceFromActual(c.req.param('id'), (await versioned(c)).version)));
   authed.post('/periods/:id/skip', (c) => c.json(L(c).skipPeriod(c.req.param('id'))));
   authed.post('/periods/:id/unskip', (c) => c.json(L(c).unskipPeriod(c.req.param('id'))));
-  authed.get('/periods/:id/candidates', (c) => c.json({ items: L(c).linkCandidates(c.req.param('id')) }));
-  authed.post('/periods/:id/link', async (c) => c.json(L(c).linkPeriod(c.req.param('id'), String((await body<{ txId: unknown }>(c)).txId ?? ''))));
-  authed.post('/periods/:id/unlink', (c) => c.json(L(c).unlinkPeriod(c.req.param('id'))));
 
   authed.get('/stats/trend', (c) => {
     const r = c.req.query('range') || '12m';

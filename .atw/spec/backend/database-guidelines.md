@@ -16,7 +16,7 @@
 | 每张账本数据表都有 `ledger_id` | 外键级联删除；查询一律带账本条件 | `tests/http.test.ts`「A 的数据 B 拿不到」 |
 | 可改记录带 `version` | 每次修改 +1；HTTP 的 PUT /accounts、/transactions、/subscriptions 与 DELETE /transactions 必须带版本号，不符返回 409 | `tests/http.test.ts`「乐观并发」「修改接口必须带版本号」 |
 | 修改只接受白名单字段 | `updateAccount` / `editTransaction` / `updateSubscription` 逐字段复制，绝不 `set({ ...changes })` | `tests/review-fixes.test.ts`「修改账户时忽略账本归属」 |
-| 派生状态不落库 | 「即将 / 今天 / 宽限期中 / 可能漏扣 / 已对上 / 金额变化」实时由 `periodStatus()` 算 | `server/domain/periods.test.ts` |
+| 派生状态不落库 | 期只存「已排期 / 已记账 / 已跳过 / 试用」；「未到期 / 今天扣费 / 已到期」等显示状态实时由 `periodStatus()` 按日期算 | `server/domain/periods.test.ts` |
 | 日期 `YYYY-MM-DD` 文本、时间戳 ISO 文本、JSON 列存文本 | 「今天」按用户时区由 `todayIn(tz)` 得出 | — |
 
 ## 迁移

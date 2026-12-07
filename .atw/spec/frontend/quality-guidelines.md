@@ -5,7 +5,7 @@
 | Rule | Enforced by | Where | Source | Expires |
 |------|-------------|-------|--------|---------|
 | 界面文字全部来自消息目录（`shared/i18n/zh-CN*.ts`），组件里不写中文字面量 | test | `tests/conventions.test.ts`「界面文字全部来自消息目录」 | PRD「界面与体验」、P1 评审 | — |
-| 红色（danger）只用于可能漏扣与危险操作：页面只能经 `tone` 或 `variant="destructive"` 使用，颜色映射集中在 `common.tsx` / `ui/button.tsx` / `lib/toast.tsx` | test | `tests/conventions.test.ts`「红色只用于…」（盲区：允许列表里的文件自身不查） | design-system.md、P1 评审 | — |
+| 红色（danger）只用于危险操作：页面只能经 `tone` 或 `variant="destructive"` 使用，颜色映射集中在 `common.tsx` / `ui/button.tsx` / `lib/toast.tsx` | test | `tests/conventions.test.ts`「红色只用于…」（盲区：允许列表里的文件自身不查） | design-system.md、P1 评审 | — |
 | 表单报错、失败提示用 warning（橙），不用 danger | test（部分） | 同上 | P1 评审 | — |
 | 手机上输入框字号 ≥ 16px | Docs only | `Select` / `Input` 默认 `text-base`；atw-ui 截图工具会报 | P1 取证 | — |
 | 危险操作二次确认 | Docs only | `ConfirmDialog` | design-system.md、P1 评审 | — |

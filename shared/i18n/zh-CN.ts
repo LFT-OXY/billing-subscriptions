@@ -1,5 +1,5 @@
 // 所有界面与接口返回给用户的文字集中在这里（只提供简体中文，结构上预留其他语言）。
-import { formatMoney, type Currency } from '../money.ts';
+import type { Currency } from '../money.ts';
 import { notifyType } from './zh-CN-notify.ts';
 import { ui } from './zh-CN-ui.ts';
 
@@ -43,16 +43,12 @@ export const zhCN = {
   period: {
     trial: '试用中',
     skipped: '已跳过',
-    changed: (from: number, to: number) => `金额变化 ${formatMoney(from)} → ${formatMoney(to)}`,
-    autoPosted: '已自动记账',
-    manual: '已手动关联',
-    matched: '已对上',
+    paid: '已记账',
     tomorrow: '明天扣费',
     inDays: (n: number) => `${n} 天后`,
     trialConvertsIn: (n: number) => `${n} 天后试用转正`,
     today: '今天扣费',
-    grace: (n: number) => `宽限期中，已过 ${n} 天`,
-    missed: (n: number) => `可能漏扣，已过 ${n} 天`,
+    expired: '已到期',
   },
 
   blocker: {
@@ -89,18 +85,15 @@ export const zhCN = {
     batchUndone: '这个批次已经撤销过了',
     subscriptionNotFound: '订阅不存在',
     periodNotFound: '找不到这一期',
-    onlyScheduledSkip: '只有还没对上的一期可以跳过',
-    onlyUnmatchedLink: '这一期已经对上了，先撤销原来的关联',
-    txAlreadyLinked: '这笔交易已关联到别的扣费',
-    linkNeedsExpense: '只能关联支出',
-    noPriceChange: '这个订阅最近没有金额变化',
-    foreignPriceManual: '外币订阅请手动修改价格',
+    onlyScheduledSkip: '只有还没记账的一期可以跳过',
     archiveBlocked: (n: number, name: string) => `还有 ${n} 条草稿用到「${name}」，先处理完再归档`,
     versionConflict: '这条记录刚被别处改过，请刷新后再改',
     nameRequired: '请填写名称',
     cycleEveryPositive: '周期要是正整数',
     invalidCurrency: '不支持的币种',
     trialAmountInvalid: '试用价格不能小于 0',
+    autoPostInvalid: '「到期自动记一笔」只能是打开或关掉',
+    remindDaysInvalid: (max: number) => `提前几天提醒填 0–${max} 的整数，0 表示扣费当天提醒`,
     categoryNotFound: '分类不存在',
     categoryGone: '分类已不存在，请重新选择',
     categoryKindMismatch: (want: string) => `请选${want}分类`,
@@ -237,8 +230,6 @@ export const zhCN = {
       `已撤销「${file}」：删除 ${deleted} 笔交易、丢弃 ${dropped} 条草稿${kept ? `；${kept} 笔入账后被你改过，已保留` : ''}`,
     statusSet: { active: '已恢复扣费', 'no-renew': '已标记不续费', cancelled: '已标记退订' } as Record<string, string>,
     skipped: (name: string, date: string) => `已跳过 ${name} ${date} 这一期`,
-    linked: (name: string, date: string, who: string, money: string) => `已手动关联：${name} ${date} ↔ ${who} ${money}`,
-    priceUpdated: (name: string, from: string, to: string) => `${name} 价格已从 ${from} 更新为 ${to}`,
     archived: (name: string) => `已归档「${name}」，历史记录保留`,
     unarchived: (name: string) => `已恢复「${name}」`,
     accountAdded: (name: string) => `已添加来源：${name}`,
@@ -254,7 +245,7 @@ export const zhCN = {
     restoredBarkMerged: '。Bark 通知渠道保留你现有的地址、device key 和启用状态，提醒类型开关按文件更新',
     restoredTelegram: '。Telegram 绑定不随导出迁移：类型开关已恢复，请在设置页「通知渠道」重新绑定后启用',
     restoredTelegramMerged: '。Telegram 保留你现有的绑定和启用状态，提醒类型开关按文件更新',
-    autoPostUndone: '已撤销自动记账，这一期恢复为未对上',
+    autoPostUndone: '已撤销自动记账，这一期已跳过',
     done: '已完成',
   },
 
@@ -397,9 +388,6 @@ export const zhCN = {
     tomorrow: (name: string, money: string) => `${name} 明天扣费 ${money}`,
     dueSoon: (name: string, n: number, money: string) => `${name} ${n} 天后扣费 ${money}`,
     trial: (name: string, date: string) => `${name} 试用将于 ${date} 转正`,
-    priceChange: (name: string, from: string, to: string) => `${name} 金额变化：${from} → ${to}`,
-    grace: (name: string, date: string) => `${name} ${date} 这一期还没对上（宽限期中）`,
-    missed: (name: string, date: string) => `${name} ${date} 这一期可能漏扣`,
     autoPosted: (name: string, money: string) => `${name} 已自动记账 ${money}`,
     fxFailed: '今天的汇率拉取失败，外币金额暂用最近一天的汇率',
     backupFailed: (err: string) => `整库备份失败：${err}`,

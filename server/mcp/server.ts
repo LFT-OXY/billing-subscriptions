@@ -95,6 +95,7 @@ const TX_ITEM_PARAMS = {
 const TX_ITEM_REQUIRED = ['kind', 'date', 'amount', 'accountId'] as const;
 const SUB_DRAFT_PARAMS = {
   ...SUBMIT_META, name: 'string', amount: 'number', currency: 'string', accountId: 'string', cycleUnit: 'string', cycleEvery: 'number', startDate: 'date', trialEnd: 'date', categoryId: 'string', note: 'string',
+  autoPost: 'boolean', remindDays: 'number',
 } as const;
 const SUB_DRAFT_REQUIRED = ['idempotencyKey', 'sourceNote', 'name', 'amount', 'accountId', 'cycleUnit', 'startDate'] as const;
 const PROPOSAL_PARAMS = { ...SUBMIT_META, targetType: 'string', targetId: 'string', changes: 'object', reason: 'string' } as const;
@@ -103,8 +104,9 @@ const badTarget = (v: unknown) => (PROPOSAL_TARGETS.includes(v as (typeof PROPOS
 const TX_CHANGE_PARAMS = { date: 'date', amount: 'number', merchantName: 'string', categoryId: 'string', accountId: 'string', note: 'string' } as const;
 const SUB_CHANGE_PARAMS = {
   name: 'string', amount: 'number', accountId: 'string', cycleUnit: 'string', cycleEvery: 'number', startDate: 'date', trialEnd: 'date', categoryId: 'string', note: 'string',
+  autoPost: 'boolean', remindDays: 'number',
 } as const;
-const JS_TYPE = { string: 'string', date: 'string', number: 'number' } as const;
+const JS_TYPE = { string: 'string', date: 'string', number: 'number', boolean: 'boolean' } as const;
 /** changes 里的字段：宽松 schema 管不到对象内部，这里按目标类型检查字段名与值类型，报错带 changes. 前缀 */
 function badFields(changes: Record<string, unknown>, types: Record<string, keyof typeof JS_TYPE>): CallToolResult | null {
   for (const [k, v] of Object.entries(changes)) {
@@ -191,14 +193,15 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
   });
 
   server.registerTool('list_subscriptions', {
-    description: '列出订阅及其各期扣费的核对状态（与网页订阅详情一致，各期从新到旧，含未来 90 天内的计划期）。'
-      + 'period.status：matched 已对上、changed 金额变化、grace 宽限期中、missed 可能漏扣、due 今天扣费、upcoming 未到期、skipped 已跳过、trial 试用中；label 为网页上显示的文字。',
+    description: '列出订阅（autoPost 为到期是否自动记一笔支出，remindDays 为提前几天提醒）及其各期状态（与网页订阅详情一致，各期从新到旧，含未来 90 天内的计划期）。'
+      + 'period.status：upcoming 未到期、due 今天扣费、paid 已记账（matchedTxId 为自动记的那一笔）、skipped 已跳过、trial 试用中、expired 已到期（关掉自动记账、过了扣费日）；label 为网页上显示的文字。',
     inputSchema: toolArgs({ includeCancelled: lenient(z.boolean(), '是否包含已取消的订阅，默认不包含') }),
     annotations: { readOnlyHint: true },
   }, (q) => badParam(q, SUB_PARAMS) ?? json({
     items: ledger.listSubscriptions({ includeCancelled: !!q.includeCancelled }).map((s) => ({
       id: s.id, name: s.name, status: s.status, statusLabel: s.statusLabel, amount: amount(s.amount, s.currency), currency: s.currency, cycleLabel: s.cycleLabel,
       accountId: s.accountId, accountName: s.accountName, categoryId: s.categoryId, startDate: s.startDate, trialEnd: s.trialEnd, endsOn: s.endsOn,
+      autoPost: s.autoPost, remindDays: s.remindDays,
       periods: ledger.subscriptionPeriodViews(s.id).map((p) => ({
         id: p.id, due: p.due, expected: amount(p.expected, p.currency), currency: p.currency, status: p.status, label: p.label, matchedTxId: p.matchedTxId,
       })),
@@ -291,6 +294,8 @@ function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName
       trialEnd: lenient(z.string(), '试用结束日，YYYY-MM-DD'),
       categoryId: lenient(z.string(), '支出分类 id（list_categories）'),
       note: lenient(z.string(), '备注'),
+      autoPost: lenient(z.boolean(), '到期自动记一笔：true 时扣费日当天自动记一笔支出；扣款会出现在导入账单里的订阅填 false（只提醒不记账）。默认 true'),
+      remindDays: lenient(z.number(), '提前几天提醒，0–90 的整数，0 为扣费当天提醒，默认 3'),
     }),
   }, (args) => {
     const bad = badParam(args, SUB_DRAFT_PARAMS, SUB_DRAFT_REQUIRED);
@@ -301,7 +306,7 @@ function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName
 
   server.registerTool('propose_modify', {
     description: '对已有交易或订阅提议修改：提议进草稿箱，用户在网页上看前后对比后单独确认才生效（AI 不能确认提议）。'
-      + 'changes 只写要改的字段。交易可改：date、amount、merchantName、categoryId、accountId、note；订阅可改：name、amount、accountId、cycleUnit、cycleEvery、startDate、trialEnd、categoryId、note。'
+      + 'changes 只写要改的字段。交易可改：date、amount、merchantName、categoryId、accountId、note；订阅可改：name、amount、accountId、cycleUnit、cycleEvery、startDate、trialEnd、categoryId、note、autoPost（true / false）、remindDays（0–90 的整数）。'
       + 'amount 为原记录币种的主单位金额。原记录在提议后被用户改过时，确认会被拒绝并标为冲突。返回 batchId 与草稿 id。',
     inputSchema: toolArgs({
       idempotencyKey: required(z.string(), IDEMPOTENCY_DESC),
@@ -360,7 +365,7 @@ function registerAttachmentTool(server: McpServer, ledger: LedgerService, maxUpl
 /** 确认工具：只有确认档可见。只确认 AI 或手动来源的交易、订阅草稿，导入草稿与修改 / 删除提议在任何档位都不能经 MCP 确认 */
 function registerConfirmTool(server: McpServer, ledger: LedgerService) {
   server.registerTool('confirm_drafts', {
-    description: `确认本账本里的待处理草稿，一次 1–${AI_CONFIRM_MAX} 条，效果与用户在网页上确认相同：交易草稿入账（新商户记住分类、能对上订阅的自动对上），订阅草稿成为正式订阅。`
+    description: `确认本账本里的待处理草稿，一次 1–${AI_CONFIRM_MAX} 条，效果与用户在网页上确认相同：交易草稿入账（新商户记住分类），订阅草稿成为正式订阅。`
       + '只确认来源为 AI 或手动、没有阻碍项的交易、订阅草稿；有阻碍项的草稿、导入的账单草稿、修改或删除提议（只能由用户在网页上确认）、已处理或不存在的草稿逐条拒绝并给出原因，不影响其余草稿。'
       + '返回 items（与 draftIds 顺序一致）：status 为 confirmed 时 resultId 为生成的交易或订阅 id，为 rejected 时 reason 为原因。',
     inputSchema: toolArgs({
