@@ -18,10 +18,18 @@ export const useSubscriptions = (cancelled = false) => useQuery({ queryKey: ['le
 export const useSubscription = (id: string) => useQuery({ queryKey: ['ledger', 'sub', id], queryFn: () => api.get<SubscriptionDetail>(`/api/subscriptions/${id}`), retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 2 });
 export const useDrafts = (filter: string) => useQuery({ queryKey: ['ledger', 'drafts', filter], queryFn: () => api.get<{ items: Draft[]; counts: DraftCounts; summary: DraftSummary; unmapped: { platform: string; raw: string; count: number }[] }>(`/api/drafts?filter=${filter}`) });
 export const useTransactions = (qs: string) => useQuery({ queryKey: ['ledger', 'tx', qs], queryFn: () => api.get<{ items: Tx[]; hasMore: boolean }>(`/api/transactions?${qs}`) });
-export const useTrend = (range: string) => useQuery({ queryKey: ['ledger', 'trend', range], queryFn: () => api.get<Trend>(`/api/stats/trend?range=${encodeURIComponent(range)}`) });
+/** 统计查询的来源参数：accountId 重复出现，不传为全部来源 */
+const withSources = (p: Record<string, string>, accountIds: string[]) => {
+  const q = new URLSearchParams(p);
+  for (const id of accountIds) q.append('accountId', id);
+  return q;
+};
+export const useTrend = (range: string, accountIds: string[] = []) => useQuery({
+  queryKey: ['ledger', 'trend', range, accountIds], queryFn: () => api.get<Trend>(`/api/stats/trend?${withSources({ range }, accountIds)}`),
+});
 export const useSubscriptionCosts = () => useQuery({ queryKey: ['ledger', 'sub-costs'], queryFn: () => api.get<SubscriptionCosts>('/api/stats/subscriptions') });
-export const useCategoryShare = (from: string, to: string, kind: 'expense' | 'income', enabled = true) => useQuery({
-  queryKey: ['ledger', 'share', from, to, kind], enabled, queryFn: () => api.get<CategoryShare>(`/api/stats/categories?${new URLSearchParams({ from, to, kind })}`),
+export const useCategoryShare = (from: string, to: string, kind: 'expense' | 'income', accountIds: string[] = [], enabled = true) => useQuery({
+  queryKey: ['ledger', 'share', from, to, kind, accountIds], enabled, queryFn: () => api.get<CategoryShare>(`/api/stats/categories?${withSources({ from, to, kind }, accountIds)}`),
 });
 export const useBatches = () => useQuery({ queryKey: ['ledger', 'batches'], queryFn: () => api.get<{ items: Batch[] }>('/api/imports') });
 export const useReminders = () => useQuery({ queryKey: ['ledger', 'reminders'], queryFn: () => api.get<{ items: Reminder[]; unread: number }>('/api/reminders'), refetchInterval: 5 * 60_000 });

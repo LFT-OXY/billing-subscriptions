@@ -1,14 +1,16 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { BarChart3, Download, Info, Table2 } from 'lucide-react';
+import { BarChart3, ChevronDown, Download, Info, Table2, Wallet } from 'lucide-react';
 import { cn } from 'cn';
-import { buttonVariants } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DatePicker } from '@/components/ui/calendar';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { groupSources, SourceList, sourceSummary } from '@/components/filters';
 import { Card, CardTitle, EmptyState, ErrorState, Money, PageHeader, Segmented, SkeletonRows, StatusTag, SubIcon } from '@/components/common';
 import { RankBar, RankBars, type RankItem } from '@/components/RankBars';
 import { formatMoney, t } from '@/lib/i18n';
-import { useCategoryShare, useSubscriptionCosts, useTrend } from '@/lib/queries';
+import { useAccounts, useCategoryShare, useSubscriptionCosts, useTrend } from '@/lib/queries';
 import type { CategoryShare, SubscriptionCost, SubscriptionCosts, Trend } from '@/lib/types';
 import { barPath, TIP_W, tickLabel, tipLeft, trendScale } from '@/lib/trend-scale';
 import { addMonths, monthEnd } from '@shared/dates.ts';
@@ -21,11 +23,13 @@ const TOP_CATEGORIES = 5;
 
 // 地址参数：range（12m 或年份）、view（chart / table）、month（选中的月份）；
 // 分类占比：kind（income，默认支出）、period（month / last / custom，默认今年）、from 与 to（自选起止）；
+// 来源：accountId 可重复出现（多选，不传为全部），只作用于月度收支与分类占比，点分类跳交易页时一并带上；
 // 订阅成本：cost（yearly 按年均排，默认月均）；刷新和分享后保持原样。订阅成本的排除勾选只是临时的，不进地址
 export function Reports() {
   const [params, setParams] = useSearchParams();
   const range = params.get('range') ?? '12m';
-  const q = useTrend(range);
+  const sources = params.getAll('accountId').filter(Boolean);
+  const q = useTrend(range, sources);
   const set = (k: string, v: string | null) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
@@ -33,8 +37,16 @@ export function Reports() {
     if (k === 'range') next.delete('month');
     setParams(next, { replace: true });
   };
+  const setSources = (ids: string[]) => {
+    const next = new URLSearchParams(params);
+    next.delete('accountId');
+    for (const id of ids) next.append('accountId', id);
+    setParams(next, { replace: true });
+  };
   const d = q.data;
   const empty = d?.empty;
+  // 按来源筛选后没有交易：空状态换成「所选来源没有交易」，来源筛选留着好改
+  const sourceEmpty = !!empty && sources.length > 0;
   // 订阅成本加载中或出错时也显示卡片（由它显示骨架或重试），确实没有扣费中的订阅才只留空状态
   const cq = useSubscriptionCosts();
   const hasCosts = !cq.isSuccess || cq.data.items.length > 0;
@@ -42,18 +54,24 @@ export function Reports() {
   const onCostSort = (v: CostSort) => set('cost', v === 'monthly' ? null : v);
   const emptyCard = (
     <Card>
-      <EmptyState icon={BarChart3} title={r.emptyTitle} lead={r.emptyLead} action={<Link to="/import" className={buttonVariants()}><Download aria-hidden />{r.importBill}</Link>} />
+      {sourceEmpty
+        ? <EmptyState icon={Wallet} title={r.sourcesEmptyTitle} lead={r.sourcesEmptyLead} action={<Button variant="secondary" onClick={() => setSources([])}>{t.ui.controls.clearSources}</Button>} />
+        : <EmptyState icon={BarChart3} title={r.emptyTitle} lead={r.emptyLead} action={<Link to="/import" className={buttonVariants()}><Download aria-hidden />{r.importBill}</Link>} />}
     </Card>
   );
   const [fy, fm] = d ? ymParts(d.months[0].month) : [0, 0];
   const [ty, tm] = d ? ymParts(d.months[11].month) : [0, 0];
   return (
     <>
-      <PageHeader title={r.title} subtitle={!d ? ' ' : empty ? r.emptySubtitle : r.subtitle(r.span(fy, fm, ty, tm))}
-        actions={d && !empty && (
-          <Segmented label={r.rangeLabel} value={range} onChange={(v) => set('range', v === '12m' ? null : v)}
-            options={[{ value: '12m', label: r.last12 }, ...d.years.map((y) => ({ value: String(y), label: r.year(y) }))]} />
-        )} />
+      <PageHeader title={r.title} subtitle={!d ? ' ' : empty && !sourceEmpty ? r.emptySubtitle : r.subtitle(r.span(fy, fm, ty, tm))}
+        // 来源筛选在加载中也留着（勾选时弹层不随重新加载收起），只有确知账本没有交易且没选来源时才不显示
+        actions={!(empty && !sources.length) && <>
+          <SourceFilter value={sources} onChange={setSources} />
+          {d && !empty && (
+            <Segmented label={r.rangeLabel} value={range} onChange={(v) => set('range', v === '12m' ? null : v)}
+              options={[{ value: '12m', label: r.last12 }, ...d.years.map((y) => ({ value: String(y), label: r.year(y) }))]} />
+          )}
+        </>} />
       {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>
         : !d ? <Card><CardTitle>{r.trend}</CardTitle><SkeletonRows rows={5} /></Card>
         : empty ? (
@@ -66,10 +84,10 @@ export function Reports() {
           ) : emptyCard
         ) : (
           <div className="grid min-w-0 gap-5">
-            <TrendCard d={d} view={params.get('view') === 'table' ? 'table' : 'chart'} onView={(v) => set('view', v === 'chart' ? null : v)}
+            <TrendCard d={d} sources={sources} view={params.get('view') === 'table' ? 'table' : 'chart'} onView={(v) => set('view', v === 'chart' ? null : v)}
               selected={pickMonth(d, params.get('month'))} onSelect={(ym) => set('month', ym)} />
             <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-              <ShareCard asOf={d.asOf} params={params} set={set} />
+              <ShareCard asOf={d.asOf} params={params} set={set} sources={sources} />
               <CostCard sort={costSort} onSort={onCostSort} />
             </div>
             <p className="flex items-start gap-2 px-1 text-[13px] text-text-2"><Info className="mt-0.5 size-4 shrink-0" aria-hidden />{r.basis}</p>
@@ -79,6 +97,33 @@ export function Reports() {
   );
 }
 
+/** 来源筛选：按钮显示摘要（全部来源 / 名称 / 已选 N 个），弹层里是与交易页相同的分组勾选列表；勾选立刻生效 */
+function SourceFilter({ value, onChange }: { value: string[]; onChange: (ids: string[]) => void }) {
+  const accounts = useAccounts(true);
+  const groups = groupSources(accounts.data?.items ?? []);
+  const summary = sourceSummary(groups, value);
+  return (
+    <Popover>
+      <PopoverTrigger aria-label={t.ui.controls.labelled(r.sources, summary)}
+        className={cn(buttonVariants({ variant: 'secondary' }), 'h-10 max-w-[220px] min-w-0 max-md:h-11')}>
+        <Wallet aria-hidden />
+        <span className="truncate">{summary}</span>
+        <ChevronDown className="size-4 shrink-0 text-text-2" aria-hidden />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="glass-pop w-[min(320px,calc(100vw-32px))] p-2">
+        <SourceList groups={groups} value={value} onChange={onChange} label={r.sources} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** 跳交易页的地址：带上时段、分类与所选来源 */
+const txLink = (from: string, to: string, categoryId: string, sources: string[]) => {
+  const p = new URLSearchParams({ from, to, categoryId });
+  for (const id of sources) p.append('accountId', id);
+  return `/transactions?${p}`;
+};
+
 /** 默认选中最近一个已结束的月份；范围里没有已结束的月份时选最后一个月 */
 function pickMonth(d: Trend, wanted: string | null) {
   if (wanted && d.months.some((m) => m.month === wanted)) return wanted;
@@ -86,7 +131,7 @@ function pickMonth(d: Trend, wanted: string | null) {
   return [...d.months].reverse().find((m) => m.month < cur)?.month ?? d.months[11].month;
 }
 
-function TrendCard({ d, view, onView, selected, onSelect }: { d: Trend; view: 'chart' | 'table'; onView: (v: 'chart' | 'table') => void; selected: string; onSelect: (ym: string) => void }) {
+function TrendCard({ d, sources, view, onView, selected, onSelect }: { d: Trend; sources: string[]; view: 'chart' | 'table'; onView: (v: 'chart' | 'table') => void; selected: string; onSelect: (ym: string) => void }) {
   const partial = d.months.find((m) => m.partial);
   const sel = d.months.find((m) => m.month === selected)!;
   return (
@@ -105,7 +150,7 @@ function TrendCard({ d, view, onView, selected, onSelect }: { d: Trend; view: 'c
           hint={d.totals.fullMonths ? [r.avgBasis(d.totals.fullMonths), partial && r.avgExcludes(ymParts(partial.month)[1])].filter(Boolean).join(' · ') : undefined} />
       </dl>
       {view === 'chart' ? <TrendChart months={d.months} asOf={d.asOf} selected={selected} onSelect={onSelect} /> : <TrendTable months={d.months} selected={selected} onSelect={onSelect} />}
-      <MonthDetail m={sel} asOf={d.asOf} />
+      <MonthDetail m={sel} asOf={d.asOf} sources={sources} />
     </Card>
   );
 }
@@ -246,13 +291,13 @@ export function TrendTable({ months, selected, onSelect }: { months: Month[]; se
   );
 }
 
-function MonthDetail({ m, asOf }: { m: Month; asOf: string }) {
+function MonthDetail({ m, asOf, sources }: { m: Month; asOf: string; sources: string[] }) {
   const dt = r.detail;
   const from = `${m.month}-01`;
   const to = monthEnd(m.month);
   // 「未分类」没有分类 ID，交易页无法按它筛选，所以不做成链接
   const top: RankItem[] = m.byCategory.filter((c) => c.value > 0).slice(0, TOP_CATEGORIES).map((c) => ({
-    key: c.id ?? 'none', label: c.name, value: c.value, to: c.id ? `/transactions?${new URLSearchParams({ from, to, categoryId: c.id })}` : undefined,
+    key: c.id ?? 'none', label: c.name, value: c.value, to: c.id ? txLink(from, to, c.id, sources) : undefined,
   }));
   return (
     <div data-month-detail className="mt-5 grid gap-5 rounded-inner bg-inset p-4 md:grid-cols-[260px_minmax(0,1fr)]">
@@ -288,13 +333,13 @@ function periodRange(p: Period, asOf: string, from: string | null, to: string | 
   return [from || `${ym}-01`, to || asOf];
 }
 
-function ShareCard({ asOf, params, set }: { asOf: string; params: URLSearchParams; set: (k: string, v: string | null) => void }) {
+function ShareCard({ asOf, params, set, sources }: { asOf: string; params: URLSearchParams; set: (k: string, v: string | null) => void; sources: string[] }) {
   const sh = r.share;
   const kind = params.get('kind') === 'income' ? 'income' : 'expense';
   const period = (PERIODS as string[]).includes(params.get('period') ?? '') ? (params.get('period') as Period) : 'year';
   const [from, to] = periodRange(period, asOf, params.get('from'), params.get('to'));
   const valid = from <= to;
-  const q = useCategoryShare(from, to, kind, valid);
+  const q = useCategoryShare(from, to, kind, sources, valid);
   return (
     <Card data-category-share>
       <CardTitle extra={
@@ -315,15 +360,15 @@ function ShareCard({ asOf, params, set }: { asOf: string; params: URLSearchParam
       {!valid ? <p className="py-2 text-[14px] text-warn-text">{sh.invalidRange}</p>
         : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
         : !q.data ? <SkeletonRows rows={5} />
-        : <ShareBody d={q.data} />}
+        : <ShareBody d={q.data} sources={sources} />}
       <p className="mt-3 text-[13px] text-text-2">{kind === 'expense' ? sh.noteExpense : sh.noteIncome}</p>
     </Card>
   );
 }
 
-function ShareBody({ d }: { d: CategoryShare }) {
+function ShareBody({ d, sources }: { d: CategoryShare; sources: string[] }) {
   const sh = r.share;
-  const link = (id: string) => `/transactions?${new URLSearchParams({ from: d.from, to: d.to, categoryId: id })}`;
+  const link = (id: string) => txLink(d.from, d.to, id, sources);
   // 有子类的大类整行是展开按钮，展开后末尾给「查看整个大类」的链接；
   // 「（未细分）」交易页无法单独筛选（按大类筛会带上子类，金额对不上），和「未分类」一样不做成链接
   const items: RankItem[] = d.categories.map((c) => ({

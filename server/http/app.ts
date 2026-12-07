@@ -450,13 +450,14 @@ export function createApp(deps: AppDeps) {
   authed.post('/periods/:id/skip', (c) => c.json(L(c).skipPeriod(c.req.param('id'))));
   authed.post('/periods/:id/unskip', (c) => c.json(L(c).unskipPeriod(c.req.param('id'))));
 
+  // 月度收支与分类占比可按来源筛选：accountId 可重复出现（与交易查询相同），不传为全部；订阅成本不受来源影响
   authed.get('/stats/trend', (c) => {
     const r = c.req.query('range') || '12m';
-    return c.json(L(c).monthlyTrend(r === '12m' ? r : /^\d{4}$/.test(r) ? Number(r) : Number.NaN));
+    return c.json(L(c).monthlyTrend(r === '12m' ? r : /^\d{4}$/.test(r) ? Number(r) : Number.NaN, (c.req.queries('accountId') ?? []).filter(Boolean)));
   });
   authed.get('/stats/categories', (c) => {
     const q = c.req.query();
-    return c.json(L(c).categoryShare(q.from ?? '', q.to ?? '', q.kind || 'expense'));
+    return c.json(L(c).categoryShare(q.from ?? '', q.to ?? '', q.kind || 'expense', (c.req.queries('accountId') ?? []).filter(Boolean)));
   });
   authed.get('/stats/subscriptions', (c) => c.json(L(c).subscriptionCostReport()));
   authed.get('/stats/month', (c) => c.json(L(c).monthSummary(c.req.query('ym') || undefined)));

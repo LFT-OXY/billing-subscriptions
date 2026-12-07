@@ -2129,9 +2129,10 @@ export class LedgerService {
   }
 
   // ───────────────────────── 统计 ─────────────────────────
-  /** 统计条目：某段日期内的交易，外币按交易日汇率折合；退款归到原支出的分类 */
-  private statItems(from: string, to: string): StatItem[] {
-    const txs = this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), gte(transactions.date, from), lte(transactions.date, to))).all();
+  /** 统计条目：某段日期内的交易，外币按交易日汇率折合；退款归到原支出的分类。accountIds 为空表示全部来源，否则只算这些来源上的交易 */
+  private statItems(from: string, to: string, accountIds: string[] = []): StatItem[] {
+    const txs = this.db.select().from(transactions)
+      .where(and(eq(transactions.ledgerId, this.ledgerId), gte(transactions.date, from), lte(transactions.date, to), accountIds.length ? inArray(transactions.accountId, accountIds) : undefined)).all();
     const subTx = new Set(this.db.select({ id: subscriptionPeriods.matchedTxId }).from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), sql`${subscriptionPeriods.matchedTxId} is not null`)).all().map((x) => x.id));
     const cats = this.categoryMap();
     const fx = this.fxMemo();
@@ -2153,25 +2154,29 @@ export class LedgerService {
     // 总览与 /stats/month 的返回形状保持不变：分类只给名称和金额（分类 ID 只在趋势里用于跳转）
     return { ...m, byCategory: m.byCategory.map(({ name, value }) => ({ name, value })) };
   }
-  /** 月度趋势：近 12 个月或某个自然年，按月序列、合计与月均（月均不含未结束的当月） */
-  monthlyTrend(range: '12m' | number) {
+  /** 月度趋势：近 12 个月或某个自然年，按月序列、合计与月均（月均不含未结束的当月）。
+   * 按来源筛选时，月均从所选来源的首笔交易算起、empty 表示所选来源没有交易；可选年份仍按整个账本，切换来源时不变 */
+  monthlyTrend(range: '12m' | number, accountIds: string[] = []) {
     const today = this.today;
     const thisYear = Number(today.slice(0, 4));
     if (range !== '12m' && !(Number.isInteger(range) && range >= 1970 && range <= thisYear)) rule(t.rule.invalidTrendRange, 'range');
     const months = trendMonths(range, today);
     const current = monthOf(today);
-    const series = summarizeByMonth(this.statItems(`${months[0]}-01`, monthEnd(months[11])), months).map((m) => ({ ...m, partial: m.month === current }));
-    const first = this.db.select({ d: sql<string | null>`min(${transactions.date})` }).from(transactions).where(eq(transactions.ledgerId, this.ledgerId)).get()?.d ?? null;
-    const firstYear = first ? Math.min(Number(first.slice(0, 4)), thisYear) : thisYear;
+    const series = summarizeByMonth(this.statItems(`${months[0]}-01`, monthEnd(months[11]), accountIds), months).map((m) => ({ ...m, partial: m.month === current }));
+    const firstDate = (filtered: boolean) => this.db.select({ d: sql<string | null>`min(${transactions.date})` }).from(transactions)
+      .where(and(eq(transactions.ledgerId, this.ledgerId), filtered && accountIds.length ? inArray(transactions.accountId, accountIds) : undefined)).get()?.d ?? null;
+    const firstAll = firstDate(false);
+    const first = accountIds.length ? firstDate(true) : firstAll;
+    const firstYear = firstAll ? Math.min(Number(firstAll.slice(0, 4)), thisYear) : thisYear;
     const years = Array.from({ length: thisYear - firstYear + 1 }, (_, i) => thisYear - i);
     return { range, months: series, totals: trendTotals(series, current, first ? monthOf(first) : null), asOf: today, years, empty: !first };
   }
 
-  /** 分类占比：某段日期内按两级分类汇总支出（已扣退款）或收入 */
-  categoryShare(from: string, to: string, kind: string): { from: string; to: string; kind: 'expense' | 'income'; total: number; fxFallback: boolean; categories: CategoryShare[] } {
+  /** 分类占比：某段日期内按两级分类汇总支出（已扣退款）或收入；accountIds 为空表示全部来源 */
+  categoryShare(from: string, to: string, kind: string, accountIds: string[] = []): { from: string; to: string; kind: 'expense' | 'income'; total: number; fxFallback: boolean; categories: CategoryShare[] } {
     if (!isIsoDate(from) || !isIsoDate(to) || from > to) rule(t.rule.invalidShareRange, 'from');
     if (kind !== 'expense' && kind !== 'income') return rule(t.rule.invalidShareKind, 'kind');
-    return { from, to, kind, ...summarizeByCategory(this.statItems(from, to), kind) };
+    return { from, to, kind, ...summarizeByCategory(this.statItems(from, to, accountIds), kind) };
   }
 
   // ───────────────────────── 提醒 ─────────────────────────

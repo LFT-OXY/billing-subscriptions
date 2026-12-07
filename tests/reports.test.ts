@@ -434,3 +434,135 @@ describe('订阅成本接口', () => {
     }
   });
 });
+
+// 统计按来源筛选（12-07-flow-and-subscriptions 工单 07）：月度收支与分类占比可只看一个或几个来源，缺省为全部；订阅成本不受影响
+function threeSourceLedger() {
+  const env = createTestEnv('2026-12-06');
+  const L = env.ledger;
+  const src = (name: string, type: 'cash' | 'credit' | 'platform') => L.addAccount({ name, type, currency: 'CNY' }).data!.id;
+  const cash = src('现金', 'cash');
+  const card = src('招行信用卡', 'credit');
+  const wechat = src('微信', 'platform');
+  const id = (k: string) => L.categoryIdByKey(k)!;
+  const add = (kind: 'expense' | 'income', amount: number, accountId: string, date: string, categoryId?: string) =>
+    L.addTransaction({ kind, amount: toMinor(amount), accountId, date, merchantName: `商户${amount}`, ...(categoryId ? { categoryId } : {}) });
+  add('expense', 100, cash, '2026-11-03', id('food'));
+  add('expense', 200, card, '2026-11-04', id('transport-taxi'));
+  add('expense', 40, card, '2026-12-02', id('food-coffee'));
+  add('expense', 7, wechat, '2026-11-05', id('food-coffee'));
+  add('income', 3000, card, '2026-11-10', id('income-salary'));
+  add('expense', 50, cash, '2025-03-01', id('food'));
+  return { env, L, id, cash, card, wechat };
+}
+
+describe('统计按来源筛选：服务层', () => {
+  it('月度收支：只看一个来源时合计与每月只含该来源；几个来源时为它们之和；不传为全部', () => {
+    const { L, cash, card, wechat } = threeSourceLedger();
+    const one = L.monthlyTrend('12m', [card]);
+    expect(one.totals).toMatchObject({ expense: toMinor(240), income: toMinor(3000) });
+    expect(one.months.find((m) => m.month === '2026-11')).toMatchObject({ expense: toMinor(200), income: toMinor(3000) });
+    const two = L.monthlyTrend('12m', [card, wechat]);
+    expect(two.totals).toMatchObject({ expense: toMinor(247), income: toMinor(3000) });
+    const all = L.monthlyTrend('12m');
+    expect(all.totals).toMatchObject({ expense: toMinor(347), income: toMinor(3000) });
+    expect(L.monthlyTrend('12m', []).totals).toEqual(all.totals);
+    expect(L.monthlyTrend('12m', [cash]).totals).toMatchObject({ expense: toMinor(100), income: 0 });
+  });
+  it('月度收支：所选来源从没有交易时标记为空；可选年份仍按整个账本，不随来源变', () => {
+    const { L } = threeSourceLedger();
+    const none = L.addAccount({ name: '花呗', type: 'credit', currency: 'CNY' }).data!.id;
+    const r = L.monthlyTrend('12m', [none]);
+    expect(r.empty).toBe(true);
+    expect(r.totals).toMatchObject({ expense: 0, income: 0 });
+    expect(r.years).toEqual([2026, 2025]);
+    expect(L.monthlyTrend('12m').empty).toBe(false);
+  });
+  it('分类占比：只算所选来源的交易；几个来源时合并；不传为全部', () => {
+    const { L, id, card, wechat } = threeSourceLedger();
+    const one = L.categoryShare('2026-11-01', '2026-12-31', 'expense', [card]);
+    expect(one.total).toBe(toMinor(240));
+    expect(one.categories.map((c) => [c.id, c.value])).toEqual([[id('transport'), toMinor(200)], [id('food'), toMinor(40)]]);
+    const two = L.categoryShare('2026-11-01', '2026-12-31', 'expense', [card, wechat]);
+    expect(two.total).toBe(toMinor(247));
+    expect(two.categories.find((c) => c.id === id('food'))?.value).toBe(toMinor(47));
+    expect(L.categoryShare('2026-11-01', '2026-12-31', 'expense').total).toBe(toMinor(347));
+    expect(L.categoryShare('2026-11-01', '2026-12-31', 'income', [wechat])).toMatchObject({ total: 0, categories: [] });
+  });
+});
+
+describe('统计按来源筛选：接口', () => {
+  async function setup() {
+    const dir = mkdtempSync(path.join(tmpdir(), 'bs-src-'));
+    const app = createApp({ db: openDatabase(':memory:'), config: { dataDir: dir, trustProxy: false, cookieSecure: 'auto', maxUploadBytes: 1024 * 1024 }, now: () => new Date('2026-12-06T02:00:00Z') });
+    let cookie = '';
+    const req = async (method: string, url: string, body?: unknown) => {
+      const h: Record<string, string> = { origin: 'http://localhost', 'content-type': 'application/json' };
+      if (cookie) h.cookie = cookie;
+      const res = await app.request(url, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+      const set = res.headers.get('set-cookie');
+      if (set) cookie = set.split(';')[0];
+      return { status: res.status, data: (await res.json()) as any };
+    };
+    const get = (u: string) => req('GET', u);
+    const post = (u: string, b: unknown = {}) => req('POST', u, b);
+    await post('/api/setup', { username: 'admin', password: 'admin password 123' });
+    const acc = async (name: string, type: string) => (await post('/api/accounts', { name, type, currency: 'CNY' })).data.data.id as string;
+    const cash = await acc('现金', 'cash');
+    const card = await acc('招行信用卡', 'credit');
+    const wechat = await acc('微信', 'platform');
+    for (const [amount, accountId, kind] of [[10000, cash, 'expense'], [20000, card, 'expense'], [700, wechat, 'expense'], [300000, card, 'income']] as const) {
+      expect((await post('/api/transactions', { kind, amount, accountId, merchantName: `商户${amount}`, date: '2026-12-02' })).status).toBe(200);
+    }
+    await post('/api/subscriptions', { name: 'iCloud', amount: 2100, currency: 'CNY', cycle: { unit: 'month', every: 1 }, startDate: '2026-12-20', accountId: card, autoPost: false });
+    return { dir, get, cash, card, wechat };
+  }
+  it('月度收支：单个来源、重复的 accountId 多个来源、不传为全部', async () => {
+    const s = await setup();
+    try {
+      const one = await s.get(`/api/stats/trend?range=12m&accountId=${s.card}`);
+      expect(one.status).toBe(200);
+      expect(one.data.totals).toMatchObject({ expense: 20000, income: 300000 });
+      const two = await s.get(`/api/stats/trend?range=12m&accountId=${s.card}&accountId=${s.wechat}`);
+      expect(two.status).toBe(200);
+      expect(two.data.totals).toMatchObject({ expense: 20700, income: 300000 });
+      const all = await s.get('/api/stats/trend?range=12m');
+      expect(all.status).toBe(200);
+      expect(all.data.totals).toMatchObject({ expense: 30700, income: 300000 });
+      expect((await s.get('/api/stats/trend?range=12m&accountId=')).data.totals).toMatchObject({ expense: 30700 });
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+  it('分类占比：单个来源、多个来源、不传为全部', async () => {
+    const s = await setup();
+    try {
+      const q = '/api/stats/categories?from=2026-12-01&to=2026-12-31';
+      const one = await s.get(`${q}&accountId=${s.cash}`);
+      expect(one.status).toBe(200);
+      expect(one.data).toMatchObject({ kind: 'expense', total: 10000 });
+      const two = await s.get(`${q}&accountId=${s.cash}&accountId=${s.wechat}`);
+      expect(two.status).toBe(200);
+      expect(two.data.total).toBe(10700);
+      const all = await s.get(q);
+      expect(all.status).toBe(200);
+      expect(all.data.total).toBe(30700);
+      const inc = await s.get(`${q}&kind=income&accountId=${s.cash}`);
+      expect(inc.status).toBe(200);
+      expect(inc.data).toMatchObject({ total: 0, categories: [] });
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+  it('订阅成本不受来源参数影响', async () => {
+    const s = await setup();
+    try {
+      const plain = await s.get('/api/stats/subscriptions');
+      expect(plain.status).toBe(200);
+      expect(plain.data.totals).toMatchObject({ count: 1, monthlyCNY: 2100 });
+      const filtered = await s.get(`/api/stats/subscriptions?accountId=${s.cash}`);
+      expect(filtered.data.totals).toEqual(plain.data.totals);
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+});

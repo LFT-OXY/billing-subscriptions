@@ -9,14 +9,14 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Card, categoryItems, ConfirmDialog, EmptyState, ErrorState, Field, Money, PageHeader, SkeletonRows, StatusTag, mdw } from '@/components/common';
-import { FilterTags, SourcePicker, ToggleChips, type SourceGroup } from '@/components/filters';
+import { FilterTags, groupSources, SourcePicker, ToggleChips } from '@/components/filters';
 import { Select } from '@/components/ui/select';
 import { DatePicker } from '@/components/ui/calendar';
 import { useQuickAdd } from '@/components/QuickAdd';
 import { api, ApiError, type Result } from '@/lib/api';
 import { formatMoney, t, toMajor, toMinor } from '@/lib/i18n';
 import { useAccounts, useCategories, useLedgerAction, useMe, useMerchants, useTransactions } from '@/lib/queries';
-import type { Account, Attachment, Tx } from '@/lib/types';
+import type { Attachment, Tx } from '@/lib/types';
 import { addDays, addMonths, monthEnd } from '@shared/dates.ts';
 
 const x = t.ui.tx;
@@ -29,8 +29,6 @@ const MULTI_KEYS = ['accountId', 'kind'] as const;
 // 面板里的条件：这些才显示为可删标签、计入「筛选」按钮上的数量
 const PANEL_KEYS = ['accountId', 'kind', 'categoryId', 'merchantId', 'min', 'max'] as const;
 const PAGE = 100;
-// 来源分组顺序与设计稿一致：信用卡、花呗 / 白条、储蓄卡、支付平台、现金
-const SOURCE_ORDER: Account['type'][] = ['credit', 'credit_line', 'debit', 'platform', 'cash'];
 
 type Preset = 'all' | 'month' | 'last' | 'last3' | 'last30' | 'year';
 const PRESETS: Preset[] = ['all', 'month', 'last', 'last3', 'last30', 'year'];
@@ -135,10 +133,7 @@ function FilterBar({ params, update }: { params: URLSearchParams; update: Update
     (min || max) && { key: 'amount', label: x.tag(x.amountShort, `${min || x.unbounded}${x.rangeSep}${max || x.unbounded}`), onRemove: () => update({ min: '', max: '' }) },
   ].filter((v): v is { key: string; label: string; onRemove: () => void } => !!v);
   const clearPanel = () => update(Object.fromEntries(PANEL_KEYS.map((k) => [k, ''])));
-  const sourceGroups: SourceGroup[] = SOURCE_ORDER.map((type) => ({
-    label: t.accountType[type],
-    items: accList.filter((a) => a.type === type).map((a) => ({ id: a.id, name: a.name, last4: a.last4 })),
-  })).filter((g) => g.items.length);
+  const sourceGroups = groupSources(accList);
   const panel = (
     <div className="grid gap-4">
       <div className="grid gap-2">

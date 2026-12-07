@@ -210,6 +210,7 @@ export const ui = {
     columnAria: (month: string, expense: string, income: string) => `${month}：支出 ${expense}，收入 ${income}`,
     cols: { month: '月份', expense: '支出', subscription: '其中订阅', refund: '退款冲减', income: '收入', net: '结余' },
     detail: { expense: '支出（已扣退款）', subscription: '其中订阅', refund: '退款冲减', income: '收入', topCategories: '该月支出最多的分类', noExpense: '这个月没有支出', fxFallback: '这个月部分外币用了替代日期汇率' },
+    sources: '来源', sourcesEmptyTitle: '所选来源没有交易', sourcesEmptyLead: '换几个来源，或清空来源看全部来源的收支。',
     emptyTitle: '还没有可统计的交易', emptyLead: '导入支付宝或微信账单、或者记几笔之后，这里会出现每月收支趋势和分类占比。', importBill: '导入账单',
     share: {
       title: '分类占比', kindLabel: '收支', expense: '支出', income: '收入', periodLabel: '时间段', month: '本月', last: '上月', year: '今年', custom: '自选',

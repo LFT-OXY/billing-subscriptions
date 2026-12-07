@@ -1,4 +1,4 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、订阅到期自动记账 / 只提醒 / 跳过某期、AI 草稿按批次处理、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则、AI 附件、Bark 通知渠道、Telegram 未配置时的提示、交易筛选收拢（来源多选、可删标签、刷新保留）
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、订阅到期自动记账 / 只提醒 / 跳过某期、AI 草稿按批次处理、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、统计按来源筛选、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则、AI 附件、Bark 通知渠道、Telegram 未配置时的提示、交易筛选收拢（来源多选、可删标签、刷新保留）
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { deflateSync } from 'node:zlib';
@@ -441,6 +441,53 @@ test('统计：订阅成本按月均 / 年均排序，勾选排除后合计重�
   await cost.getByRole('link', { name: /成本年付会员/ }).click();
   await expect(page).toHaveURL(/\/subscriptions\/[\w-]+$/);
   await expect(page.getByRole('heading', { name: '成本年付会员' })).toBeVisible();
+});
+
+test('统计：按来源筛选，勾两个来源后分类占比只含它们、写进地址，点分类打开的交易页带上来源；所选来源没有交易时显示空状态，订阅成本照常显示', async ({ page }) => {
+  await login(page);
+  const acc = async (name: string, type: string) => (await (await page.request.post('/api/accounts', { data: { name, type, currency: 'CNY' } })).json()).data.id as string;
+  const [a, b, c, none] = [await acc('统计来源甲', 'credit'), await acc('统计来源乙', 'platform'), await acc('统计来源丙', 'cash'), await acc('统计来源丁', 'debit')];
+  const cats = (await (await page.request.get('/api/categories')).json()).items as { id: string; name: string }[];
+  const cat = (name: string) => cats.find((x) => x.name === name)!.id;
+  const today = shanghaiToday();
+  for (const [accountId, amount, merchantName, categoryId] of [[a, 1234, '来源甲店', cat('咖啡茶饮')], [b, 2000, '来源乙店', cat('正餐')], [c, 999, '来源丙店', cat('正餐')]] as const)
+    expect((await page.request.post('/api/transactions', { data: { kind: 'expense', amount, accountId, merchantName, date: today, categoryId } })).ok()).toBe(true);
+
+  await page.goto('/reports');
+  const share = page.locator('[data-category-share]');
+  await expect(share.getByRole('heading', { name: '分类占比' })).toBeVisible();
+  await page.getByRole('button', { name: '来源：全部来源' }).click();
+  const list = page.getByRole('group', { name: '来源' });
+  await list.getByRole('checkbox', { name: /统计来源甲/ }).click();
+  await list.getByRole('checkbox', { name: /统计来源乙/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: '来源：已选 2 个' })).toBeVisible();
+  expect(new URL(page.url()).searchParams.getAll('accountId').sort()).toEqual([a, b].sort());
+  // 今年的支出只剩这两个来源的 ¥12.34 + ¥20.00
+  await expect(share.getByText(/^合计/)).toContainText('¥32.34');
+
+  // 刷新后来源选择仍在
+  await page.reload();
+  await expect(page.getByRole('button', { name: '来源：已选 2 个' })).toBeVisible();
+  await share.getByRole('button', { name: /^餐饮/ }).click();
+  await share.getByRole('link', { name: '查看「餐饮」全部交易' }).click();
+  await expect(page).toHaveURL(/\/transactions\?/);
+  expect(new URL(page.url()).searchParams.getAll('accountId').sort()).toEqual([a, b].sort());
+  await expect(page.getByRole('button', { name: '去掉条件：来源：2 个' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^来源甲店/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^来源乙店/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^来源丙店/ })).toHaveCount(0);
+
+  // 只选一个没有交易的来源：月度收支与分类占比换成空状态，订阅成本照常；「清空来源」回到全部
+  await page.goto(`/reports?accountId=${none}`);
+  await expect(page.getByText('所选来源没有交易')).toBeVisible();
+  await expect(page.getByRole('button', { name: '来源：统计来源丁' })).toBeVisible();
+  await expect(page.locator('[data-subscription-cost]').getByRole('heading', { name: '订阅成本' })).toBeVisible();
+  await expect(page.locator('[data-category-share]')).toHaveCount(0);
+  await page.getByRole('button', { name: '清空来源' }).click();
+  await expect(page.getByRole('button', { name: '来源：全部来源' })).toBeVisible();
+  await expect(share.getByRole('heading', { name: '分类占比' })).toBeVisible();
+  expect(new URL(page.url()).searchParams.getAll('accountId')).toEqual([]);
 });
 
 test('分类与商户：头像菜单进入，标签写进地址刷新不丢；新建、改名、调整顺序（记一笔下拉跟着变）、迁移并删除在用分类、直接删除没用的分类', async ({ page }) => {
