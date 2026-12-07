@@ -1,11 +1,11 @@
 // 账本服务：一个账本内的全部业务操作。领域规则来自 server/domain 的纯函数，这里负责持久化与编排。
 // 约定：每个修改操作都在一个 SQLite 事务里完成，并在结束前调用 settle()（生成扣费期、自动记账、自动匹配）。
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { alias, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { addDays, dayOfMonth, diffDays, isIsoDate, isValidTimeZone, monthEnd, monthOf } from '../../shared/dates.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
-import { CURRENCIES, convertFromBase, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
+import { CURRENCIES, CURRENCY_CODES, convertFromBase, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
 import type { DB } from '../db/index.ts';
 import {
   accounts, categories, categoryRules, drafts, fxOverrides, fxRates, importBatches, ledgers, merchantAliases, merchantMerges, merchants, payMethodMaps,
@@ -31,6 +31,7 @@ export interface LedgerScope {
 type AccountRow = typeof accounts.$inferSelect;
 type TxRow = typeof transactions.$inferSelect;
 type DraftRow = typeof drafts.$inferSelect;
+type AiDraftColumns = Partial<Pick<DraftRow, 'idempotencyKey' | 'tokenName' | 'sourceNote' | 'requestHash'>>;
 type SubRow = typeof subscriptions.$inferSelect;
 type PeriodRow = typeof subscriptionPeriods.$inferSelect;
 type AccountType = AccountRow['type'];
@@ -101,6 +102,31 @@ export interface TxInput {
   note?: string;
   original?: { amount: number; currency: Currency } | null;
 }
+/** AI 经 MCP 提交的交易草稿（金额为主单位，币种缺省时用账户币种）；字段类型已由 MCP 层检查，取值在这里校验 */
+export interface AiTxItem {
+  kind?: string; date?: string; time?: string; amount?: number; currency?: string; accountId?: string; toAccountId?: string;
+  merchantName?: string; categoryId?: string; note?: string;
+}
+export interface AiSubItem {
+  name?: string; amount?: number; currency?: string; accountId?: string; cycleUnit?: string; cycleEvery?: number; startDate?: string;
+  trialEnd?: string; categoryId?: string; note?: string;
+}
+/** 同一次 AI 调用：幂等键与来源说明原样传入，在这里校验；tokenName 是令牌当前名称，存为快照 */
+export interface AiSubmitMeta { idempotencyKey: unknown; sourceNote: unknown; tokenName: string }
+export interface AiSubmitResult { batchId: string; draftIds: string[]; message: string }
+export const AI_SUBMIT_MAX = 50;
+export const IDEMPOTENCY_KEY_MIN = 8;
+export const IDEMPOTENCY_KEY_MAX = 128;
+export const SOURCE_NOTE_MAX = 200;
+const AI_TX_KINDS = ['expense', 'income', 'transfer', 'refund'] as const;
+const CYCLE_UNITS = ['day', 'week', 'month', 'year'] as const;
+const DRAFT_STATUSES = ['pending', 'confirmed', 'discarded'] as const;
+export type DraftStatus = (typeof DRAFT_STATUSES)[number];
+const isHm = (x: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x);
+/** 键排序后的 JSON：同内容不同键顺序得到同一个指纹 */
+const canonical = (v: unknown): string => Array.isArray(v) ? `[${v.map(canonical).join(',')}]`
+  : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter((k) => (v as Record<string, unknown>)[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(',')}}`
+  : JSON.stringify(v);
 export interface TxQuery {
   keyword?: string;
   from?: string;
@@ -1238,7 +1264,7 @@ export class LedgerService {
   }
 
   // ───────────────────────── 草稿 ─────────────────────────
-  private addTxDraft(payload: TxPayload, source: 'alipay' | 'wechat' | 'ai' | 'manual', batchId: string | null, extraFlags: DraftFlags = {}, ms = this.loadMerchants(), idempotencyKey?: string) {
+  private addTxDraft(payload: TxPayload, source: 'alipay' | 'wechat' | 'ai' | 'manual', batchId: string | null, extraFlags: DraftFlags = {}, ms = this.loadMerchants(), extra: AiDraftColumns = {}) {
     const flags: DraftFlags = { ...extraFlags };
     if (payload.kind !== 'transfer') {
       const m = this.merchantFor(payload.merchantName, ms);
@@ -1261,7 +1287,7 @@ export class LedgerService {
     }
     const row = this.db.insert(drafts).values({
       id: randomUUID(), ledgerId: this.ledgerId, kind: 'transaction', source, batchId, status: 'pending', flags: flags as Record<string, unknown>,
-      payload: payload as unknown as Record<string, unknown>, platform: payload.platform ?? null, platformTxId: payload.platformTxId ?? null, idempotencyKey: idempotencyKey ?? null,
+      payload: payload as unknown as Record<string, unknown>, platform: payload.platform ?? null, platformTxId: payload.platformTxId ?? null, ...extra,
     }).returning().get();
     return row;
   }
@@ -1511,18 +1537,36 @@ export class LedgerService {
   }
   /** 批量确认没有问题的交易草稿；修改 / 删除提议和订阅草稿必须单独确认 */
   confirmAllClean(): Result<{ confirmed: number; left: number }> {
+    return this.atomic(() => this.confirmClean(this.pendingDrafts()));
+  }
+  private confirmClean(list: DraftRow[]): Result<{ confirmed: number; left: number }> {
+    let ok = 0, left = 0;
+    const ordered = [...list.filter((d) => (d.payload as { kind?: string }).kind !== 'refund'), ...list.filter((d) => (d.payload as { kind?: string }).kind === 'refund')];
+    for (const d of ordered) {
+      if (d.kind !== 'transaction' || this.draftBlockers(d).length) { left++; continue; }
+      if (this.confirmTxDraft(d, {}).ok) ok++;
+      else left++;
+    }
+    if (!ok) rule(t.rule.noCleanDrafts);
+    this.settle();
+    return { ok: true, message: t.result.confirmAll(ok, left), data: { confirmed: ok, left } };
+  }
+  /** 同一批次（一次 AI 调用或一次导入）的待处理草稿；批次不存在时 404 */
+  private pendingInBatch(batchId: string) {
+    const list = this.pendingDrafts().filter((d) => d.batchId === batchId);
+    if (!list.length && !this.db.select({ id: drafts.id }).from(drafts).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.batchId, batchId))).get()) notFound(t.rule.batchNotFound);
+    return list;
+  }
+  /** 按批次确认：规则与「批量确认」相同，只收这一批里没有问题的交易草稿 */
+  confirmBatch(batchId: string): Result<{ confirmed: number; left: number }> {
+    return this.atomic(() => this.confirmClean(this.pendingInBatch(batchId)));
+  }
+  discardBatch(batchId: string): Result<{ discarded: number }> {
     return this.atomic(() => {
-      let ok = 0, left = 0;
-      const list = this.pendingDrafts();
-      const ordered = [...list.filter((d) => (d.payload as { kind?: string }).kind !== 'refund'), ...list.filter((d) => (d.payload as { kind?: string }).kind === 'refund')];
-      for (const d of ordered) {
-        if (d.kind !== 'transaction' || this.draftBlockers(d).length) { left++; continue; }
-        if (this.confirmTxDraft(d, {}).ok) ok++;
-        else left++;
-      }
-      if (!ok) rule(t.rule.noCleanDrafts);
-      this.settle();
-      return { ok: true, message: t.result.confirmAll(ok, left), data: { confirmed: ok, left } };
+      const list = this.pendingInBatch(batchId);
+      if (!list.length) rule(t.rule.draftHandled);
+      for (const d of list) this.resolveDraft(d.id, 'discarded');
+      return { ok: true, message: t.result.batchDiscarded(list.length), data: { discarded: list.length } };
     });
   }
   discardDraft(id: string): Result {
@@ -1556,7 +1600,7 @@ export class LedgerService {
       if (!isIsoDate(tx.date)) rule(t.rule.invalidDate, 'date');
       this.assertCategoryExists(tx.categoryId);
       const payload: TxPayload = { time: null, currency: 'CNY', accountId: null, merchantId: null, merchantName: '', categoryId: null, note: '', ...tx };
-      const d = this.addTxDraft(payload, source, null, {}, undefined, idempotencyKey);
+      const d = this.addTxDraft(payload, source, null, {}, undefined, { idempotencyKey: idempotencyKey ?? null });
       return { ok: true, message: t.result.done, data: { id: d.id } };
     });
   }
@@ -1564,6 +1608,113 @@ export class LedgerService {
     this.assertCategoryExists(sub.categoryId);
     const row = this.db.insert(drafts).values({ id: randomUUID(), ledgerId: this.ledgerId, kind: 'subscription', source, batchId: null, status: 'pending', flags: {}, payload: sub as unknown as Record<string, unknown>, idempotencyKey: idempotencyKey ?? null }).returning().get();
     return { ok: true, message: t.result.done, data: { id: row.id } };
+  }
+  /**
+   * AI 一次提交的幂等处理：同一账本内，幂等键记在本批第一条草稿上，连同请求内容指纹。
+   * 同键同内容 → 返回首次结果（不新建、不更新）；同键不同内容 → 拒绝。键与说明不合法时整次拒绝。
+   */
+  private aiSubmission(meta: AiSubmitMeta, content: unknown, create: (batchId: string, cols: (first: boolean) => AiDraftColumns) => string[]): Result<AiSubmitResult> {
+    const key = meta.idempotencyKey;
+    if (typeof key !== 'string' || key.length < IDEMPOTENCY_KEY_MIN || key.length > IDEMPOTENCY_KEY_MAX) rule(t.rule.idempotencyKeyInvalid(IDEMPOTENCY_KEY_MIN, IDEMPOTENCY_KEY_MAX), 'idempotencyKey');
+    const note = typeof meta.sourceNote === 'string' ? meta.sourceNote.trim() : '';
+    if (!note) rule(t.rule.sourceNoteRequired, 'sourceNote');
+    if ([...note].length > SOURCE_NOTE_MAX) rule(t.rule.sourceNoteTooLong(SOURCE_NOTE_MAX), 'sourceNote');
+    const hash = createHash('sha256').update(canonical({ sourceNote: note, content })).digest('hex');
+    return this.atomic(() => {
+      const first = this.db.select().from(drafts).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.idempotencyKey, key as string))).get();
+      if (first) {
+        if (first.requestHash !== hash || !first.batchId) rule(t.rule.idempotencyKeyReused, 'idempotencyKey');
+        const ids = this.db.select({ id: drafts.id }).from(drafts).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.batchId, first.batchId!))).orderBy(sql`rowid`).all().map((x) => x.id);
+        return { ok: true, message: t.result.aiSubmitted(ids.length), data: { batchId: first.batchId!, draftIds: ids, message: t.result.aiSubmitted(ids.length) } };
+      }
+      const batchId = randomUUID();
+      const ids = create(batchId, (isFirst) => ({ tokenName: meta.tokenName, sourceNote: note, ...(isFirst ? { idempotencyKey: key as string, requestHash: hash } : {}) }));
+      return { ok: true, message: t.result.aiSubmitted(ids.length), data: { batchId, draftIds: ids, message: t.result.aiSubmitted(ids.length) } };
+    });
+  }
+  /** 主单位金额 → 最小单位；小数位超过币种精度或不大于 0 时拒绝 */
+  private aiAmount(amount: unknown, cur: Currency) {
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) rule(t.rule.amountPositive, 'amount');
+    const scaled = (amount as number) * 10 ** CURRENCIES[cur].digits;
+    const minor = Math.round(scaled);
+    if (Math.abs(scaled - minor) > 1e-6) rule(t.rule.amountPrecision(t.currency[cur], CURRENCIES[cur].digits), 'amount');
+    if (minor <= 0) rule(t.rule.amountPositive, 'amount');
+    return minor;
+  }
+  private aiCurrency(cur: unknown, fallback: Currency): Currency {
+    if (cur === undefined) return fallback;
+    if (!isCurrency(cur)) rule(t.server.mcp.badEnum('currency', CURRENCY_CODES), 'currency');
+    return cur as Currency;
+  }
+  private aiTxPayload(x: AiTxItem): TxPayload {
+    if (!AI_TX_KINDS.includes(x.kind as (typeof AI_TX_KINDS)[number])) rule(t.server.mcp.badEnum('kind', AI_TX_KINDS), 'kind');
+    const kind = x.kind as TxKind;
+    if (!isIsoDate(x.date)) rule(t.server.mcp.badDate, 'date');
+    if (x.time !== undefined && !isHm(x.time)) rule(t.rule.badTime, 'time');
+    const acc = this.account(x.accountId) ?? rule(t.rule.aiAccountNotFound('accountId'), 'accountId');
+    if (acc.archived) rule(t.rule.accountArchived(acc.name), 'accountId');
+    const currency = this.aiCurrency(x.currency, acc.currency);
+    const amount = this.aiAmount(x.amount, currency);
+    let toAccountId: string | null = null;
+    if (kind === 'transfer') {
+      if (!x.toAccountId) rule(t.rule.aiToAccountRequired, 'toAccountId');
+      const to = this.account(x.toAccountId) ?? rule(t.rule.aiAccountNotFound('toAccountId'), 'toAccountId');
+      if (to.id === acc.id) rule(t.rule.sameAccount, 'toAccountId');
+      toAccountId = to.id;
+    } else if (!x.merchantName?.trim()) rule(t.rule.aiMerchantRequired, 'merchantName');
+    this.assertCategoryExists(x.categoryId);
+    return {
+      kind, date: x.date!, time: x.time ?? null, amount, currency, accountId: acc.id, toAccountId, merchantId: null,
+      merchantName: kind === 'transfer' ? '' : x.merchantName!.trim(), categoryId: kind === 'transfer' ? null : (x.categoryId ?? null), note: x.note?.trim() ?? '',
+    };
+  }
+  /** AI 提交交易草稿：一次 ≤50 条、共享一个批次；任意一条不合法则整次拒绝，错误指明第几条 */
+  submitAiTransactionDrafts(meta: AiSubmitMeta, items: AiTxItem[]): Result<AiSubmitResult> {
+    if (!items.length) rule(t.rule.aiItemsEmpty, 'items');
+    if (items.length > AI_SUBMIT_MAX) rule(t.rule.aiItemsTooMany(AI_SUBMIT_MAX, items.length), 'items');
+    return this.aiSubmission(meta, { kind: 'transaction', items }, (batchId, cols) => {
+      const payloads = items.map((x, i) => {
+        try {
+          return this.aiTxPayload(x);
+        } catch (err) {
+          if (err instanceof RuleError) throw new RuleError(t.rule.aiItem(i + 1, err.message), err.field, err.status === 404 ? 422 : err.status);
+          throw err;
+        }
+      });
+      const ms = this.loadMerchants();
+      return payloads.map((p, i) => this.addTxDraft(p, 'ai', batchId, {}, ms, cols(i === 0)).id);
+    });
+  }
+  /** AI 提交订阅草稿：确认后按 P1 规则成为正式订阅 */
+  submitAiSubscriptionDraft(meta: AiSubmitMeta, x: AiSubItem): Result<AiSubmitResult> {
+    return this.aiSubmission(meta, { kind: 'subscription', sub: x }, (batchId, cols) => {
+      const acc = this.account(x.accountId) ?? rule(t.rule.aiAccountNotFound('accountId'), 'accountId');
+      if (!CYCLE_UNITS.includes(x.cycleUnit as (typeof CYCLE_UNITS)[number])) rule(t.server.mcp.badEnum('cycleUnit', CYCLE_UNITS), 'cycleUnit');
+      if (!isIsoDate(x.startDate)) rule(t.server.mcp.badDate, 'startDate');
+      if (x.trialEnd !== undefined && !isIsoDate(x.trialEnd)) rule(t.server.mcp.badDate, 'trialEnd');
+      const currency = this.aiCurrency(x.currency, acc.currency);
+      const sub: SubscriptionInput = {
+        name: x.name?.trim() ?? '', amount: this.aiAmount(x.amount, currency), currency, accountId: acc.id,
+        cycle: { unit: x.cycleUnit as Cycle['unit'], every: x.cycleEvery ?? 1 }, startDate: x.startDate!,
+        ...(x.trialEnd !== undefined ? { trialEnd: x.trialEnd } : {}), categoryId: x.categoryId ?? null, note: x.note?.trim() ?? '',
+      };
+      // 与网页新建订阅同一套校验（名称、周期、分类须为支出类等）
+      this.validateSub(sub, false);
+      const row = this.db.insert(drafts).values({
+        id: randomUUID(), ledgerId: this.ledgerId, kind: 'subscription', source: 'ai', batchId, status: 'pending', flags: {}, payload: sub as unknown as Record<string, unknown>, ...cols(true),
+      }).returning().get();
+      return [row.id];
+    });
+  }
+  /** 本账本里 AI 提交过的草稿及其处理状态，新的在前 */
+  listAiDrafts(q: { status?: DraftStatus; batchId?: string; limit: number; offset: number }) {
+    const rows = this.db.select().from(drafts)
+      .where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.source, 'ai'), q.status ? eq(drafts.status, q.status) : undefined, q.batchId ? eq(drafts.batchId, q.batchId) : undefined))
+      .orderBy(desc(drafts.createdAt), sql`rowid desc`).limit(q.limit).offset(q.offset).all();
+    return rows.map((d) => ({
+      id: d.id, batchId: d.batchId, kind: d.kind, status: d.status, title: this.draftTitle(d), tokenName: d.tokenName, sourceNote: d.sourceNote,
+      createdAt: d.createdAt, resolvedAt: d.resolvedAt, resultId: d.resultId,
+    }));
   }
   proposeModify(source: 'ai' | 'manual', targetId: string, changes: Partial<Record<(typeof PICK_KEYS)[number], unknown>>, reason: string): Result<{ id: string }> {
     const tx = this.getTransaction(targetId) ?? notFound(t.rule.txNotFound);
@@ -2032,6 +2183,8 @@ export class LedgerService {
       this.db.delete(categories).where(eq(categories.ledgerId, this.ledgerId)).run();
       const map = new Map<string, string>();
       for (const rows of Object.values(d.data)) if (Array.isArray(rows)) for (const r of rows) if (r && typeof r.id === 'string') map.set(r.id, randomUUID());
+      // AI 草稿的批次没有对应的记录行（不同于导入批次），同样换新 id，保持同批草稿仍归一批
+      if (Array.isArray(d.data.drafts)) for (const r of d.data.drafts) if (r?.source === 'ai' && typeof r.batchId === 'string' && !map.has(r.batchId)) map.set(r.batchId, randomUUID());
       // 引用只能指向文件里自己的记录（防止和其他账本串联）。必填的引用列对不上就整份拒绝；
       // 可空列与草稿负载、标记里的引用可能指向已删除的记录（如已确认草稿的 resultId），对不上就恢复为空
       const ref = (v: unknown, required: boolean): unknown => {

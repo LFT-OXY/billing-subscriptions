@@ -379,6 +379,8 @@ export function createApp(deps: AppDeps) {
   });
   authed.put('/drafts/:id', async (c) => c.json(L(c).updateDraft(c.req.param('id'), await body(c))));
   authed.post('/drafts/confirm-all', (c) => c.json(L(c).confirmAllClean()));
+  authed.post('/drafts/batches/:batchId/confirm', (c) => c.json(L(c).confirmBatch(c.req.param('batchId'))));
+  authed.post('/drafts/batches/:batchId/discard', (c) => c.json(L(c).discardBatch(c.req.param('batchId'))));
   authed.post('/drafts/:id/confirm', async (c) => {
     const r = L(c).confirmDraft(c.req.param('id'), ((await body<{ edits?: Record<string, unknown> }>(c)).edits ?? {}) as never);
     return c.json(r, r.ok ? 200 : 409);

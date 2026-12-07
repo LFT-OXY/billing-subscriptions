@@ -7,7 +7,8 @@ import { toMajor, type Currency } from '../../shared/money.ts';
 import type { DB } from '../db/index.ts';
 import { logger } from '../logger.ts';
 import { findApiToken, touchApiToken, type ApiTokenInfo } from '../services/api-tokens.ts';
-import type { LedgerService } from '../services/ledger.ts';
+import { RuleError } from '../services/errors.ts';
+import { AI_SUBMIT_MAX, IDEMPOTENCY_KEY_MAX, IDEMPOTENCY_KEY_MIN, SOURCE_NOTE_MAX, type AiSubmitMeta, type LedgerService } from '../services/ledger.ts';
 import { msg } from '../services/messages.ts';
 
 export const MCP_RATE_PER_MINUTE = 60;
@@ -33,17 +34,48 @@ const amount = (minor: number, cur: Currency) => toMajor(minor, cur).toFixed(cur
  * 发给客户端的 JSON Schema 仍是原类型，default 置空免得被当成默认值 null。
  */
 const lenient = <T extends z.ZodType>(schema: T, description: string) => schema.optional().catch(null as never).meta({ description, default: undefined });
-const PARAM_TYPE = { string: '字符串', date: 'YYYY-MM-DD 格式的日期字符串', number: '数字', boolean: 'true 或 false' };
-/** 配合 lenient 与 z.looseObject：不认识的参数名（避免筛选条件被悄悄忽略）、类型不对的值都给出中文错误 */
-function badParam(args: Record<string, unknown>, types: Record<string, keyof typeof PARAM_TYPE>): CallToolResult | null {
+/** 必填参数：缺失或类型不对都换成 null，由 badParam 按必填给出中文错误；发给客户端的 JSON Schema 里标为 required */
+const required = <T extends z.ZodType>(schema: T, description: string) => schema.catch(null as never).meta({ description, default: undefined });
+const PARAM_TYPE = {
+  string: '字符串', date: 'YYYY-MM-DD 格式的日期字符串', number: '数字', boolean: 'true 或 false', items: '由对象组成的数组',
+  idempotencyKey: `${IDEMPOTENCY_KEY_MIN}–${IDEMPOTENCY_KEY_MAX} 个字符的幂等键字符串`, sourceNote: `不超过 ${SOURCE_NOTE_MAX} 字符的来源说明字符串`,
+};
+/**
+ * 配合 lenient / required 与 z.looseObject：不认识的参数名（避免筛选条件被悄悄忽略）、类型不对或缺少必填的值都给出中文错误。
+ * prefix 用于数组里的第几条。
+ */
+function badParam(args: Record<string, unknown>, types: Record<string, keyof typeof PARAM_TYPE>, need: readonly string[] = [], prefix = (m: string) => m): CallToolResult | null {
   for (const k of Object.keys(args)) {
-    if (!Object.hasOwn(types, k)) return fail(msg.mcp.unknownParam(k, Object.keys(types)));
-    if (args[k] === null) return fail(msg.mcp.badParamType(k, PARAM_TYPE[types[k]]));
+    if (!Object.hasOwn(types, k)) return fail(prefix(msg.mcp.unknownParam(k, Object.keys(types))));
+    if (args[k] === null) return fail(prefix(need.includes(k) ? msg.mcp.requiredParam(k, PARAM_TYPE[types[k]]) : msg.mcp.badParamType(k, PARAM_TYPE[types[k]])));
   }
+  for (const k of need) if (args[k] === undefined) return fail(prefix(msg.mcp.requiredParam(k, PARAM_TYPE[types[k]])));
   return null;
+}
+/** 账本服务按规则拒绝（RuleError）时转成可读错误，其余异常照常抛出 */
+function attempt(fn: () => unknown): CallToolResult {
+  try {
+    return json(fn());
+  } catch (err) {
+    if (err instanceof RuleError) return fail(err.message);
+    throw err;
+  }
 }
 const TX_PARAMS = { from: 'date', to: 'date', accountId: 'string', categoryId: 'string', merchantId: 'string', keyword: 'string', limit: 'number', offset: 'number' } as const;
 const SUB_PARAMS = { includeCancelled: 'boolean' } as const;
+const AI_DRAFT_PARAMS = { status: 'string', batchId: 'string', limit: 'number', offset: 'number' } as const;
+const DRAFT_STATUSES = ['pending', 'confirmed', 'discarded'] as const;
+const SUBMIT_META = { idempotencyKey: 'idempotencyKey', sourceNote: 'sourceNote' } as const;
+const TX_ITEM_PARAMS = {
+  kind: 'string', date: 'date', time: 'string', amount: 'number', currency: 'string', accountId: 'string', toAccountId: 'string', merchantName: 'string', categoryId: 'string', note: 'string',
+} as const;
+const TX_ITEM_REQUIRED = ['kind', 'date', 'amount', 'accountId'] as const;
+const SUB_DRAFT_PARAMS = {
+  ...SUBMIT_META, name: 'string', amount: 'number', currency: 'string', accountId: 'string', cycleUnit: 'string', cycleEvery: 'number', startDate: 'date', trialEnd: 'date', categoryId: 'string', note: 'string',
+} as const;
+const SUB_DRAFT_REQUIRED = ['idempotencyKey', 'sourceNote', 'name', 'amount', 'accountId', 'cycleUnit', 'startDate'] as const;
+const IDEMPOTENCY_DESC = `幂等键，${IDEMPOTENCY_KEY_MIN}–${IDEMPOTENCY_KEY_MAX} 个字符，账本内唯一。网络出错重试时用同一个键和同样的内容，会返回第一次的结果而不会重复提交；新的提交要换新键`;
+const SOURCE_NOTE_DESC = `来源说明，不超过 ${SOURCE_NOTE_MAX} 字符，例如「招行信用卡 12 月账单截图」；草稿箱显示为「AI · 令牌名 · 来源说明」`;
 
 /** 查询工具：三档令牌都可见 */
 function registerQueryTools(server: McpServer, ledger: LedgerService) {
@@ -132,6 +164,28 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
     })),
   }));
 
+  server.registerTool('list_ai_drafts', {
+    description: '查询本账本里 AI 提交过的草稿及处理状态，新的在前。status：pending 待处理、confirmed 已确认（resultId 为生成的交易或订阅 id）、discarded 已丢弃。'
+      + 'batchId 为提交时返回的批次 id。hasMore 为 true 时用 offset + limit 取下一页。',
+    inputSchema: z.looseObject({
+      status: lenient(z.string(), '只看某种状态：pending、confirmed 或 discarded'),
+      batchId: lenient(z.string(), '只看某一批（提交工具返回的 batchId）'),
+      limit: lenient(z.number(), `每页条数，1–${TX_PAGE_MAX}，默认 ${TX_PAGE_DEFAULT}`),
+      offset: lenient(z.number(), '跳过前多少条，默认 0'),
+    }),
+    annotations: { readOnlyHint: true },
+  }, (q) => {
+    const bad = badParam(q, AI_DRAFT_PARAMS);
+    if (bad) return bad;
+    if (q.status !== undefined && !DRAFT_STATUSES.includes(q.status as (typeof DRAFT_STATUSES)[number])) return fail(msg.mcp.badEnum('status', DRAFT_STATUSES));
+    const limit = q.limit ?? TX_PAGE_DEFAULT;
+    const offset = q.offset ?? 0;
+    if (!Number.isInteger(limit) || limit < 1 || limit > TX_PAGE_MAX) return fail(msg.mcp.badPageLimit(TX_PAGE_MAX));
+    if (!Number.isInteger(offset) || offset < 0) return fail(msg.mcp.badOffset);
+    const rows = ledger.listAiDrafts({ status: q.status as (typeof DRAFT_STATUSES)[number] | undefined, batchId: q.batchId || undefined, limit: limit + 1, offset });
+    return json({ items: rows.slice(0, limit), limit, offset, hasMore: rows.length > limit });
+  });
+
   server.registerTool('get_fx_rate', {
     description: '查某天某外币对人民币的汇率（1 单位外币 = rate 人民币）。当天没有时用之前最近一天的，rateDate 为实际取用的日期；完全没有汇率时 rate 为 null。',
     inputSchema: z.object({
@@ -146,9 +200,69 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
   });
 }
 
+/** 提交工具：提交档、确认档可见。只写草稿箱，不直接写正式账本 */
+function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName: string) {
+  const txItem = z.looseObject({
+    kind: required(z.string(), '类型：expense 支出、income 收入、transfer 转账、refund 退款'),
+    date: required(z.string(), '日期，YYYY-MM-DD'),
+    time: lenient(z.string(), '时间，HH:MM'),
+    amount: required(z.number(), '金额，主单位的正数（例如 12.5 表示 12.50 元），小数位不超过币种精度'),
+    currency: lenient(z.string(), '币种 CNY、USD 或 JPY，默认用账户币种'),
+    accountId: required(z.string(), '付款账户 id（list_accounts）；转账时为转出账户'),
+    toAccountId: lenient(z.string(), '转账的转入账户 id，只在 transfer 时必填'),
+    merchantName: lenient(z.string(), '商户名称（transfer 以外必填），能对上已有商户或别名时自动归到该商户'),
+    categoryId: lenient(z.string(), '分类 id（list_categories），不填时按商户的默认分类'),
+    note: lenient(z.string(), '备注'),
+  });
+  server.registerTool('submit_transaction_drafts', {
+    description: `把识别出的交易作为草稿提交到草稿箱，一次 1–${AI_SUBMIT_MAX} 条，同一次提交的草稿归为一个批次，由用户在网页上确认后才入账。`
+      + '任意一条不合法则整次不提交，错误会指明第几条。返回 batchId 与各条草稿 id，可用 list_ai_drafts 查处理结果。',
+    inputSchema: z.looseObject({
+      idempotencyKey: required(z.string(), IDEMPOTENCY_DESC),
+      sourceNote: required(z.string(), SOURCE_NOTE_DESC),
+      items: required(z.array(txItem), `交易列表，1–${AI_SUBMIT_MAX} 条`),
+    }),
+  }, (args) => {
+    const bad = badParam(args, { ...SUBMIT_META, items: 'items' }, ['idempotencyKey', 'sourceNote', 'items']);
+    if (bad) return bad;
+    const items = args.items as Record<string, unknown>[];
+    for (const [i, x] of items.entries()) {
+      const itemBad = badParam(x, TX_ITEM_PARAMS, TX_ITEM_REQUIRED, (m) => msg.mcp.itemError(i + 1, m));
+      if (itemBad) return itemBad;
+    }
+    const meta: AiSubmitMeta = { idempotencyKey: args.idempotencyKey, sourceNote: args.sourceNote, tokenName };
+    return attempt(() => ledger.submitAiTransactionDrafts(meta, items).data);
+  });
+
+  server.registerTool('submit_subscription_draft', {
+    description: '把识别出的订阅作为草稿提交到草稿箱，用户确认后成为正式订阅（与网页新建订阅规则相同）。返回 batchId 与草稿 id。',
+    inputSchema: z.looseObject({
+      idempotencyKey: required(z.string(), IDEMPOTENCY_DESC),
+      sourceNote: required(z.string(), SOURCE_NOTE_DESC),
+      name: required(z.string(), '订阅名称'),
+      amount: required(z.number(), '每期金额，主单位的正数'),
+      currency: lenient(z.string(), '币种 CNY、USD 或 JPY，默认用账户币种'),
+      accountId: required(z.string(), '扣费账户 id（list_accounts）'),
+      cycleUnit: required(z.string(), '周期单位：day、week、month 或 year'),
+      cycleEvery: lenient(z.number(), '每几个周期单位扣一次，默认 1'),
+      startDate: required(z.string(), '首次扣费日，YYYY-MM-DD'),
+      trialEnd: lenient(z.string(), '试用结束日，YYYY-MM-DD'),
+      categoryId: lenient(z.string(), '支出分类 id（list_categories）'),
+      note: lenient(z.string(), '备注'),
+    }),
+  }, (args) => {
+    const bad = badParam(args, SUB_DRAFT_PARAMS, SUB_DRAFT_REQUIRED);
+    if (bad) return bad;
+    const { idempotencyKey, sourceNote, ...sub } = args;
+    return attempt(() => ledger.submitAiSubscriptionDraft({ idempotencyKey, sourceNote, tokenName }, sub as Parameters<LedgerService['submitAiSubscriptionDraft']>[1]).data);
+  });
+}
+
 function buildServer(info: ApiTokenInfo, deps: McpRouteDeps) {
   const server = new McpServer({ name: 'billing', version: VERSION });
-  registerQueryTools(server, deps.ledgerFor(info.userId, info.ledgerId));
+  const ledger = deps.ledgerFor(info.userId, info.ledgerId);
+  registerQueryTools(server, ledger);
+  if (info.scope === 'submit' || info.scope === 'confirm') registerSubmitTools(server, ledger, info.name);
   return server;
 }
 

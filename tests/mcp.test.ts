@@ -1,4 +1,4 @@
-// MCP 令牌与 /mcp 端点：令牌接口经 /api 测，MCP 经 createApp 向 /mcp 发 JSON-RPC 测（鉴权、Origin、限流、档位、查询工具、请求体上限）。
+// MCP 令牌与 /mcp 端点：令牌接口经 /api 测，MCP 经 createApp 向 /mcp 发 JSON-RPC 测（鉴权、Origin、限流、档位、查询工具、请求体上限、AI 提交草稿）。
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -104,7 +104,8 @@ async function callTool(token: string, name: string, args: Record<string, unknow
   expect(typeof text).toBe('string');
   return JSON.parse(text);
 }
-const QUERY_TOOLS = ['get_fx_rate', 'list_accounts', 'list_categories', 'list_merchants', 'list_subscriptions', 'list_transactions'];
+const QUERY_TOOLS = ['get_fx_rate', 'list_accounts', 'list_ai_drafts', 'list_categories', 'list_merchants', 'list_subscriptions', 'list_transactions'];
+const SUBMIT_TOOLS = ['submit_subscription_draft', 'submit_transaction_drafts'];
 
 describe('MCP 令牌接口', () => {
   it('创建返回一次性明文；列表只有名称、档位、创建时间、最后使用时间；库里只有哈希', async () => {
@@ -504,5 +505,209 @@ describe('/mcp 协议与工具', () => {
     const send = (bytes: number) => mcp(token, 'tools/list', { pad: 'x'.repeat(bytes) });
     expect((await send(Math.floor(UPLOAD * 1.3))).status).not.toBe(413);
     expect((await send(UPLOAD * 2)).status).toBe(413);
+  });
+});
+
+describe('AI 提交草稿', () => {
+  const KEY = 'batch-key-0001';
+  async function setup() {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const card = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
+    const usd = (await a.post('/api/accounts', { name: '美元卡', type: 'credit', currency: 'USD', openingBalance: 0 })).data.data;
+    const { token } = await newToken(a, 'Claude Code', 'submit');
+    return { admin, a, card, usd, token };
+  }
+  const item = (accountId: string, x: Record<string, unknown> = {}) => ({ kind: 'expense', date: '2026-12-04', amount: 12.5, accountId, merchantName: '面包房', ...x });
+  const pending = async (c: Client) => (await c.get('/api/drafts')).data.items as any[];
+
+  it('提交档、确认档能看到提交工具；只读档看不到，强行调用被拒绝且不产生草稿', async () => {
+    const { a, card } = await setup();
+    for (const scope of ['submit', 'confirm']) {
+      const { token } = await newToken(a, scope, scope);
+      const names = ((await mcp(token, 'tools/list')).body.result.tools as { name: string }[]).map((x) => x.name);
+      for (const n of [...QUERY_TOOLS, ...SUBMIT_TOOLS]) expect(names).toContain(n);
+    }
+    const { token: ro } = await newToken(a, 'ro', 'read');
+    const names = ((await mcp(ro, 'tools/list')).body.result.tools as { name: string }[]).map((x) => x.name);
+    for (const n of SUBMIT_TOOLS) expect(names).not.toContain(n);
+    const r = await mcp(ro, 'tools/call', { name: 'submit_transaction_drafts', arguments: { idempotencyKey: KEY, sourceNote: '截图', items: [item(card.id)] } });
+    expect(r.body?.error ?? r.body?.result?.isError).toBeTruthy();
+    expect(await pending(a)).toEqual([]);
+  });
+
+  it('一次提交多条交易草稿：同一批次，来源为 AI，带令牌名与来源说明；不直接写账本', async () => {
+    const { a, card, usd, token } = await setup();
+    const r = await callTool(token, 'submit_transaction_drafts', {
+      idempotencyKey: KEY, sourceNote: '招行信用卡 12 月账单截图',
+      items: [item(card.id), item(usd.id, { merchantName: 'GitHub', amount: 4, date: '2026-12-03', time: '09:30' })],
+    });
+    expect(typeof r.batchId).toBe('string');
+    expect(r.draftIds).toHaveLength(2);
+    const ds = await pending(a);
+    expect(ds.map((d) => d.id).sort()).toEqual([...r.draftIds].sort());
+    for (const d of ds) expect(d).toMatchObject({ kind: 'transaction', source: 'ai', batchId: r.batchId, tokenName: 'Claude Code', sourceNote: '招行信用卡 12 月账单截图', status: 'pending' });
+    const bread = ds.find((d) => d.payload.merchantName === '面包房');
+    expect(bread.payload).toMatchObject({ amount: 1250, currency: 'CNY', accountId: card.id, date: '2026-12-04' });
+    // 未写币种时用账户币种
+    const gh = ds.find((d) => d.payload.merchantName === 'GitHub');
+    expect(gh.payload).toMatchObject({ amount: 400, currency: 'USD', time: '09:30' });
+    // 外部来源不能绕过草稿箱
+    expect((await a.get('/api/transactions')).data.items).toEqual([]);
+    expect((await callTool(token, 'list_transactions')).items).toEqual([]);
+  });
+
+  it('超过 50 条整次拒绝；空列表也拒绝', async () => {
+    const { a, card, token } = await setup();
+    const text = await callToolError(token, 'submit_transaction_drafts', { idempotencyKey: KEY, sourceNote: '账单', items: Array.from({ length: 51 }, () => item(card.id)) });
+    expect(text).toContain('50');
+    expect(await callToolError(token, 'submit_transaction_drafts', { idempotencyKey: 'another-key-1', sourceNote: '账单', items: [] })).toMatch(/[一-龥]/);
+    expect(await pending(a)).toEqual([]);
+    // 正好 50 条可以
+    expect((await callTool(token, 'submit_transaction_drafts', { idempotencyKey: 'fifty-items', sourceNote: '账单', items: Array.from({ length: 50 }, () => item(card.id)) })).draftIds).toHaveLength(50);
+  });
+
+  it('参数非法时整次拒绝并返回指明第几条的可读错误', async () => {
+    const { admin, a, card, token } = await setup();
+    const b = await userVia(admin, 'bob');
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const call = (items: unknown[]) => callToolError(token, 'submit_transaction_drafts', { idempotencyKey: KEY, sourceNote: '账单', items });
+    const noAcc = await call([item(card.id), item(bobAcc.id)]);
+    expect(noAcc).toContain('第 2 条');
+    expect(noAcc).toContain('账户');
+    expect(await call([item(card.id, { amount: -3 })])).toMatch(/第 1 条.*金额/);
+    expect(await call([item(card.id, { amount: 1.234 })])).toMatch(/第 1 条.*金额/);
+    expect(await call([item(card.id, { amount: '12' })])).toMatch(/第 1 条.*amount/);
+    expect(await call([item(card.id, { date: '2026-02-30' })])).toMatch(/第 1 条.*YYYY-MM-DD/);
+    expect(await call([item(card.id, { kind: 'gift' })])).toMatch(/第 1 条.*kind/);
+    expect(await call([item(card.id, { merchant: '错名' })])).toMatch(/第 1 条.*merchant/);
+    expect(await call([item(card.id, { kind: 'transfer' })])).toMatch(/第 1 条.*转入账户/);
+    expect(await call([item(card.id, { categoryId: 'nope' })])).toMatch(/第 1 条/);
+    expect(await pending(a)).toEqual([]);
+  });
+
+  it('幂等键：同键同内容返回首次结果且草稿数不变；同键不同内容报错；键必填且 8–128 字符；按账本区分', async () => {
+    const { admin, a, card, token } = await setup();
+    const args = { idempotencyKey: KEY, sourceNote: '账单截图', items: [item(card.id), item(card.id, { merchantName: '咖啡店', amount: 30 })] };
+    const first = await callTool(token, 'submit_transaction_drafts', args);
+    const again = await callTool(token, 'submit_transaction_drafts', args);
+    expect(again).toEqual(first);
+    expect(await pending(a)).toHaveLength(2);
+    // 首次结果不随之后的处理而变
+    await a.post(`/api/drafts/${first.draftIds[0]}/discard`);
+    expect(await callTool(token, 'submit_transaction_drafts', args)).toEqual(first);
+
+    expect(await callToolError(token, 'submit_transaction_drafts', { ...args, items: [item(card.id)] })).toContain('幂等键已用于不同内容');
+    expect(await callToolError(token, 'submit_transaction_drafts', { ...args, sourceNote: '别的说明' })).toContain('幂等键已用于不同内容');
+    const sub = { idempotencyKey: KEY, sourceNote: '邮件', name: 'Netflix', amount: 68, accountId: card.id, cycleUnit: 'month', startDate: '2026-12-10' };
+    expect(await callToolError(token, 'submit_subscription_draft', sub)).toContain('幂等键已用于不同内容');
+    expect(await pending(a)).toHaveLength(1);
+
+    for (const idempotencyKey of [undefined, 'short-7', 'k'.repeat(129)]) {
+      expect(await callToolError(token, 'submit_transaction_drafts', { ...args, idempotencyKey })).toContain('幂等键');
+    }
+    expect((await callTool(token, 'submit_transaction_drafts', { ...args, idempotencyKey: 'k'.repeat(128) })).draftIds).toHaveLength(2);
+    expect((await callTool(token, 'submit_transaction_drafts', { ...args, idempotencyKey: 'exactly8' })).draftIds).toHaveLength(2);
+
+    // 另一个账本可以用同一个键
+    const b = await userVia(admin, 'bob');
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const { token: bobToken } = await newToken(b, 'bob', 'submit');
+    expect((await callTool(bobToken, 'submit_transaction_drafts', { ...args, items: [item(bobAcc.id)] })).draftIds).toHaveLength(1);
+  });
+
+  it('来源说明必填且不超过 200 字符', async () => {
+    const { a, card, token } = await setup();
+    const base = { idempotencyKey: KEY, items: [item(card.id)] };
+    expect(await callToolError(token, 'submit_transaction_drafts', base)).toContain('来源说明');
+    expect(await callToolError(token, 'submit_transaction_drafts', { ...base, sourceNote: '  ' })).toContain('来源说明');
+    expect(await callToolError(token, 'submit_transaction_drafts', { ...base, sourceNote: '字'.repeat(201) })).toContain('200');
+    expect(await pending(a)).toEqual([]);
+    expect((await callTool(token, 'submit_transaction_drafts', { ...base, sourceNote: '字'.repeat(200) })).draftIds).toHaveLength(1);
+  });
+
+  it('令牌名称是快照：令牌吊销后草稿箱仍显示提交时的名称', async () => {
+    const { a, card, token } = await setup();
+    await callTool(token, 'submit_transaction_drafts', { idempotencyKey: KEY, sourceNote: '截图', items: [item(card.id)] });
+    const id = (await a.get('/api/mcp-tokens')).data.items.find((x: { name: string }) => x.name === 'Claude Code').id;
+    expect((await a.del(`/api/mcp-tokens/${id}`)).status).toBe(200);
+    expect((await pending(a))[0]).toMatchObject({ source: 'ai', tokenName: 'Claude Code', sourceNote: '截图' });
+  });
+
+  it('提交订阅草稿：确认后成为正式订阅；参数非法返回可读错误', async () => {
+    const { a, card, token } = await setup();
+    const args = { idempotencyKey: KEY, sourceNote: '订阅确认邮件', name: 'Netflix', amount: 68, accountId: card.id, cycleUnit: 'month', startDate: '2026-12-10' };
+    expect(await callToolError(token, 'submit_subscription_draft', { ...args, amount: 0 })).toContain('金额');
+    expect(await callToolError(token, 'submit_subscription_draft', { ...args, cycleUnit: 'fortnight' })).toContain('cycleUnit');
+    expect(await callToolError(token, 'submit_subscription_draft', { ...args, accountId: 'nope' })).toContain('账户');
+    const r = await callTool(token, 'submit_subscription_draft', args);
+    expect(r.draftIds).toHaveLength(1);
+    const [d] = await pending(a);
+    expect(d).toMatchObject({ id: r.draftIds[0], kind: 'subscription', source: 'ai', batchId: r.batchId, tokenName: 'Claude Code', sourceNote: '订阅确认邮件' });
+    expect(d.payload).toMatchObject({ name: 'Netflix', amount: 6800, currency: 'CNY', cycle: { unit: 'month', every: 1 }, startDate: '2026-12-10' });
+    expect((await a.get('/api/subscriptions')).data.items).toEqual([]);
+    expect((await a.post(`/api/drafts/${d.id}/confirm`, {})).data.ok).toBe(true);
+    const subs = (await a.get('/api/subscriptions')).data.items;
+    expect(subs.map((s: { name: string; amount: number }) => [s.name, s.amount])).toEqual([['Netflix', 6800]]);
+  });
+
+  it('查询 AI 草稿状态：待处理 / 已确认 / 已丢弃，三档可见，只看自己账本', async () => {
+    const { admin, a, card, token } = await setup();
+    const r = await callTool(token, 'submit_transaction_drafts', {
+      idempotencyKey: KEY, sourceNote: '截图', items: [item(card.id, { categoryId: (await a.get('/api/categories')).data.items.find((c: { kind: string; parentId: string | null }) => c.kind === 'expense' && c.parentId).id }), item(card.id, { merchantName: '咖啡店' }), item(card.id, { merchantName: '书店' })],
+    });
+    const [d1, d2] = r.draftIds as string[];
+    expect((await a.post(`/api/drafts/${d1}/confirm`, {})).data.ok).toBe(true);
+    await a.post(`/api/drafts/${d2}/discard`);
+    const b = await userVia(admin, 'bob');
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    await callTool((await newToken(b, 'bob', 'submit')).token, 'submit_transaction_drafts', { idempotencyKey: KEY, sourceNote: 'bob', items: [item(bobAcc.id)] });
+
+    for (const scope of ['read', 'submit', 'confirm']) {
+      const { token: t } = await newToken(a, `q-${scope}`, scope);
+      const all = await callTool(t, 'list_ai_drafts');
+      expect(all.items).toHaveLength(3);
+      const st = Object.fromEntries(all.items.map((x: { id: string; status: string }) => [x.id, x.status]));
+      expect(st).toEqual({ [d1]: 'confirmed', [d2]: 'discarded', [r.draftIds[2]]: 'pending' });
+      for (const x of all.items) expect(x).toMatchObject({ batchId: r.batchId, kind: 'transaction', tokenName: 'Claude Code', sourceNote: '截图' });
+      expect(all.items.find((x: { id: string }) => x.id === d1).resultId).toEqual(expect.any(String));
+    }
+    expect((await callTool(token, 'list_ai_drafts', { status: 'pending' })).items.map((x: { id: string }) => x.id)).toEqual([r.draftIds[2]]);
+    expect((await callTool(token, 'list_ai_drafts', { batchId: 'nope' })).items).toEqual([]);
+    expect(await callToolError(token, 'list_ai_drafts', { status: 'done' })).toContain('status');
+    expect(await callToolError(token, 'list_ai_drafts', { state: 'pending' })).toContain('state');
+  });
+
+  it('网页按批次确认、丢弃：只处理这一批，确认只收无问题的交易草稿', async () => {
+    const { a, card, token } = await setup();
+    const cat = (await a.get('/api/categories')).data.items.find((c: { kind: string; parentId: string | null }) => c.kind === 'expense' && c.parentId).id;
+    const b1 = await callTool(token, 'submit_transaction_drafts', { idempotencyKey: 'batch-one-01', sourceNote: '一批', items: [item(card.id, { categoryId: cat }), item(card.id, { merchantName: '咖啡店', categoryId: cat, amount: 30 }), item(card.id, { merchantName: '未知店' })] });
+    const b2 = await callTool(token, 'submit_transaction_drafts', { idempotencyKey: 'batch-two-02', sourceNote: '二批', items: [item(card.id, { merchantName: '书店', categoryId: cat }), item(card.id, { merchantName: '花店', categoryId: cat })] });
+    const ok = await a.post(`/api/drafts/batches/${b1.batchId}/confirm`);
+    expect(ok.status).toBe(200);
+    expect(ok.data).toMatchObject({ ok: true, data: { confirmed: 2, left: 1 } });
+    expect((await a.get('/api/transactions')).data.items).toHaveLength(2);
+    expect((await pending(a)).map((d) => d.id).sort()).toEqual([b1.draftIds[2], ...b2.draftIds].sort());
+
+    const gone = await a.post(`/api/drafts/batches/${b2.batchId}/discard`);
+    expect(gone.status).toBe(200);
+    expect(gone.data.ok).toBe(true);
+    expect((await pending(a)).map((d) => d.id)).toEqual([b1.draftIds[2]]);
+    // 批次里没有可确认的草稿时说明原因
+    expect((await a.post(`/api/drafts/batches/${b1.batchId}/confirm`)).status).toBe(422);
+    expect((await a.post('/api/drafts/batches/nope/discard')).status).toBe(404);
+  });
+
+  it('导出再恢复后，AI 草稿仍归同一批次，令牌名与来源说明保留', async () => {
+    const { admin, a, card, token } = await setup();
+    await callTool(token, 'submit_transaction_drafts', { idempotencyKey: KEY, sourceNote: '截图', items: [item(card.id), item(card.id, { merchantName: '咖啡店' })] });
+    const dump = (await a.get('/api/export/json')).data;
+    const b = await userVia(admin, 'bob');
+    expect((await b.post('/api/export/restore', dump)).status).toBe(200);
+    const ds = await pending(b);
+    expect(ds).toHaveLength(2);
+    expect(ds[0].batchId).toEqual(expect.any(String));
+    expect(ds[1].batchId).toBe(ds[0].batchId);
+    expect(ds[0]).toMatchObject({ tokenName: 'Claude Code', sourceNote: '截图' });
   });
 });

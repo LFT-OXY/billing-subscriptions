@@ -227,6 +227,10 @@ export const drafts = sqliteTable('drafts', {
   payload: text('payload', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
   resultId: text('result_id'),
   idempotencyKey: text('idempotency_key'),
+  // AI 草稿：提交时的令牌名称快照与来源说明；requestHash 只在带幂等键的那条（批次第一条）上，用于判断同键是否同内容
+  tokenName: text('token_name'),
+  sourceNote: text('source_note'),
+  requestHash: text('request_hash'),
   // 导入去重用：与 payload 中的平台、单号相同，单独成列便于查询
   platform: text('platform'),
   platformTxId: text('platform_tx_id'),

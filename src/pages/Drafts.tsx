@@ -48,11 +48,16 @@ export function Drafts() {
         <Card className="px-5 py-1">
           <ul ref={listRef}>
             <AnimatePresence initial={false}>
-              {q.data.items.map((d) => (
+              {q.data.items.map((d, i, all) => [
+                // AI 同一次提交的草稿排在一起：在这一批第一条前放批次行，可整批确认或丢弃
+                d.source === 'ai' && d.batchId && all[i - 1]?.batchId !== d.batchId && all.filter((x) => x.batchId === d.batchId).length > 1
+                  && <motion.li key={`batch-${d.batchId}`} layout="position" exit={{ opacity: 0, height: 0, transition: { duration: 0.24, ease: EASE_OUT } }} className="overflow-hidden border-t border-sep first:border-t-0">
+                    <AiBatchHead d={d} items={all.filter((x) => x.batchId === d.batchId)} />
+                  </motion.li>,
                 <motion.li key={d.id} layout="position" exit={{ opacity: 0, height: 0, transition: { duration: 0.24, ease: EASE_OUT } }} className="overflow-hidden border-t border-sep first:border-t-0">
                   {d.kind === 'transaction' ? <TxDraft d={d} accounts={accs} cats={cats.data?.items ?? []} /> : d.kind === 'subscription' ? <SubDraft d={d} /> : <ProposalDraft d={d} cats={cats.data?.items ?? []} />}
-                </motion.li>
-              ))}
+                </motion.li>,
+              ])}
             </AnimatePresence>
           </ul>
         </Card>
@@ -92,13 +97,39 @@ function CategorySelect({ value, onChange, cats, kind, invalid }: { value: strin
   );
 }
 
-function Head({ d }: { d: Draft }) {
+/** 来源标签：AI 草稿显示「AI · 令牌名」，后面跟来源说明 */
+function SourceTag({ d }: { d: Draft }) {
   const Icon = SRC_ICON[d.source];
+  return (
+    <>
+      <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-fill px-2 font-medium text-[color-mix(in_srgb,var(--text)_72%,var(--text-2))]"><Icon className="size-3.5" aria-hidden />{d.tokenName ? dr.aiSource(d.tokenName) : d.sourceLabel}</span>
+      {d.sourceNote && <span className="min-w-0 break-words">· {d.sourceNote}</span>}
+    </>
+  );
+}
+function Head({ d }: { d: Draft }) {
   const p = d.payload;
   return (
-    <div className="mb-1 flex flex-wrap items-center gap-2 text-[13px] text-text-2">
-      <span className="inline-flex h-6 items-center gap-1 rounded-md bg-fill px-2 font-medium text-[color-mix(in_srgb,var(--text)_72%,var(--text-2))]"><Icon className="size-3.5" aria-hidden />{d.sourceLabel}</span>
+    <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-text-2">
+      <SourceTag d={d} />
       {p.date && <span className="num">{mdw(p.date)}{p.time ? ` ${p.time}` : ''}</span>}
+    </div>
+  );
+}
+function AiBatchHead({ d, items }: { d: Draft; items: Draft[] }) {
+  const clean = items.filter((x) => x.kind === 'transaction' && !x.blockers.length).length;
+  const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/batches/${d.batchId}/confirm`));
+  const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/batches/${d.batchId}/discard`));
+  return (
+    <div data-ai-batch={d.batchId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-text-2">
+        <SourceTag d={d} />
+        <span className="num shrink-0 font-medium text-text">· {dr.batchCount(items.length)}</span>
+      </div>
+      <div className="flex gap-2">
+        <Button variant="secondary" size="sm" disabled={discard.isPending} onClick={() => discard.mutate(undefined)}>{dr.discardBatch}</Button>
+        <Button size="sm" disabled={!clean || confirm.isPending} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirmBatch(clean)}</Button>
+      </div>
     </div>
   );
 }

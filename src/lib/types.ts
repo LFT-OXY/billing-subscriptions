@@ -40,6 +40,8 @@ export interface Tx {
 interface Blocker { code: string; message: string }
 export interface Draft {
   id: string; kind: 'transaction' | 'subscription' | 'modify' | 'delete'; source: 'alipay' | 'wechat' | 'ai' | 'manual'; batchId: string | null; createdAt: string;
+  /** AI 草稿：提交时的令牌名称快照与来源说明 */
+  tokenName: string | null; sourceNote: string | null;
   flags: { unmappedPayMethod?: string; unmappedCounterpart?: string; suspectedDuplicateOf?: string; duplicateResolved?: boolean; unknownMerchant?: string; refundCandidate?: string; refundUnlinked?: boolean; conflict?: { currentVersion?: number; deleted?: boolean }; needsManual?: string };
   payload: {
     kind: Tx['kind']; date: string; time: string | null; amount: number; currency: Currency; accountId: string | null; toAccountId?: string | null; merchantId: string | null; merchantName: string;

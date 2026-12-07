@@ -60,6 +60,8 @@ export const ui = {
     proposalModify: '修改提议', proposalDelete: '删除提议', before: '修改前', after: '修改后', reason: '理由', refresh: '按最新内容重新生成对比', targetGone: '原记录已被删除',
     subDraft: '订阅草稿', confirmSub: '确认添加订阅', doneTitle: '都处理完了', doneLead: '草稿箱是空的。下次导入的账单会先放在这里等你确认。', emptyFilter: '这个筛选下没有草稿',
     pickCategory: '选择分类…', needsManual: '需人工处理',
+    aiSource: (token: string) => `AI · ${token}`, batchCount: (n: number) => `这一批 ${n} 条`,
+    confirmBatch: (n: number) => `确认这批 ${n} 条没问题的`, discardBatch: '丢弃这批',
   },
   tx: {
     title: '交易', lead: '所有已入账的记录', keyword: '关键词', keywordPh: '商户或备注', date: '日期', from: '开始', to: '结束', account: '账户', category: '分类', merchant: '商户', amount: '金额（元）', min: '最低', max: '最高',

@@ -1,4 +1,4 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、AI 草稿按批次处理、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则
 import iconv from 'iconv-lite';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -1140,4 +1140,47 @@ test('设置：AI 接入创建「确认草稿」档令牌要二次确认，明�
   await page.getByRole('alertdialog').getByRole('button', { name: '吊销' }).click();
   await expect(card.getByText('还没有令牌')).toBeVisible();
   expect((await call(token)).status()).toBe(401);
+});
+
+test('草稿箱：AI 经 MCP 提交的一批草稿显示「AI · 令牌名 · 来源说明」，可整批确认没问题的、整批丢弃', async ({ page }) => {
+  await login(page);
+  const acc = (await (await page.request.post('/api/accounts', { data: { name: 'AI 测试卡', type: 'credit', currency: 'CNY', openingBalance: 0 } })).json()).data as { id: string };
+  const cat = ((await (await page.request.get('/api/categories')).json()).items as { id: string; kind: string; parentId: string | null }[]).find((c) => c.kind === 'expense' && c.parentId)!;
+  const { token } = await (await page.request.post('/api/mcp-tokens', { data: { name: '识别助手', scope: 'submit' } })).json() as { token: string };
+  const submit = async (idempotencyKey: string, sourceNote: string, items: Record<string, unknown>[]) => {
+    const r = await page.request.post('/mcp', {
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25' },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'submit_transaction_drafts', arguments: { idempotencyKey, sourceNote, items } } },
+    });
+    expect(r.status()).toBe(200);
+    const text = await r.text();
+    const body = JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data:'))!.slice(5));
+    return JSON.parse(body.result.content[0].text) as { batchId: string };
+  };
+  const date = shanghaiToday();
+  const item = (merchantName: string, amount: number, categoryId?: string) => ({ kind: 'expense', date, amount, accountId: acc.id, merchantName, categoryId });
+  const one = await submit('e2e-batch-one', '招行信用卡账单截图', [item('AI 面包房', 12.5, cat.id), item('AI 咖啡店', 30, cat.id), item('AI 未知小店', 8)]);
+  const two = await submit('e2e-batch-two', '微信支付截图', [item('AI 书店', 45, cat.id), item('AI 花店', 66, cat.id)]);
+
+  await page.goto('/drafts?filter=ai');
+  const head1 = page.locator(`[data-ai-batch="${one.batchId}"]`);
+  await expect(head1).toContainText('AI · 识别助手');
+  await expect(head1).toContainText('招行信用卡账单截图');
+  await expect(head1).toContainText('这一批 3 条');
+  await expect(page.locator('li').filter({ hasText: 'AI 面包房' }).last()).toContainText('AI · 识别助手· 招行信用卡账单截图');
+
+  await head1.getByRole('button', { name: '确认这批 2 条没问题的' }).click();
+  await expect(page.getByText('AI 面包房')).toHaveCount(0);
+  await expect(page.getByText('AI 咖啡店')).toHaveCount(0);
+  await expect(page.getByText('AI 未知小店')).toBeVisible();
+  // 只剩一条时不再显示批次行
+  await expect(head1).toHaveCount(0);
+
+  const head2 = page.locator(`[data-ai-batch="${two.batchId}"]`);
+  await head2.getByRole('button', { name: '丢弃这批' }).click();
+  await expect(page.getByText('AI 书店')).toHaveCount(0);
+  await expect(page.getByText('AI 花店')).toHaveCount(0);
+  await page.goto('/transactions');
+  await expect(page.getByRole('button', { name: /^AI 面包房/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^AI 书店/ })).toHaveCount(0);
 });
