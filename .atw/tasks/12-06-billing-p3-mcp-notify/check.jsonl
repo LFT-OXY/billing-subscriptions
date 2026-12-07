@@ -1,0 +1,14 @@
+{"file": ".atw/spec/backend/index.md", "reason": "后端规范索引"}
+{"file": ".atw/spec/backend/database-guidelines.md", "reason": "新增附件、渠道、投递等表与迁移"}
+{"file": ".atw/spec/backend/error-handling.md", "reason": "MCP 与接口的错误返回、RuleError 用法"}
+{"file": ".atw/spec/backend/logging-guidelines.md", "reason": "日志不得记录令牌、bot token、device key"}
+{"file": ".atw/spec/backend/quality-guidelines.md", "reason": "后端质量与测试约定"}
+{"file": ".atw/spec/frontend/index.md", "reason": "前端规范索引"}
+{"file": ".atw/spec/frontend/design-system.md", "reason": "设置页新分区与附件区的视觉规范"}
+{"file": ".atw/spec/frontend/component-guidelines.md", "reason": "设置页分区与弹窗组件约定"}
+{"file": ".atw/spec/guides/cross-layer-thinking-guide.md", "reason": "MCP/通知横跨服务层、调度器、HTTP、前端"}
+{"file": ".atw/tasks/12-06-billing-p3-mcp-notify/research/mcp-client-connectivity.md", "reason": "四个客户端的连接方式与配置示例"}
+{"file": ".atw/tasks/12-06-billing-p3-mcp-notify/research/mcp-sdk-hono.md", "reason": "SDK v2、无状态、鉴权与旧协议兼容"}
+{"file": ".atw/tasks/12-06-billing-p3-mcp-notify/research/telegram-bark-notify.md", "reason": "Telegram Bot API 限制与 Bark 接口"}
+{"file": ".atw/tasks/12-06-billing-p3-mcp-notify/ui-direction.md", "reason": "不做原型的记录"}
+{"file": ".atw/tasks/12-05-billing-subscriptions/ui-direction.md", "reason": "父任务视觉方向"}
