@@ -1376,6 +1376,28 @@ test('设置：配置 Bark（假服务器）并发送测试消息，成功与失
     await expect(calibrate).toBeChecked();
     await card.locator('[data-bark-types] label').filter({ hasText: '余额校准' }).click();
     await expect(calibrate).not.toBeChecked();
+    // 关闭态轨道与所在卡片底的非文字对比度 ≥3:1，浅色、深色各量一次（取实际计算色，半透明色先在画布上叠到底色上再算）
+    const offContrast = (dark: boolean) => calibrate.evaluate((el, d) => {
+      document.documentElement.classList.toggle('dark', d);
+      let bg = el.parentElement;
+      while (bg && getComputedStyle(bg).backgroundColor === 'rgba(0, 0, 0, 0)') bg = bg.parentElement;
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      const pixel = (...fills: string[]) => {
+        ctx.clearRect(0, 0, 1, 1);
+        for (const f of fills) { ctx.fillStyle = f; ctx.fillRect(0, 0, 1, 1); }
+        return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      };
+      const lum = (c: number[]) => {
+        const [r, g, b] = c.map((v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const back = getComputedStyle(bg!).backgroundColor;
+      const [a, b] = [lum(pixel(back, getComputedStyle(el).backgroundColor)), lum(pixel(back))];
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    }, dark);
+    await expect.poll(() => offContrast(false)).toBeGreaterThanOrEqual(3);
+    await expect.poll(() => offContrast(true)).toBeGreaterThanOrEqual(3);
+    await offContrast(false);
     expect(((await (await page.request.get('/api/notify')).json()).channels.bark.types as Record<string, boolean>).calibrate).toBe(false);
     await expect(card.getByRole('switch', { name: '备份失败（仅管理员）' })).toBeVisible();
 

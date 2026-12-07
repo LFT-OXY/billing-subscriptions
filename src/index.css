@@ -17,6 +17,8 @@
   --sep-strong: rgba(60, 60, 67, 0.2);
   --fill: rgba(118, 118, 128, 0.12);
   --fill-2: rgba(118, 118, 128, 0.18);
+  /* 开关关闭态轨道：实色，与卡片、内凹区底色都 ≥3:1（非文字对比度） */
+  --ctl-off: #86868b;
   --glass: rgba(244, 244, 249, 0.72);
   --glass-solid: #f4f4f9;
   --accent-c: #0a84ff;
@@ -79,6 +81,7 @@
   --sep-strong: rgba(84, 84, 88, 0.8);
   --fill: rgba(118, 118, 128, 0.24);
   --fill-2: rgba(118, 118, 128, 0.32);
+  --ctl-off: #8e8e93;
   --glass: rgba(28, 28, 30, 0.74);
   --glass-solid: #1c1c1e;
   --accent-text: #8cc6ff;
@@ -109,6 +112,7 @@
   --color-sep-strong: var(--sep-strong);
   --color-fill: var(--fill);
   --color-fill-2: var(--fill-2);
+  --color-ctl-off: var(--ctl-off);
   --color-glass: var(--glass);
   --color-accent-c: var(--accent-c);
   --color-accent-strong: var(--accent-strong);
