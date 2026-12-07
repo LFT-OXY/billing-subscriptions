@@ -1,0 +1,518 @@
+{
+  "note": "工单 03 改造前（提交 d929358 的代码）在 createReportsEnv() 数据上另加两笔转账后的统计输出；数据里还有一笔余额调整。2026-12-07 生成",
+  "months": {
+    "2026-09": {
+      "month": "2026-09",
+      "expense": 0,
+      "grossExpense": 0,
+      "refund": 0,
+      "income": 0,
+      "adjustment": 0,
+      "subscription": 0,
+      "fxFallback": false,
+      "byCategory": []
+    },
+    "2026-10": {
+      "month": "2026-10",
+      "expense": 372420,
+      "grossExpense": 372420,
+      "refund": 0,
+      "income": 2133,
+      "adjustment": 0,
+      "subscription": 372420,
+      "fxFallback": true,
+      "byCategory": [
+        {
+          "name": "居住",
+          "value": 320000
+        },
+        {
+          "name": "数字订阅",
+          "value": 38820
+        },
+        {
+          "name": "保险",
+          "value": 13600
+        }
+      ]
+    },
+    "2026-11": {
+      "month": "2026-11",
+      "expense": 456290,
+      "grossExpense": 456290,
+      "refund": 0,
+      "income": 1850000,
+      "adjustment": 0,
+      "subscription": 369940,
+      "fxFallback": true,
+      "byCategory": [
+        {
+          "name": "居住",
+          "value": 320000
+        },
+        {
+          "name": "数字订阅",
+          "value": 45240
+        },
+        {
+          "name": "购物",
+          "value": 41200
+        },
+        {
+          "name": "餐饮",
+          "value": 36250
+        },
+        {
+          "name": "保险",
+          "value": 13600
+        }
+      ]
+    },
+    "2026-12": {
+      "month": "2026-12",
+      "expense": 60440,
+      "grossExpense": 73340,
+      "refund": 12900,
+      "income": 6600,
+      "adjustment": -2000,
+      "subscription": 6100,
+      "fxFallback": false,
+      "byCategory": [
+        {
+          "name": "餐饮",
+          "value": 29280
+        },
+        {
+          "name": "居住",
+          "value": 18640
+        },
+        {
+          "name": "数字订阅",
+          "value": 6100
+        },
+        {
+          "name": "交通",
+          "value": 3850
+        },
+        {
+          "name": "购物",
+          "value": 2570
+        }
+      ]
+    }
+  },
+  "share": {
+    "2026-09:expense": {
+      "from": "2026-09-01",
+      "to": "2026-09-30",
+      "kind": "expense",
+      "total": 0,
+      "fxFallback": false,
+      "categories": []
+    },
+    "2026-09:income": {
+      "from": "2026-09-01",
+      "to": "2026-09-30",
+      "kind": "income",
+      "total": 0,
+      "fxFallback": false,
+      "categories": []
+    },
+    "2026-10:expense": {
+      "from": "2026-10-01",
+      "to": "2026-10-31",
+      "kind": "expense",
+      "total": 372420,
+      "fxFallback": false,
+      "categories": [
+        {
+          "id": "34ed7d4a-ad65-4e5d-ac6c-03b01aba0d1e",
+          "name": "居住",
+          "value": 320000,
+          "children": [
+            {
+              "id": "6ebd45bf-1df2-429e-9498-9eb8315a5a27",
+              "name": "房租",
+              "value": 320000
+            }
+          ]
+        },
+        {
+          "id": "5f86087b-d5ae-46bd-94a2-01472fe4f6a1",
+          "name": "数字订阅",
+          "value": 38820,
+          "children": [
+            {
+              "id": "9f78f293-e737-4bec-8742-8c8349ca8107",
+              "name": "云服务与软件",
+              "value": 29220
+            },
+            {
+              "id": "9b25ed97-7140-438c-821b-ba37a6428d99",
+              "name": "影音会员",
+              "value": 9600
+            }
+          ]
+        },
+        {
+          "id": "4c584987-d9bf-446d-907b-450ad45e8b12",
+          "name": "保险",
+          "value": 13600,
+          "children": [
+            {
+              "id": "13d721b7-8a32-4229-b79c-733ea8126648",
+              "name": "医疗险",
+              "value": 13600
+            }
+          ]
+        }
+      ]
+    },
+    "2026-10:income": {
+      "from": "2026-10-01",
+      "to": "2026-10-31",
+      "kind": "income",
+      "total": 2133,
+      "fxFallback": true,
+      "categories": [
+        {
+          "id": null,
+          "name": "未分类",
+          "value": 2133,
+          "children": []
+        }
+      ]
+    },
+    "2026-11:expense": {
+      "from": "2026-11-01",
+      "to": "2026-11-30",
+      "kind": "expense",
+      "total": 456290,
+      "fxFallback": true,
+      "categories": [
+        {
+          "id": "34ed7d4a-ad65-4e5d-ac6c-03b01aba0d1e",
+          "name": "居住",
+          "value": 320000,
+          "children": [
+            {
+              "id": "6ebd45bf-1df2-429e-9498-9eb8315a5a27",
+              "name": "房租",
+              "value": 320000
+            }
+          ]
+        },
+        {
+          "id": "5f86087b-d5ae-46bd-94a2-01472fe4f6a1",
+          "name": "数字订阅",
+          "value": 45240,
+          "children": [
+            {
+              "id": "9f78f293-e737-4bec-8742-8c8349ca8107",
+              "name": "云服务与软件",
+              "value": 29240
+            },
+            {
+              "id": "f6d77f80-1784-4842-aefb-8edd4343162a",
+              "name": "游戏",
+              "value": 8900
+            },
+            {
+              "id": "9b25ed97-7140-438c-821b-ba37a6428d99",
+              "name": "影音会员",
+              "value": 7100
+            }
+          ]
+        },
+        {
+          "id": "878af46b-40fb-4dee-94ae-b87f2e38b36d",
+          "name": "购物",
+          "value": 41200,
+          "children": [
+            {
+              "id": "9c00d823-9483-4e99-9b02-1e539a2254f4",
+              "name": "网购",
+              "value": 41200
+            }
+          ]
+        },
+        {
+          "id": "ad155616-c3ae-4753-88dd-bd1a3e59252c",
+          "name": "餐饮",
+          "value": 36250,
+          "children": [
+            {
+              "id": "6660ea66-db64-44ee-9077-10c527e528cc",
+              "name": "买菜",
+              "value": 26800
+            },
+            {
+              "id": "a0981211-6cd9-4fe3-afa1-6528dc356741",
+              "name": "外卖",
+              "value": 5850
+            },
+            {
+              "id": "50eec408-f2fd-4452-8bea-e68a66e9dc56",
+              "name": "咖啡茶饮",
+              "value": 3600
+            }
+          ]
+        },
+        {
+          "id": "4c584987-d9bf-446d-907b-450ad45e8b12",
+          "name": "保险",
+          "value": 13600,
+          "children": [
+            {
+              "id": "13d721b7-8a32-4229-b79c-733ea8126648",
+              "name": "医疗险",
+              "value": 13600
+            }
+          ]
+        }
+      ]
+    },
+    "2026-11:income": {
+      "from": "2026-11-01",
+      "to": "2026-11-30",
+      "kind": "income",
+      "total": 1850000,
+      "fxFallback": false,
+      "categories": [
+        {
+          "id": "60f77b01-c1b4-49c3-86da-a1f22b5779eb",
+          "name": "收入",
+          "value": 1850000,
+          "children": [
+            {
+              "id": "c1d08364-6eb9-4fb6-a6ec-9bdbbb2e0f85",
+              "name": "工资",
+              "value": 1850000
+            }
+          ]
+        }
+      ]
+    },
+    "2026-12:expense": {
+      "from": "2026-12-01",
+      "to": "2026-12-31",
+      "kind": "expense",
+      "total": 60440,
+      "fxFallback": false,
+      "categories": [
+        {
+          "id": "ad155616-c3ae-4753-88dd-bd1a3e59252c",
+          "name": "餐饮",
+          "value": 29280,
+          "children": [
+            {
+              "id": "a0981211-6cd9-4fe3-afa1-6528dc356741",
+              "name": "外卖",
+              "value": 15450
+            },
+            {
+              "id": "6660ea66-db64-44ee-9077-10c527e528cc",
+              "name": "买菜",
+              "value": 8640
+            },
+            {
+              "id": "50eec408-f2fd-4452-8bea-e68a66e9dc56",
+              "name": "咖啡茶饮",
+              "value": 5190
+            }
+          ]
+        },
+        {
+          "id": "34ed7d4a-ad65-4e5d-ac6c-03b01aba0d1e",
+          "name": "居住",
+          "value": 18640,
+          "children": [
+            {
+              "id": "c076b4bd-df32-4ba0-b4c3-39be5083e07a",
+              "name": "水电燃气",
+              "value": 18640
+            }
+          ]
+        },
+        {
+          "id": "5f86087b-d5ae-46bd-94a2-01472fe4f6a1",
+          "name": "数字订阅",
+          "value": 6100,
+          "children": [
+            {
+              "id": "9b25ed97-7140-438c-821b-ba37a6428d99",
+              "name": "影音会员",
+              "value": 6100
+            }
+          ]
+        },
+        {
+          "id": "664e0c2a-8a2d-44c6-a5c0-3365acb8debc",
+          "name": "交通",
+          "value": 3850,
+          "children": [
+            {
+              "id": "5c6dc0bd-c9fd-428b-bbed-b780ec8f0c56",
+              "name": "打车",
+              "value": 2350
+            },
+            {
+              "id": "6b9f4331-d1d8-4249-95ec-c593f967ab3e",
+              "name": "地铁公交",
+              "value": 1500
+            }
+          ]
+        },
+        {
+          "id": "878af46b-40fb-4dee-94ae-b87f2e38b36d",
+          "name": "购物",
+          "value": 2570,
+          "children": [
+            {
+              "id": "0040be6a-8a41-44db-8fff-7f28a7022163",
+              "name": "便利店",
+              "value": 2570
+            }
+          ]
+        }
+      ]
+    },
+    "2026-12:income": {
+      "from": "2026-12-01",
+      "to": "2026-12-31",
+      "kind": "income",
+      "total": 6600,
+      "fxFallback": false,
+      "categories": [
+        {
+          "id": "60f77b01-c1b4-49c3-86da-a1f22b5779eb",
+          "name": "收入",
+          "value": 6600,
+          "children": [
+            {
+              "id": "9f0f7cc5-d2e9-4e10-b857-afed19080374",
+              "name": "红包",
+              "value": 6600
+            }
+          ]
+        }
+      ]
+    },
+    "all:expense": {
+      "from": "2026-09-01",
+      "to": "2026-12-31",
+      "kind": "expense",
+      "total": 889150,
+      "fxFallback": true,
+      "categories": [
+        {
+          "id": "34ed7d4a-ad65-4e5d-ac6c-03b01aba0d1e",
+          "name": "居住",
+          "value": 658640,
+          "children": [
+            {
+              "id": "6ebd45bf-1df2-429e-9498-9eb8315a5a27",
+              "name": "房租",
+              "value": 640000
+            },
+            {
+              "id": "c076b4bd-df32-4ba0-b4c3-39be5083e07a",
+              "name": "水电燃气",
+              "value": 18640
+            }
+          ]
+        },
+        {
+          "id": "5f86087b-d5ae-46bd-94a2-01472fe4f6a1",
+          "name": "数字订阅",
+          "value": 90160,
+          "children": [
+            {
+              "id": "9f78f293-e737-4bec-8742-8c8349ca8107",
+              "name": "云服务与软件",
+              "value": 58460
+            },
+            {
+              "id": "9b25ed97-7140-438c-821b-ba37a6428d99",
+              "name": "影音会员",
+              "value": 22800
+            },
+            {
+              "id": "f6d77f80-1784-4842-aefb-8edd4343162a",
+              "name": "游戏",
+              "value": 8900
+            }
+          ]
+        },
+        {
+          "id": "ad155616-c3ae-4753-88dd-bd1a3e59252c",
+          "name": "餐饮",
+          "value": 65530,
+          "children": [
+            {
+              "id": "6660ea66-db64-44ee-9077-10c527e528cc",
+              "name": "买菜",
+              "value": 35440
+            },
+            {
+              "id": "a0981211-6cd9-4fe3-afa1-6528dc356741",
+              "name": "外卖",
+              "value": 21300
+            },
+            {
+              "id": "50eec408-f2fd-4452-8bea-e68a66e9dc56",
+              "name": "咖啡茶饮",
+              "value": 8790
+            }
+          ]
+        },
+        {
+          "id": "878af46b-40fb-4dee-94ae-b87f2e38b36d",
+          "name": "购物",
+          "value": 43770,
+          "children": [
+            {
+              "id": "9c00d823-9483-4e99-9b02-1e539a2254f4",
+              "name": "网购",
+              "value": 41200
+            },
+            {
+              "id": "0040be6a-8a41-44db-8fff-7f28a7022163",
+              "name": "便利店",
+              "value": 2570
+            }
+          ]
+        },
+        {
+          "id": "4c584987-d9bf-446d-907b-450ad45e8b12",
+          "name": "保险",
+          "value": 27200,
+          "children": [
+            {
+              "id": "13d721b7-8a32-4229-b79c-733ea8126648",
+              "name": "医疗险",
+              "value": 27200
+            }
+          ]
+        },
+        {
+          "id": "664e0c2a-8a2d-44c6-a5c0-3365acb8debc",
+          "name": "交通",
+          "value": 3850,
+          "children": [
+            {
+              "id": "5c6dc0bd-c9fd-428b-bbed-b780ec8f0c56",
+              "name": "打车",
+              "value": 2350
+            },
+            {
+              "id": "6b9f4331-d1d8-4249-95ec-c593f967ab3e",
+              "name": "地铁公交",
+              "value": 1500
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

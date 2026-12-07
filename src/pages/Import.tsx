@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { ArrowRight, Check, Download, FileSpreadsheet, FileText, RefreshCw, Undo2, Upload } from 'lucide-react';
+import { ArrowRight, Check, CheckCircle2, Download, FileSpreadsheet, FileText, Lightbulb, RefreshCw, Undo2, Upload } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -13,14 +13,14 @@ import { useAccounts, useBatches, useDrafts, useLedgerAction } from '@/lib/queri
 import type { Batch } from '@/lib/types';
 
 const im = t.ui.import;
-interface Preview { platform: string; format: string; platformLabel: string; formatLabel: string; rowCount: number; toDrafts: number; skippedClosed: number; skippedDuplicate: number; needsManual: number; skippedMalformed: number; unmappedPayMethods: string[] }
+interface Preview { platform: string; format: string; platformLabel: string; formatLabel: string; rowCount: number; toDrafts: number; skippedClosed: number; skippedNonConsumption: number; skippedDuplicate: number; needsManual: number; skippedMalformed: number; unmappedPayMethods: string[] }
 
 export function Import() {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
   const [drag, setDrag] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const qc = useQueryClient();
@@ -34,7 +34,7 @@ export function Import() {
     setFile(f);
     setPreview(null);
     setError(null);
-    setDone(false);
+    setDone(null);
     setBusy(true);
     try {
       setPreview(await api.post<Preview>('/api/imports/preview', form(f)));
@@ -50,7 +50,7 @@ export function Import() {
     try {
       const r = await api.post<Result>('/api/imports', form(file));
       toast(r.message, 'success');
-      setDone(true);
+      setDone(r.message);
       await qc.invalidateQueries({ queryKey: ['ledger'] });
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), 'warning');
@@ -62,7 +62,7 @@ export function Import() {
     setFile(null);
     setPreview(null);
     setError(null);
-    setDone(false);
+    setDone(null);
     if (input.current) input.current.value = '';
   };
   const step = done ? 3 : preview ? 2 : 1;
@@ -95,11 +95,14 @@ export function Import() {
             <div className="grid gap-4">
               <p className="flex items-center gap-2 text-[15px]"><FileSpreadsheet className="size-5 text-accent-text" aria-hidden /><span className="min-w-0 truncate font-medium">{file?.name}</span></p>
               <p className="text-[14px] text-text-2">{im.detected(preview.platformLabel, preview.formatLabel)}</p>
-              <dl className="num grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {[[im.toDrafts, preview.toDrafts, 'text-accent-text'], [im.closed, preview.skippedClosed, ''], [im.dup, preview.skippedDuplicate, ''], [im.manual, preview.needsManual, preview.needsManual ? 'text-warn-text' : '']].map(([label, n, cls]) => (
+              <dl className="num grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {[[im.toDrafts, preview.toDrafts, 'text-accent-text'], [im.closed, preview.skippedClosed, ''], [im.nonConsumption, preview.skippedNonConsumption, ''], [im.dup, preview.skippedDuplicate, ''], [im.manual, preview.needsManual, preview.needsManual ? 'text-warn-text' : '']].map(([label, n, cls]) => (
                   <div key={label as string} className="rounded-inner bg-inset px-4 py-3"><dt className="text-[13px] text-text-2">{label}</dt><dd className={cn('text-[26px] font-bold', cls as string)}>{n}</dd></div>
                 ))}
               </dl>
+              {(preview.skippedNonConsumption > 0 || preview.toDrafts === 0) && (
+                <p className="text-[14px] text-text-2">{preview.toDrafts === 0 && <span className="font-medium text-text">{im.allSkipped}</span>}{preview.skippedNonConsumption > 0 && im.nonConsumptionHint}</p>
+              )}
               {preview.skippedMalformed > 0 && <p className="num rounded-inner bg-warn-soft px-3 py-2 text-[14px] font-medium text-warn-text">{im.malformed(preview.skippedMalformed)}</p>}
               <p className="num text-[13px] text-text-2">{im.rows} {preview.rowCount}{preview.unmappedPayMethods.length ? ` · ${im.unmapped}：${preview.unmappedPayMethods.join('、')}` : ''}</p>
               <div className="flex flex-wrap gap-2">
@@ -108,7 +111,7 @@ export function Import() {
               </div>
             </div>
           )}
-          {done && <AfterImport onAgain={reset} />}
+          {done && <AfterImport result={done} onAgain={reset} />}
         </Card>
         <Card>
           <CardTitle as="h2">{im.how}</CardTitle>
@@ -116,6 +119,7 @@ export function Import() {
             <li className="flex gap-2"><FileText className="mt-0.5 size-4 shrink-0" aria-hidden />{im.howAlipay}</li>
             <li className="flex gap-2"><FileText className="mt-0.5 size-4 shrink-0" aria-hidden />{im.howWechat}</li>
           </ul>
+          <p className="mt-4 flex gap-2 rounded-inner bg-inset px-3 py-2.5 text-[14px]"><Lightbulb className="mt-0.5 size-4 shrink-0 text-accent-text" aria-hidden />{im.advice}</p>
         </Card>
       </div>
       <Batches />
@@ -123,13 +127,14 @@ export function Import() {
   );
 }
 
-function AfterImport({ onAgain }: { onAgain: () => void }) {
+function AfterImport({ result, onAgain }: { result: string; onAgain: () => void }) {
   const drafts = useDrafts('all');
   const accounts = useAccounts();
   const map = useLedgerAction((x: { platform: string; raw: string; accountId: string }) => api.post<Result>('/api/pay-methods', x));
   const unmapped = drafts.data?.unmapped ?? [];
   return (
     <div className="grid gap-4">
+      <p role="status" className="num flex gap-2 text-[15px]"><CheckCircle2 className="mt-0.5 size-[18px] shrink-0 text-ok-text" aria-hidden /><span>{result}</span></p>
       {unmapped.length > 0 && (
         <div>
           <p className="text-[17px] font-semibold">{im.mapTitle}</p>
@@ -168,7 +173,7 @@ function Batches() {
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[15px] font-medium">{b.fileName}</p>
                 <p className="num text-[13px] text-text-2">{b.platformLabel} · {b.formatLabel} · {dateTime(b.importedAt)}</p>
-                <p className="num text-[13px] text-text-2">{im.batchMeta(b.confirmed, b.pending)} · {im.skippedMeta(b.skippedClosed, b.skippedDuplicate)}</p>
+                <p className="num text-[13px] text-text-2">{im.batchMeta(b.confirmed, b.pending)} · {im.skippedMeta(b.skippedClosed, b.skippedNonConsumption, b.skippedDuplicate)}</p>
               </div>
               {b.status === 'undone' ? <StatusTag tone="neutral" label={im.undone} /> : (
                 <div className="flex flex-wrap items-center gap-1.5">

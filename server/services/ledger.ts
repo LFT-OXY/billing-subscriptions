@@ -17,7 +17,7 @@ import { subscriptionCosts, type LatestRates, type SubCost } from '../domain/sub
 import { blockers, isRefundOf, isSuspectedDuplicate } from '../domain/drafts.ts';
 import { exceedsTolerance, fitsPeriod, periodStatus } from '../domain/periods.ts';
 import { summarizeByCategory, summarizeByMonth, trendMonths, trendTotals, type CategoryShare, type StatItem } from '../domain/stats.ts';
-import type { Cycle, DraftFlags, DraftKind, Platform, StandardRow, TxKind, TxSource } from '../domain/types.ts';
+import type { Cycle, DraftFlags, DraftKind, Platform, RowSkip, StandardRow, TxKind, TxSource } from '../domain/types.ts';
 import { notFound, rule, RowsRuleError, RuleError, type Result, type RowError } from './errors.ts';
 import { rateFor, type FxDay } from './fx.ts';
 import { revokeAllApiTokens } from './api-tokens.ts';
@@ -49,8 +49,6 @@ export interface TxPayload {
   amount: number;
   currency: Currency;
   accountId: string | null;
-  toAccountId?: string | null;
-  toAmount?: number | null;
   merchantId: string | null;
   merchantName: string;
   categoryId: string | null;
@@ -60,8 +58,6 @@ export interface TxPayload {
   merchantOrderId?: string | null;
   counterparty?: string | null;
   payMethodRaw?: string | null;
-  counterpartRaw?: string | null;
-  transferDirection?: 'out' | 'in';
   statusRaw?: string | null;
   txType?: string | null;
   refundOfPlatformTxId?: string | null;
@@ -94,8 +90,6 @@ export interface TxInput {
   kind: TxKind;
   amount: number;
   accountId: string;
-  toAccountId?: string | null;
-  toAmount?: number | null;
   date?: string;
   time?: string | null;
   merchantName?: string;
@@ -105,7 +99,7 @@ export interface TxInput {
 }
 /** AI 经 MCP 提交的交易草稿（金额为主单位，币种缺省时用账户币种）；字段类型已由 MCP 层检查，取值在这里校验 */
 export interface AiTxItem {
-  kind?: string; date?: string; time?: string; amount?: number; currency?: string; accountId?: string; toAccountId?: string;
+  kind?: string; date?: string; time?: string; amount?: number; currency?: string; accountId?: string;
   merchantName?: string; categoryId?: string; note?: string;
 }
 export interface AiSubItem {
@@ -152,7 +146,13 @@ const ATTACHMENT_META = {
   draftId: attachments.draftId, transactionId: attachments.transactionId, subscriptionId: attachments.subscriptionId,
 };
 type AttachmentOwner = 'draftId' | 'transactionId' | 'subscriptionId';
-const AI_TX_KINDS = ['expense', 'income', 'transfer', 'refund'] as const;
+const AI_TX_KINDS = ['expense', 'income', 'refund'] as const;
+/** 已删除的交易类型：AI 提交时给出专门的原因 */
+const REMOVED_TX_KINDS = ['transfer', 'adjustment'];
+/** 记一笔与草稿可选的交易类型；退款只由导入或 AI 提交产生 */
+const MANUAL_TX_KINDS = ['expense', 'income'];
+/** 导入时跳过的行计入哪个计数 */
+const SKIP_COUNTER = { closed: 'skippedClosed', nonConsumption: 'skippedNonConsumption' } as const satisfies Record<RowSkip, string>;
 const CYCLE_UNITS = ['day', 'week', 'month', 'year'] as const;
 const DRAFT_STATUSES = ['pending', 'confirmed', 'discarded'] as const;
 export type DraftStatus = (typeof DRAFT_STATUSES)[number];
@@ -192,13 +192,13 @@ export interface MergeRecordView {
 const PICK_KEYS = ['date', 'amount', 'merchantName', 'categoryId', 'accountId', 'note'] as const;
 /** 订阅修改提议可改的字段（与订阅表列同名，前后对比按列取值） */
 const SUB_PICK_KEYS = ['name', 'amount', 'accountId', 'cycleUnit', 'cycleEvery', 'startDate', 'trialEnd', 'categoryId', 'note'] as const;
-const EDITABLE_TX = ['date', 'time', 'amount', 'merchantName', 'categoryId', 'note', 'accountId', 'toAccountId', 'toAmount', 'originalAmount', 'originalCurrency'] as const;
+const EDITABLE_TX = ['date', 'time', 'amount', 'merchantName', 'categoryId', 'note', 'accountId', 'originalAmount', 'originalCurrency'] as const;
 const HORIZON_DAYS = 90;
 /** 批量写入、删除汇率的单次上限 */
 const FX_BATCH_MAX = 366;
 /** 恢复时视为引用、需要改写的字段（表列与草稿负载、标记里的同名字段）；平台单号等普通字符串不在其中 */
 const REF_KEYS = new Set([
-  'id', 'accountId', 'toAccountId', 'batchId', 'categoryId', 'parentId', 'merchantId', 'draftId', 'resultId', 'subscriptionId', 'periodId',
+  'id', 'accountId', 'batchId', 'categoryId', 'parentId', 'merchantId', 'draftId', 'resultId', 'subscriptionId', 'periodId',
   'matchedTxId', 'refundOf', 'targetId', 'refundCandidate', 'suspectedDuplicateOf', 'transactionId',
 ]);
 const isRefKey = (k: string) => REF_KEYS.has(k);
@@ -961,7 +961,7 @@ export class LedgerService {
     return this.atomic(() => {
       const acc = this.account(accountId) ?? notFound(t.rule.accountNotFound);
       const n = this.db.select({ n: sql<number>`count(*)` }).from(drafts)
-        .where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.status, 'pending'), or(sql`json_extract(${drafts.payload}, '$.accountId') = ${acc.id}`, sql`json_extract(${drafts.payload}, '$.toAccountId') = ${acc.id}`)))
+        .where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.status, 'pending'), sql`json_extract(${drafts.payload}, '$.accountId') = ${acc.id}`))
         .get()!.n;
       if (n) rule(t.rule.archiveBlocked(n, acc.name));
       this.db.update(accounts).set({ archived: true, version: acc.version + 1 }).where(eq(accounts.id, acc.id)).run();
@@ -980,42 +980,30 @@ export class LedgerService {
   }
   addTransaction(input: TxInput): Result<TxRow> {
     return this.atomic(() => {
-      if (!['expense', 'income', 'transfer'].includes(input.kind)) rule(t.rule.kindRequired, 'kind');
+      if (!MANUAL_TX_KINDS.includes(input.kind)) rule(t.rule.manualKind, 'kind');
       const acc = this.account(input.accountId) ?? rule(t.rule.selectAccount, 'accountId');
       if (acc.archived) rule(t.rule.accountArchived(acc.name), 'accountId');
       if (!(Number.isInteger(input.amount) && input.amount > 0)) rule(t.rule.amountPositive, 'amount');
       const date = input.date ?? this.today;
       if (!isIsoDate(date)) rule(t.rule.invalidDate, 'date');
-      const base = {
+      this.assertCategoryFor(input.categoryId, input.kind);
+      const name = input.merchantName?.trim() ?? '';
+      // 手动记账遇到新商户名时直接建商户，之后可按商户筛选与学习分类
+      const m = this.merchantFor(name) ?? (name ? this.addMerchant({ name, categoryId: input.categoryId ?? null }) : null);
+      const row: typeof transactions.$inferInsert = {
         id: randomUUID(), ledgerId: this.ledgerId, kind: input.kind, date, time: input.time ?? null, amount: input.amount, currency: acc.currency, accountId: acc.id,
         note: input.note?.trim() ?? '', source: 'manual' as const,
+        merchantId: m?.id ?? null, merchantName: m?.name ?? name,
+        categoryId: input.categoryId || this.categoryForMerchant(m?.id ?? null, input.kind),
       };
-      let row: typeof transactions.$inferInsert;
-      if (input.kind === 'transfer') {
-        const to = this.account(input.toAccountId) ?? rule(t.rule.selectToAccount, 'toAccountId');
-        if (to.id === acc.id) rule(t.rule.sameAccount, 'toAccountId');
-        if (to.archived) rule(t.rule.accountArchived(to.name), 'toAccountId');
-        if (to.currency !== acc.currency && !(Number.isInteger(input.toAmount) && input.toAmount! > 0)) rule(t.rule.crossCurrencyNeedsToAmount(to.currency), 'toAmount');
-        row = { ...base, toAccountId: to.id, toAmount: to.currency === acc.currency ? input.amount : input.toAmount!, toCurrency: to.currency, merchantName: '' };
-      } else {
-        this.assertCategoryFor(input.categoryId, input.kind);
-        const name = input.merchantName?.trim() ?? '';
-        // 手动记账遇到新商户名时直接建商户，之后可按商户筛选与学习分类
-        const m = this.merchantFor(name) ?? (name ? this.addMerchant({ name, categoryId: input.categoryId ?? null }) : null);
-        row = {
-          ...base, merchantId: m?.id ?? null, merchantName: m?.name ?? name,
-          categoryId: input.categoryId || this.categoryForMerchant(m?.id ?? null, input.kind),
-        };
-        if (input.original) {
-          if (!isCurrency(input.original.currency)) rule(t.rule.invalidCurrency, 'originalCurrency');
-          if (!(Number.isInteger(input.original.amount) && input.original.amount > 0)) rule(t.rule.amountPositive, 'originalAmount');
-          if (input.original.currency !== acc.currency) Object.assign(row, { originalAmount: input.original.amount, originalCurrency: input.original.currency });
-        }
+      if (input.original) {
+        if (!isCurrency(input.original.currency)) rule(t.rule.invalidCurrency, 'originalCurrency');
+        if (!(Number.isInteger(input.original.amount) && input.original.amount > 0)) rule(t.rule.amountPositive, 'originalAmount');
+        if (input.original.currency !== acc.currency) Object.assign(row, { originalAmount: input.original.amount, originalCurrency: input.original.currency });
       }
       const saved = this.db.insert(transactions).values(row).returning().get();
       this.settle();
-      const who = saved.merchantName || this.account(saved.toAccountId)?.name || '';
-      return { ok: true, message: t.result.added(t.kind[saved.kind], who, formatMoney(saved.amount, saved.currency)), data: saved };
+      return { ok: true, message: t.result.added(t.kind[saved.kind], saved.merchantName, formatMoney(saved.amount, saved.currency)), data: saved };
     });
   }
   editTransaction(id: string, changes: Partial<Pick<TxRow, (typeof EDITABLE_TX)[number]>>, expectedVersion?: number): Result<TxRow> {
@@ -1024,33 +1012,15 @@ export class LedgerService {
       assertVersion(tx.version, expectedVersion);
       const set: Partial<TxRow> = {};
       for (const k of EDITABLE_TX) if (changes[k] !== undefined) (set as Record<string, unknown>)[k] = changes[k];
-      if (set.amount !== undefined && !(Number.isInteger(set.amount) && (tx.kind === 'adjustment' ? set.amount !== 0 : set.amount > 0))) rule(t.rule.amountPositive, 'amount');
+      if (set.amount !== undefined && !(Number.isInteger(set.amount) && set.amount > 0)) rule(t.rule.amountPositive, 'amount');
       if (set.date !== undefined && !isIsoDate(set.date)) rule(t.rule.invalidDate, 'date');
       // 分类没变照常保存（与账户没变同理）；变了才校验
       if (set.categoryId !== undefined && set.categoryId !== tx.categoryId) this.assertCategoryFor(set.categoryId, tx.kind);
       if (set.accountId !== undefined) {
         const acc = this.account(set.accountId) ?? rule(t.rule.selectAccount, 'accountId');
-        // 改到已归档账户与新建转账一样拒绝；账户没变（本来就在已归档账户上）照常保存
-        if (tx.kind === 'transfer' && acc.archived && acc.id !== tx.accountId) rule(t.rule.accountArchived(acc.name), 'accountId');
         set.currency = acc.currency;
       }
-      if (set.toAccountId !== undefined && tx.kind === 'transfer') {
-        const to = this.account(set.toAccountId) ?? rule(t.rule.selectToAccount, 'toAccountId');
-        if (to.archived && to.id !== tx.toAccountId) rule(t.rule.accountArchived(to.name), 'toAccountId');
-        if (to.id === (set.accountId ?? tx.accountId)) rule(t.rule.sameAccount, 'toAccountId');
-        set.toCurrency = to.currency;
-      }
-      // 改完仍须是合法转账，规则与 addTransaction 一致
-      if (tx.kind === 'transfer') {
-        if (set.accountId !== undefined && set.accountId === (set.toAccountId ?? tx.toAccountId)) rule(t.rule.sameAccount, 'accountId');
-        const toCurrency = set.toCurrency ?? tx.toCurrency!;
-        if ((set.currency ?? tx.currency) === toCurrency) set.toAmount = set.amount ?? tx.amount;
-        // 跨币种：改了金额、币种组合或到账金额时，必须给出有效的到账金额（前端编辑总会带上原金额，按值比较）
-        else if ((set.amount ?? tx.amount) !== tx.amount || set.toAmount !== undefined || (set.currency ?? tx.currency) !== tx.currency || toCurrency !== tx.toCurrency) {
-          if (!(Number.isInteger(set.toAmount) && set.toAmount! > 0)) rule(t.rule.crossCurrencyNeedsToAmount(toCurrency), 'toAmount');
-        }
-      }
-      if (set.merchantName !== undefined && tx.kind !== 'transfer') {
+      if (set.merchantName !== undefined) {
         const m = this.merchantFor(set.merchantName);
         set.merchantId = m?.id ?? null;
         set.merchantName = m?.name ?? set.merchantName.trim();
@@ -1101,7 +1071,7 @@ export class LedgerService {
     }
     if (q.from) conds.push(gte(transactions.date, q.from));
     if (q.to) conds.push(lte(transactions.date, q.to));
-    if (q.accountId) conds.push(or(eq(transactions.accountId, q.accountId), eq(transactions.toAccountId, q.accountId)));
+    if (q.accountId) conds.push(eq(transactions.accountId, q.accountId));
     if (q.categoryId) {
       const ids = [q.categoryId, ...[...cats.values()].filter((c) => c.parentId === q.categoryId).map((c) => c.id)];
       // 与统计口径一致：关联了原支出的退款按原支出的分类筛选（原支出没有分类时用退款自己的），统计页点分类跳过来才对得上
@@ -1138,7 +1108,7 @@ export class LedgerService {
       const ref = refunds.find((x) => x.id === r.refundOf);
       return {
         ...r, kindLabel: t.kind[r.kind], sourceLabel: t.source[r.source], accountName: accs.get(r.accountId)?.name ?? t.unmappedAccount,
-        toAccountName: r.toAccountId ? (accs.get(r.toAccountId)?.name ?? t.unmappedAccount) : null, categoryLabel: this.categoryPath(r.categoryId, cats),
+        categoryLabel: this.categoryPath(r.categoryId, cats),
         amountCNY: c.value, fxFallback: c.fallback, subscriptionName: sub?.name ?? null, subscriptionId: sub?.subId ?? null,
         refundOfTx: ref ? { id: ref.id, date: ref.date, merchantName: ref.merchantName, amount: ref.amount } : null,
         // 与按分类筛选的口径一致：原支出有分类时按原支出归集，列表里另外注明
@@ -1165,9 +1135,9 @@ export class LedgerService {
       .where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.platform, platform), eq(drafts.platformTxId, txId), ne(drafts.status, 'discarded'), or(isNull(importBatches.id), ne(importBatches.status, 'undone')))).get();
   }
   /** 标准行 → 草稿负载；跳过的返回 skip */
-  private rowToPayload(platform: Platform, row: StandardRow, map: Map<string, string>): { skip: 'closed' } | { payload: TxPayload; needsManual?: string } {
+  private rowToPayload(platform: Platform, row: StandardRow, map: Map<string, string>): { skip: RowSkip } | { payload: TxPayload; needsManual?: string } {
     const cls = classifyRow(platform, row);
-    if ('skip' in cls) return { skip: 'closed' };
+    if ('skip' in cls) return { skip: cls.skip };
     const payMethodRaw = row.payMethod?.trim() || DEFAULT_PAY_METHOD[platform];
     const payload: TxPayload = {
       kind: cls.kind, date: row.time.slice(0, 10), time: row.time.slice(11, 16) || null, amount: Math.abs(row.amount), currency: 'CNY',
@@ -1175,31 +1145,21 @@ export class LedgerService {
       platform, platformTxId: row.platformTxId || null, merchantOrderId: row.merchantOrderId || null, counterparty: row.counterparty || null,
       payMethodRaw, statusRaw: row.status, txType: row.txType || null, raw: row.raw,
     };
-    if (cls.kind === 'transfer') {
-      const counterpartRaw = row.counterparty.trim() || row.goods.trim() || row.txType;
-      const other = map.get(counterpartRaw) ?? null;
-      payload.counterpartRaw = counterpartRaw;
-      payload.transferDirection = cls.transferDirection ?? 'out';
-      if (payload.transferDirection === 'in') Object.assign(payload, { accountId: other, toAccountId: payload.accountId });
-      else payload.toAccountId = other;
-      payload.toAmount = payload.amount;
-    }
     return { payload, needsManual: cls.needsManual };
   }
   previewRows(platform: Platform, rows: StandardRow[]) {
     const map = this.payMap(platform);
     const seen = new Set<string>();
-    const out = { rowCount: rows.length, toDrafts: 0, skippedClosed: 0, skippedDuplicate: 0, needsManual: 0, unmappedPayMethods: [] as string[] };
+    const out = { rowCount: rows.length, toDrafts: 0, skippedClosed: 0, skippedNonConsumption: 0, skippedDuplicate: 0, needsManual: 0, unmappedPayMethods: [] as string[] };
     const unmapped = new Set<string>();
     for (const row of rows) {
       const r = this.rowToPayload(platform, row, map);
-      if ('skip' in r) { out.skippedClosed++; continue; }
+      if ('skip' in r) { out[SKIP_COUNTER[r.skip]]++; continue; }
       if (row.platformTxId && (seen.has(row.platformTxId) || this.platformTxExists(platform, row.platformTxId))) { out.skippedDuplicate++; continue; }
       seen.add(row.platformTxId);
       out.toDrafts++;
       if (r.needsManual) out.needsManual++;
       if (!r.payload.accountId && r.payload.payMethodRaw && !map.has(r.payload.payMethodRaw)) unmapped.add(r.payload.payMethodRaw);
-      if (r.payload.counterpartRaw && !map.has(r.payload.counterpartRaw)) unmapped.add(r.payload.counterpartRaw);
     }
     out.unmappedPayMethods = [...unmapped];
     return out;
@@ -1209,20 +1169,27 @@ export class LedgerService {
       const batchId = input.batchId ?? this.createBatch({ ...input, rowCount: input.rows.length });
       const map = this.payMap(input.platform);
       const ms = this.loadMerchants();
-      const counts = { draftCount: 0, skippedClosed: 0, skippedDuplicate: 0, needsManual: 0 };
+      const counts = { draftCount: 0, skippedClosed: 0, skippedNonConsumption: 0, skippedDuplicate: 0, needsManual: 0 };
       const skippedMalformed = input.skippedMalformed ?? 0;
       for (const row of input.rows) {
         const r = this.rowToPayload(input.platform, row, map);
-        if ('skip' in r) { counts.skippedClosed++; continue; }
+        if ('skip' in r) { counts[SKIP_COUNTER[r.skip]]++; continue; }
         if (row.platformTxId && this.platformTxExists(input.platform, row.platformTxId)) { counts.skippedDuplicate++; continue; }
         this.addTxDraft(r.payload, input.platform, batchId, r.needsManual ? { needsManual: r.needsManual } : {}, ms);
         counts.draftCount++;
         if (r.needsManual) counts.needsManual++;
       }
       const b = this.db.select().from(importBatches).where(eq(importBatches.id, batchId)).get()!;
-      const total = { draftCount: b.draftCount + counts.draftCount, skippedClosed: input.batchId ? b.skippedClosed : counts.skippedClosed, skippedDuplicate: input.batchId ? b.skippedDuplicate : counts.skippedDuplicate, needsManual: b.needsManual + counts.needsManual };
+      const keep = !!input.batchId;
+      const total = {
+        draftCount: b.draftCount + counts.draftCount, skippedClosed: keep ? b.skippedClosed : counts.skippedClosed, skippedNonConsumption: keep ? b.skippedNonConsumption : counts.skippedNonConsumption,
+        skippedDuplicate: keep ? b.skippedDuplicate : counts.skippedDuplicate, needsManual: b.needsManual + counts.needsManual,
+      };
       this.db.update(importBatches).set(total).where(eq(importBatches.id, batchId)).run();
-      const sk = [counts.skippedClosed && t.result.skippedClosed(counts.skippedClosed), counts.skippedDuplicate && t.result.skippedDuplicate(counts.skippedDuplicate), skippedMalformed && t.result.skippedMalformed(skippedMalformed)].filter(Boolean).join('、');
+      const sk = [
+        counts.skippedClosed && t.result.skippedClosed(counts.skippedClosed), counts.skippedNonConsumption && t.result.skippedNonConsumption(counts.skippedNonConsumption),
+        counts.skippedDuplicate && t.result.skippedDuplicate(counts.skippedDuplicate), skippedMalformed && t.result.skippedMalformed(skippedMalformed),
+      ].filter(Boolean).join('、');
       return { ok: true, message: t.result.imported(input.fileName, counts.draftCount, sk), data: { batchId, ...counts, skippedMalformed } };
     });
   }
@@ -1261,15 +1228,12 @@ export class LedgerService {
   // ───────────────────────── 草稿 ─────────────────────────
   private addTxDraft(payload: TxPayload, source: 'alipay' | 'wechat' | 'ai' | 'manual', batchId: string | null, extraFlags: DraftFlags = {}, ms = this.loadMerchants(), extra: AiDraftColumns = {}) {
     const flags: DraftFlags = { ...extraFlags };
-    if (payload.kind !== 'transfer') {
-      const m = this.merchantFor(payload.merchantName, ms);
-      payload.merchantId = m?.id ?? null;
-      if (m) payload.merchantName = payload.kind === 'refund' ? `${m.name} ${t.refundSuffix}` : m.name;
-      payload.categoryId = payload.categoryId || this.categoryForMerchant(payload.merchantId, payload.kind);
-      if (!m) flags.unknownMerchant = payload.merchantName;
-    }
-    if (!payload.accountId) flags.unmappedPayMethod = payload.transferDirection === 'in' ? (payload.counterpartRaw ?? '?') : (payload.payMethodRaw || '?');
-    if (payload.kind === 'transfer' && !payload.toAccountId) flags.unmappedCounterpart = payload.transferDirection === 'in' ? (payload.payMethodRaw ?? '?') : (payload.counterpartRaw ?? '?');
+    const m = this.merchantFor(payload.merchantName, ms);
+    payload.merchantId = m?.id ?? null;
+    if (m) payload.merchantName = payload.kind === 'refund' ? `${m.name} ${t.refundSuffix}` : m.name;
+    payload.categoryId = payload.categoryId || this.categoryForMerchant(payload.merchantId, payload.kind);
+    if (!m) flags.unknownMerchant = payload.merchantName;
+    if (!payload.accountId) flags.unmappedPayMethod = payload.payMethodRaw || '?';
     if (payload.kind === 'refund') {
       const orig = this.findRefundOriginal(payload);
       if (orig) flags.refundCandidate = orig.id;
@@ -1302,7 +1266,7 @@ export class LedgerService {
   private draftBlockers(d: DraftRow) {
     const p = d.payload as { categoryId?: string | null; kind?: TxKind };
     const categoryProblem = d.kind === 'subscription' ? this.categoryProblem(p.categoryId, 'subscription')
-      : d.kind === 'transaction' && p.kind !== 'transfer' ? this.categoryProblem(p.categoryId, p.kind ?? 'expense') : null;
+      : d.kind === 'transaction' ? this.categoryProblem(p.categoryId, p.kind ?? 'expense') : null;
     return blockers({ kind: d.kind as DraftKind, flags: d.flags as DraftFlags, categoryId: p.categoryId ?? null, categoryProblem });
   }
   private draftTitle(d: DraftRow, txs?: Map<string, TxRow>) {
@@ -1348,7 +1312,7 @@ export class LedgerService {
       return {
         ...d, payload: p, flags: d.flags as DraftFlags, title: this.draftTitle(d, targets), sourceLabel: t.source[d.source], blockers: this.draftBlockers(d), attachments: files.get(d.id) ?? [],
         ...(d.batchId ? batchStats.get(d.batchId)! : { batchPending: 0, batchClean: 0 }),
-        accountName: p.accountId ? (accs.get(p.accountId)?.name ?? null) : null, toAccountName: p.toAccountId ? (accs.get(p.toAccountId)?.name ?? null) : null,
+        accountName: p.accountId ? (accs.get(p.accountId)?.name ?? null) : null,
         categoryLabel: p.categoryId ? this.categoryPath(p.categoryId, cats) : null,
         target: p.targetId && p.targetType !== 'subscription' ? (targets.get(p.targetId) ?? null) : null,
         targetSubscription: p.targetId && p.targetType === 'subscription' ? this.subTargetView(targetSubs.get(p.targetId)) : null,
@@ -1368,21 +1332,19 @@ export class LedgerService {
     return {
       total: p.length, alipay: c((d) => d.source === 'alipay'), wechat: c((d) => d.source === 'wechat'), ai: c((d) => d.source === 'ai'),
       suspectedDuplicate: c((d) => d.flags.suspectedDuplicateOf && !d.flags.duplicateResolved), refund: c((d) => d.flags.refundCandidate || d.flags.refundUnlinked),
-      unknownMerchant: c((d) => d.flags.unknownMerchant), unmapped: c((d) => d.flags.unmappedPayMethod || d.flags.unmappedCounterpart),
+      unknownMerchant: c((d) => d.flags.unknownMerchant), unmapped: c((d) => d.flags.unmappedPayMethod),
       proposals: c((d) => d.kind === 'modify' || d.kind === 'delete'), conflicts: c((d) => d.flags.conflict), clean: c((d) => d.kind === 'transaction' && !this.draftBlockers(d).length),
     };
   }
   unmappedPayMethods() {
     const m = new Map<string, { platform: string; raw: string; count: number }>();
     for (const d of this.pendingDrafts()) {
-      const f = d.flags as DraftFlags;
-      for (const raw of [f.unmappedPayMethod, f.unmappedCounterpart]) {
-        if (!raw || !d.platform) continue;
-        const k = `${d.platform}|${raw}`;
-        const e = m.get(k) ?? { platform: d.platform, raw, count: 0 };
-        e.count++;
-        m.set(k, e);
-      }
+      const raw = (d.flags as DraftFlags).unmappedPayMethod;
+      if (!raw || !d.platform) continue;
+      const k = `${d.platform}|${raw}`;
+      const e = m.get(k) ?? { platform: d.platform, raw, count: 0 };
+      e.count++;
+      m.set(k, e);
     }
     return [...m.values()];
   }
@@ -1398,28 +1360,16 @@ export class LedgerService {
         if (d.platform !== platform) continue;
         const p = d.payload as unknown as TxPayload;
         const f = { ...(d.flags as DraftFlags) };
-        let touched = false;
-        const inward = p.transferDirection === 'in';
-        if (p.payMethodRaw === raw) {
-          if (inward) p.toAccountId = acc.id;
-          else p.accountId = acc.id;
-          touched = true;
-        }
-        if (p.counterpartRaw === raw && p.kind === 'transfer') {
-          if (inward) p.accountId = acc.id;
-          else p.toAccountId = acc.id;
-          touched = true;
-        }
-        if (!touched) continue;
-        if (p.accountId) delete f.unmappedPayMethod;
-        if (p.kind !== 'transfer' || p.toAccountId) delete f.unmappedCounterpart;
+        if (p.payMethodRaw !== raw) continue;
+        p.accountId = acc.id;
+        delete f.unmappedPayMethod;
         this.db.update(drafts).set({ payload: p as unknown as Record<string, unknown>, flags: f as Record<string, unknown> }).where(eq(drafts.id, d.id)).run();
         n++;
       }
       return { ok: true, message: t.result.mapped(t.platform[platform], raw, acc.name, n) };
     });
   }
-  updateDraft(id: string, edits: Partial<{ categoryId: string | null; accountId: string; toAccountId: string; note: string; kind: TxKind; merchantName: string }>): Result {
+  updateDraft(id: string, edits: Partial<{ categoryId: string | null; accountId: string; note: string; kind: TxKind; merchantName: string }>): Result {
     return this.atomic(() => {
       const d = this.pending(id);
       if (d.kind !== 'transaction') rule(t.rule.notProposal);
@@ -1428,7 +1378,7 @@ export class LedgerService {
       return { ok: true, message: t.result.draftSaved };
     });
   }
-  private applyDraftEdits(d: DraftRow, edits: Partial<{ categoryId: string | null; accountId: string; toAccountId: string; note: string; kind: TxKind; merchantName: string; refundOf: string | null }>) {
+  private applyDraftEdits(d: DraftRow, edits: Partial<{ categoryId: string | null; accountId: string; note: string; kind: TxKind; merchantName: string; refundOf: string | null }>) {
     const payload = { ...(d.payload as unknown as TxPayload) };
     const flags = { ...(d.flags as DraftFlags) };
     if (edits.accountId !== undefined) {
@@ -1436,24 +1386,17 @@ export class LedgerService {
       payload.accountId = a.id;
       delete flags.unmappedPayMethod;
     }
-    if (edits.toAccountId !== undefined) {
-      const a = this.account(edits.toAccountId) ?? rule(t.rule.selectToAccount, 'toAccountId');
-      payload.toAccountId = a.id;
-      delete flags.unmappedCounterpart;
-    }
     if (edits.categoryId !== undefined) {
       this.assertCategoryExists(edits.categoryId);
       payload.categoryId = edits.categoryId;
     }
     if (edits.note !== undefined) payload.note = edits.note;
     if (edits.kind !== undefined) {
-      if (!['expense', 'income', 'transfer', 'refund'].includes(edits.kind)) rule(t.rule.kindRequired, 'kind');
+      if (!['expense', 'income', 'refund'].includes(edits.kind)) rule(t.rule.kindRequired, 'kind');
       payload.kind = edits.kind;
       delete flags.needsManual;
-      if (edits.kind === 'transfer') delete flags.unknownMerchant;
-      else delete flags.unmappedCounterpart;
     }
-    if (edits.merchantName !== undefined && payload.kind !== 'transfer') {
+    if (edits.merchantName !== undefined) {
       const m = this.merchantFor(edits.merchantName);
       payload.merchantName = m?.name ?? edits.merchantName.trim();
       payload.merchantId = m?.id ?? null;
@@ -1462,7 +1405,7 @@ export class LedgerService {
     }
     return { payload, flags };
   }
-  confirmDraft(id: string, edits: Partial<{ categoryId: string | null; accountId: string; toAccountId: string; note: string; kind: TxKind; refundOf: string | null }> = {}): Result<{ id?: string }> {
+  confirmDraft(id: string, edits: Partial<{ categoryId: string | null; accountId: string; note: string; kind: TxKind; refundOf: string | null }> = {}): Result<{ id?: string }> {
     return this.atomic(() => {
       const d = this.pending(id);
       let res: Result<{ id?: string }>;
@@ -1491,7 +1434,7 @@ export class LedgerService {
     const { payload: p, flags } = this.applyDraftEdits(d, edits);
     const b = blockers({ kind: 'transaction', flags, categoryId: p.categoryId });
     if (b.length) return { ok: false, message: b[0].message };
-    if (p.kind !== 'transfer') this.assertCategoryFor(p.categoryId, p.kind);
+    this.assertCategoryFor(p.categoryId, p.kind);
     const acc = this.account(p.accountId) ?? rule(t.rule.selectAccount, 'accountId');
     // 先做会被拒绝的折算，再写商户和学习规则：拒绝时返回 ok:false 不回滚事务，之前的写入会留下
     let amount = p.amount;
@@ -1502,21 +1445,8 @@ export class LedgerService {
       if ('missing' in c) return { ok: false, message: t.rule.fxMissing(t.currency[c.missing]) };
       amount = c.value;
     }
-    let toAccountId: string | null = null, toAmount: number | null = null, toCurrency: Currency | null = null;
-    if (p.kind === 'transfer') {
-      const to = this.account(p.toAccountId) ?? rule(t.rule.selectToAccount, 'toAccountId');
-      if (to.id === acc.id) rule(t.rule.sameAccount, 'toAccountId');
-      toAccountId = to.id;
-      toCurrency = to.currency;
-      if (to.currency === acc.currency) toAmount = amount;
-      else {
-        const c = this.convertBetween(p.amount, p.currency, to.currency, p.date);
-        if ('missing' in c) return { ok: false, message: t.rule.fxMissing(t.currency[c.missing]) };
-        toAmount = c.value;
-      }
-    }
     let suffix = '';
-    if (!p.merchantId && p.merchantName && p.kind !== 'transfer') {
+    if (!p.merchantId && p.merchantName) {
       const m = this.addMerchant({ name: p.merchantName, categoryId: p.categoryId });
       p.merchantId = m.id;
       suffix += t.result.merchantCreated(m.name);
@@ -1531,8 +1461,8 @@ export class LedgerService {
     if (p.kind === 'refund') refundOf = edits.refundOf !== undefined ? edits.refundOf : (flags.refundCandidate ?? this.findRefundOriginal(p)?.id ?? null);
     const tx = this.db.insert(transactions).values({
       id: randomUUID(), ledgerId: this.ledgerId, kind: p.kind, date: p.date, time: p.time ?? null, amount, currency: acc.currency, accountId: acc.id,
-      toAccountId, toAmount, toCurrency, originalAmount: original?.amount ?? null, originalCurrency: original?.currency ?? null,
-      merchantId: p.kind === 'transfer' ? null : p.merchantId, merchantName: p.merchantName, categoryId: p.kind === 'transfer' ? null : p.categoryId, note: p.note ?? '',
+      originalAmount: original?.amount ?? null, originalCurrency: original?.currency ?? null,
+      merchantId: p.merchantId, merchantName: p.merchantName, categoryId: p.categoryId, note: p.note ?? '',
       source: d.source as TxSource, platform: p.platform ?? null, platformTxId: p.platformTxId ?? null, merchantOrderId: p.merchantOrderId ?? null,
       counterparty: p.counterparty ?? null, payMethodRaw: p.payMethodRaw ?? null, statusRaw: p.statusRaw ?? null, rawRow: p.raw ?? null,
       batchId: d.batchId, refundOf, draftId: d.id,
@@ -1540,7 +1470,7 @@ export class LedgerService {
     this.resolveDraft(d.id, 'confirmed', tx.id, { transactionId: tx.id });
     if (tx.kind === 'expense' && tx.platform && tx.platformTxId) this.linkOrphanRefunds(tx);
     const ref = refundOf ? t.result.refundLinked(t.date.md(this.getTransaction(refundOf)!.date)) : '';
-    const money = p.kind === 'transfer' ? formatMoney(tx.amount, tx.currency) : formatMoney(tx.kind === 'expense' ? -tx.amount : tx.amount, tx.currency, { sign: true });
+    const money = formatMoney(tx.kind === 'expense' ? -tx.amount : tx.amount, tx.currency, { sign: true });
     return { ok: true, message: t.result.confirmed(tx.merchantName, money) + ref + suffix, data: { id: tx.id } };
   }
   /** 原支出晚于退款入账时（同一份账单里退款排在前面），把还没关联的退款补关联上 */
@@ -1664,6 +1594,7 @@ export class LedgerService {
     return cur as Currency;
   }
   private aiTxPayload(x: AiTxItem): TxPayload {
+    if (REMOVED_TX_KINDS.includes(x.kind as string)) rule(t.rule.aiKindRemoved(AI_TX_KINDS), 'kind');
     if (!AI_TX_KINDS.includes(x.kind as (typeof AI_TX_KINDS)[number])) rule(t.server.mcp.badEnum('kind', AI_TX_KINDS), 'kind');
     const kind = x.kind as TxKind;
     if (!isIsoDate(x.date)) rule(t.server.mcp.badDate, 'date');
@@ -1672,18 +1603,11 @@ export class LedgerService {
     if (acc.archived) rule(t.rule.accountArchived(acc.name), 'accountId');
     const currency = this.aiCurrency(x.currency, acc.currency);
     const amount = this.aiAmount(x.amount, currency);
-    let toAccountId: string | null = null;
-    if (kind === 'transfer') {
-      if (!x.toAccountId) rule(t.rule.aiToAccountRequired, 'toAccountId');
-      const to = this.account(x.toAccountId) ?? rule(t.rule.aiAccountNotFound('toAccountId'), 'toAccountId');
-      if (to.id === acc.id) rule(t.rule.sameAccount, 'toAccountId');
-      if (to.archived) rule(t.rule.accountArchived(to.name), 'toAccountId');
-      toAccountId = to.id;
-    } else if (!x.merchantName?.trim()) rule(t.rule.aiMerchantRequired, 'merchantName');
+    if (!x.merchantName?.trim()) rule(t.rule.aiMerchantRequired, 'merchantName');
     this.assertCategoryExists(x.categoryId);
     return {
-      kind, date: x.date!, time: x.time ?? null, amount, currency, accountId: acc.id, toAccountId, merchantId: null,
-      merchantName: kind === 'transfer' ? '' : x.merchantName!.trim(), categoryId: kind === 'transfer' ? null : (x.categoryId ?? null), note: x.note?.trim() ?? '',
+      kind, date: x.date!, time: x.time ?? null, amount, currency, accountId: acc.id, merchantId: null,
+      merchantName: x.merchantName!.trim(), categoryId: x.categoryId ?? null, note: x.note?.trim() ?? '',
     };
   }
   /** AI 提交交易草稿：一次 ≤50 条、共享一个批次；任意一条不合法则整次拒绝，错误指明第几条 */
@@ -2487,8 +2411,8 @@ export class LedgerService {
     const num = (m: number | null, c: Currency | null) => (m == null || !c ? '' : toMajor(m, c).toFixed(CURRENCIES[c].digits));
     const header = t.csvHeader;
     const lines = rows.map((r) => [
-      r.date, r.time ?? '', r.kindLabel, r.accountName, r.toAccountName ?? '', num(r.amount, r.currency), r.currency, num(r.originalAmount, r.originalCurrency), r.originalCurrency ?? '',
-      num(r.amountCNY, 'CNY'), r.merchantName, r.kind === 'transfer' ? '' : r.categoryLabel, r.note, r.sourceLabel, r.platformTxId ?? '',
+      r.date, r.time ?? '', r.kindLabel, r.accountName, num(r.amount, r.currency), r.currency, num(r.originalAmount, r.originalCurrency), r.originalCurrency ?? '',
+      num(r.amountCNY, 'CNY'), r.merchantName, r.categoryLabel, r.note, r.sourceLabel, r.platformTxId ?? '',
     ].map(esc).join(','));
     return `﻿${[header.join(','), ...lines].join('\r\n')}`;
   }

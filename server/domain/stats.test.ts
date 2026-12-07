@@ -6,16 +6,16 @@ const item = (o: Partial<StatItem> & Pick<StatItem, 'kind' | 'valueCNY'>): StatI
 });
 
 describe('月度统计口径', () => {
-  it('转账不算收支；退款冲减支出并冲减原支出分类；余额调整单列；订阅单列', () => {
+  it('只有支出、收入、退款三种：退款冲减支出并冲减原支出分类；订阅单列；不再有余额调整一栏', () => {
     const [s] = summarizeByMonth([
       item({ kind: 'expense', valueCNY: 12900, topCategoryId: 'shop', topCategory: '购物' }),
       item({ kind: 'expense', valueCNY: 2500, isSubscription: true, topCategoryId: 'digital', topCategory: '数字订阅' }),
       item({ kind: 'refund', valueCNY: 12900, topCategoryId: 'shop', topCategory: '购物' }),
-      item({ kind: 'transfer', valueCNY: 200000 }),
       item({ kind: 'income', valueCNY: 6600, topCategoryId: 'inc', topCategory: '收入' }),
-      item({ kind: 'adjustment', valueCNY: -3950, fxFallback: true }),
+      item({ kind: 'income', valueCNY: 0, fxFallback: true }),
     ], ['2026-12']);
-    expect(s).toMatchObject({ month: '2026-12', expense: 2500, grossExpense: 15400, refund: 12900, income: 6600, adjustment: -3950, subscription: 2500, fxFallback: true });
+    expect(s).toMatchObject({ month: '2026-12', expense: 2500, grossExpense: 15400, refund: 12900, income: 6600, subscription: 2500, fxFallback: true });
+    expect(s).not.toHaveProperty('adjustment');
     expect(s.byCategory).toEqual([
       { id: 'digital', name: '数字订阅', value: 2500 },
       { id: 'shop', name: '购物', value: 0 },
@@ -29,7 +29,6 @@ describe('按时间段汇总：按月序列', () => {
     item({ kind: 'expense', valueCNY: 300, date: '2026-11-01', fxFallback: true }),
     item({ kind: 'refund', valueCNY: 100, date: '2026-11-20' }),
     item({ kind: 'income', valueCNY: 5000, date: '2026-11-10' }),
-    item({ kind: 'transfer', valueCNY: 9999, date: '2026-11-10' }),
     item({ kind: 'expense', valueCNY: 777, date: '2026-09-30' }),
   ];
   it('每月各算各的，序列顺序与给定月份相同，区间外的条目不计', () => {
@@ -43,9 +42,9 @@ describe('按时间段汇总：按月序列', () => {
   it('替代汇率只标在用到它的那个月', () => {
     expect(summarizeByMonth(items, ['2026-10', '2026-11']).map((m) => m.fxFallback)).toEqual([false, true]);
   });
-  it('只有转账的月份收支都是 0，转账的替代汇率也不标', () => {
-    const [m] = summarizeByMonth([item({ kind: 'transfer', valueCNY: 500, fxFallback: true })], ['2026-12']);
-    expect(m).toMatchObject({ expense: 0, income: 0, adjustment: 0, fxFallback: false });
+  it('没有交易的月份收支都是 0，不标替代汇率', () => {
+    const [m] = summarizeByMonth([], ['2026-12']);
+    expect(m).toMatchObject({ expense: 0, income: 0, fxFallback: false });
   });
 });
 
@@ -62,8 +61,6 @@ describe('分类占比（两级）', () => {
     item({ kind: 'expense', valueCNY: 700 }),
     item({ kind: 'income', valueCNY: 9000, topCategoryId: 'inc', topCategory: '收入', subCategoryId: 'salary', subCategory: '工资' }),
     item({ kind: 'income', valueCNY: 600 }),
-    item({ kind: 'transfer', valueCNY: 50000, ...food }),
-    item({ kind: 'adjustment', valueCNY: -300, ...food }),
   ];
   it('支出：大类按金额从高到低；退款冲减到原支出分类；无分类计入「未分类」；直接记在大类上的作为「（未细分）」', () => {
     const r = summarizeByCategory(items, 'expense');
@@ -77,7 +74,7 @@ describe('分类占比（两级）', () => {
       { id: null, name: '未分类', value: 700, children: [] },
     ]);
   });
-  it('支出合计等于同时段的支出（已扣退款），转账与余额调整不计', () => {
+  it('支出合计等于同时段的支出（已扣退款）', () => {
     const r = summarizeByCategory(items, 'expense');
     expect(r.total).toBe(6400);
     expect(r.total).toBe(summarizeByMonth(items, ['2026-12'])[0].expense);
@@ -119,10 +116,9 @@ describe('趋势的合计与月均', () => {
     item({ kind: 'expense', valueCNY: 1000, date: '2026-10-05' }),
     item({ kind: 'income', valueCNY: 3000, date: '2026-10-06' }),
     item({ kind: 'expense', valueCNY: 2000, date: '2026-11-05' }),
-    item({ kind: 'adjustment', valueCNY: -500, date: '2026-11-05' }),
     item({ kind: 'expense', valueCNY: 900, date: '2026-12-02' }),
   ], ['2026-10', '2026-11', '2026-12']);
-  it('合计含未结束的当月；余额调整不计入支出、收入与结余', () => {
+  it('合计含未结束的当月', () => {
     expect(trendTotals(series, '2026-12', '2026-10')).toMatchObject({ expense: 3900, income: 3000, net: -900 });
   });
   it('月均支出不含未结束的当月', () => {

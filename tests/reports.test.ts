@@ -1,5 +1,4 @@
 // 统计：月度趋势（工单 12-06-billing-p2-reports #02）。服务层用内存 SQLite，接口层用临时库。
-import { randomUUID } from 'node:crypto';
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -7,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { toMinor } from '../shared/money.ts';
 import { monthEnd, monthOf } from '../shared/dates.ts';
-import { categories, transactions } from '../server/db/schema.ts';
+import { categories } from '../server/db/schema.ts';
 import { openDatabase } from '../server/db/index.ts';
 import { createApp } from '../server/http/app.ts';
 import { RuleError } from '../server/services/errors.ts';
@@ -19,18 +18,14 @@ function simpleLedger() {
   const env = createTestEnv('2026-12-06');
   const L = env.ledger;
   const cash = L.addAccount({ name: '现金', type: 'cash', currency: 'CNY' }).data!.id;
-  const card = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY' }).data!.id;
   const food = L.categoryIdByKey('food')!;
-  const add = (kind: 'expense' | 'income' | 'transfer', amount: number, date: string, extra: Record<string, unknown> = {}) =>
+  const add = (kind: 'expense' | 'income', amount: number, date: string, extra: Record<string, unknown> = {}) =>
     L.addTransaction({ kind, amount: toMinor(amount), accountId: cash, date, merchantName: '某商户', ...extra });
   add('expense', 100, '2025-06-10', { categoryId: food });
   add('expense', 300, '2026-01-10', { categoryId: food });
   add('expense', 500, '2026-11-02', { categoryId: L.categoryIdByKey('food-coffee') });
   add('income', 2000, '2026-11-05');
-  add('transfer', 800, '2026-11-06', { toAccountId: card });
   add('expense', 60, '2026-12-01');
-  // 余额校准已删除；库里已有的余额调整（工单 03 迁移删除）在此之前仍不计入收支
-  env.db.insert(transactions).values({ id: randomUUID(), ledgerId: L.ledgerId, kind: 'adjustment', date: '2026-12-06', amount: toMinor(-7), currency: 'CNY', accountId: cash, merchantName: '余额调整', source: 'manual' }).run();
   return { env, L, food };
 }
 
@@ -42,12 +37,13 @@ describe('月度趋势：近 12 个月', () => {
     expect(r.months.filter((m) => m.partial).map((m) => m.month)).toEqual(['2026-12']);
     expect(r.asOf).toBe('2026-12-06');
   });
-  it('合计：支出已扣退款、收入、结余；余额调整与转账不计入；月均不含未结束的当月', () => {
+  it('合计：支出已扣退款、收入、结余；月均不含未结束的当月', () => {
     const { L } = simpleLedger();
     const r = L.monthlyTrend('12m');
     expect(r.totals).toEqual({ expense: toMinor(860), income: toMinor(2000), net: toMinor(2000 - 860), avgExpense: toMinor(800 / 11), fullMonths: 11 });
     const dec = r.months.at(-1)!;
-    expect(dec).toMatchObject({ expense: toMinor(60), adjustment: toMinor(-7) });
+    expect(dec).toMatchObject({ expense: toMinor(60) });
+    expect(dec).not.toHaveProperty('adjustment');
   });
   it('每月给出支出最多的大类，带分类 ID，供跳转交易页筛选', () => {
     const { L, food } = simpleLedger();
@@ -85,8 +81,34 @@ describe('月度趋势：空账本', () => {
   });
 });
 
+function withoutAdjustment(months: Record<string, { adjustment?: number; byCategory: { name: string; value: number }[] }>) {
+  return Object.fromEntries(Object.entries(months).map(([k, { adjustment: _a, ...m }]) => [k, m]));
+}
+
+describe('统计口径：交易只剩三种后，支出、收入、退款的月度收支与分类占比与迁移前一致', () => {
+  // 迁移前的代码在同一份数据（另有两笔转账、一笔余额调整）上的输出；迁移把转账与余额调整删掉，三种交易不动
+  const before = JSON.parse(readFileSync(path.resolve(import.meta.dirname, 'fixtures/stats-before-three-kinds.json'), 'utf8')) as {
+    months: Record<string, { adjustment?: number; byCategory: { name: string; value: number }[] }>; share: Record<string, unknown>;
+  };
+  it('每个月的月度收支相同（只少了余额调整一栏）', () => {
+    const env = createReportsEnv();
+    const months = withoutAdjustment(before.months);
+    for (const ym of REPORT_MONTHS) expect(env.ledger.monthSummary(ym)).toEqual(months[ym]);
+  });
+  // 分类 ID 每次建库随机生成，对照时只保留「有没有 ID」（未分类、未细分为 null）
+  const anonymize = (v: unknown): unknown => JSON.parse(JSON.stringify(v), (k, x) => (k === 'id' ? (x === null ? null : 'id') : x));
+  it('每个月与整段时间的支出、收入分类占比相同', () => {
+    const env = createReportsEnv();
+    for (const ym of REPORT_MONTHS) {
+      for (const kind of ['expense', 'income']) expect(anonymize(env.ledger.categoryShare(`${ym}-01`, monthEnd(ym), kind))).toEqual(anonymize(before.share[`${ym}:${kind}`]));
+    }
+    expect(anonymize(env.ledger.categoryShare('2026-09-01', '2026-12-31', 'expense'))).toEqual(anonymize(before.share['all:expense']));
+  });
+});
+
 describe('「本月汇总」改为复用按时间段汇总，结果与改造前一致', () => {
-  const before = JSON.parse(readFileSync(path.resolve(import.meta.dirname, 'fixtures/month-summary-before.json'), 'utf8')).months as Record<string, { byCategory: { name: string; value: number }[] }>;
+  // 工单 03 删除了余额调整一栏，其余字段仍须与改造前相同
+  const before = withoutAdjustment(JSON.parse(readFileSync(path.resolve(import.meta.dirname, 'fixtures/month-summary-before.json'), 'utf8')).months);
   const legacyShape = (m: Omit<MonthSummary, 'byCategory'> & { byCategory: { name: string; value: number }[] }) => {
     const { byCategory, ...rest } = m;
     return { ...rest, byCategory: byCategory.map(({ name, value }) => ({ name, value })) };

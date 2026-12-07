@@ -22,18 +22,17 @@ export interface MonthSummary {
   grossExpense: number;
   refund: number;
   income: number;
-  adjustment: number;
   subscription: number;
   fxFallback: boolean;
   byCategory: { id: string | null; name: string; value: number }[];
 }
-// 口径：转账不算收支；退款冲减支出（冲减到原支出的分类）；余额调整单列
+// 口径：交易只有支出、收入、退款三种；退款冲减支出（冲减到原支出的分类）
 /** 按时间段汇总：按给定月份逐月输出，顺序与 months 相同；不在这些月份里的条目不计 */
 export function summarizeByMonth(items: StatItem[], months: string[]): MonthSummary[] {
-  const acc = new Map(months.map((m) => [m, { expense: 0, refund: 0, income: 0, adjustment: 0, subscription: 0, fxFallback: false, byCat: new Map<string | null, { name: string; value: number }>() }]));
+  const acc = new Map(months.map((m) => [m, { expense: 0, refund: 0, income: 0, subscription: 0, fxFallback: false, byCat: new Map<string | null, { name: string; value: number }>() }]));
   for (const it of items) {
     const a = acc.get(monthOf(it.date));
-    if (!a || it.kind === 'transfer') continue;
+    if (!a) continue;
     a.fxFallback = a.fxFallback || it.fxFallback;
     const addCat = (v: number) => {
       const c = a.byCat.get(it.topCategoryId) ?? { name: it.topCategory, value: 0 };
@@ -48,12 +47,11 @@ export function summarizeByMonth(items: StatItem[], months: string[]): MonthSumm
       a.refund += it.valueCNY;
       addCat(-it.valueCNY);
     } else if (it.kind === 'income') a.income += it.valueCNY;
-    else if (it.kind === 'adjustment') a.adjustment += it.valueCNY;
   }
   return months.map((month) => {
     const a = acc.get(month)!;
     return {
-      month, expense: a.expense - a.refund, grossExpense: a.expense, refund: a.refund, income: a.income, adjustment: a.adjustment, subscription: a.subscription, fxFallback: a.fxFallback,
+      month, expense: a.expense - a.refund, grossExpense: a.expense, refund: a.refund, income: a.income, subscription: a.subscription, fxFallback: a.fxFallback,
       byCategory: [...a.byCat].map(([id, c]) => ({ id, name: c.name, value: c.value })).sort((x, y) => y.value - x.value),
     };
   });
@@ -61,7 +59,7 @@ export function summarizeByMonth(items: StatItem[], months: string[]): MonthSumm
 export interface ShareNode { id: string | null; name: string; value: number }
 export interface CategoryShare extends ShareNode { children: ShareNode[] }
 /**
- * 分类占比（两级）：支出口径为支出减退款（退款冲减到原支出分类），收入口径只算收入；转账、余额调整不计。
+ * 分类占比（两级）：支出口径为支出减退款（退款冲减到原支出分类），收入口径只算收入。
  * 无分类归「未分类」；直接记在大类上的交易作为该大类下的「（未细分）」项（id 为 null）。
  * 大类没有任何二级分类时不给子项；金额为 0 的项不列出；按金额从高到低排。
  */

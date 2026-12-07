@@ -223,7 +223,7 @@ export function TrendTable({ months, selected, onSelect }: { months: Month[]; se
     <div className="-mx-2 overflow-x-auto">
       <table className="num w-full min-w-[560px] text-[14px]">
         <thead className="text-left text-[13px] text-text-2">
-          <tr>{[c.month, c.expense, c.subscription, c.refund, c.income, c.adjustment, c.net].map((x, i) => <th key={x} scope="col" className={cn('px-2 py-2 font-medium', i > 0 && 'text-right')}>{x}</th>)}</tr>
+          <tr>{[c.month, c.expense, c.subscription, c.refund, c.income, c.net].map((x, i) => <th key={x} scope="col" className={cn('px-2 py-2 font-medium', i > 0 && 'text-right')}>{x}</th>)}</tr>
         </thead>
         <tbody>
           {months.map((m) => (
@@ -237,7 +237,6 @@ export function TrendTable({ months, selected, onSelect }: { months: Month[]; se
               <td className="px-2 text-right text-text-2"><Money value={m.subscription} /></td>
               <td className="px-2 text-right text-text-2">{dash(m.refund, <Money value={-m.refund} />)}</td>
               <td className="px-2 text-right"><Money value={m.income} /></td>
-              <td className="px-2 text-right text-text-2">{dash(m.adjustment, <Money value={m.adjustment} sign />)}</td>
               <td className="px-2 text-right font-medium"><Money value={m.income - m.expense} /></td>
             </tr>
           ))}
@@ -264,7 +263,6 @@ function MonthDetail({ m, asOf }: { m: Month; asOf: string }) {
           <Row k={dt.subscription} v={<Money value={m.subscription} />} />
           <Row k={dt.refund} v={dash(m.refund, <Money value={-m.refund} />)} />
           <Row k={dt.income} v={<Money value={m.income} />} strong />
-          <Row k={dt.adjustment} v={dash(m.adjustment, <Money value={m.adjustment} sign />)} />
         </dl>
         {m.fxFallback && <p className="mt-2 flex items-center gap-1.5 text-[13px] text-warn-text"><Info className="size-3.5 shrink-0" aria-hidden />{dt.fxFallback}</p>}
       </div>

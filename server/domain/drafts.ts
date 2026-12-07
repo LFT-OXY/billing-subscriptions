@@ -5,8 +5,7 @@ import type { Blocker, DraftFlags, DraftKind } from './types.ts';
 export function blockers(d: { kind: DraftKind; flags: DraftFlags; categoryId: string | null; categoryProblem?: string | null }): Blocker[] {
   const f = d.flags;
   const out: Blocker[] = [];
-  const unmapped = f.unmappedPayMethod ?? f.unmappedCounterpart;
-  if (unmapped) out.push({ code: 'unmappedPayMethod', message: t.blocker.unmappedPayMethod(unmapped) });
+  if (f.unmappedPayMethod) out.push({ code: 'unmappedPayMethod', message: t.blocker.unmappedPayMethod(f.unmappedPayMethod) });
   if (f.suspectedDuplicateOf && !f.duplicateResolved) out.push({ code: 'suspectedDuplicate', message: t.blocker.suspectedDuplicate });
   if (f.unknownMerchant && !d.categoryId) out.push({ code: 'unknownMerchant', message: t.blocker.unknownMerchant });
   if (d.categoryProblem) out.push({ code: 'categoryInvalid', message: d.categoryProblem });

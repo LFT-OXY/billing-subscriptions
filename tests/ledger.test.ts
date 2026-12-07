@@ -58,21 +58,22 @@ describe('账户与记账', () => {
     expect(acc).toMatchObject({ name: '花呗 2', type: 'credit_line', last4: '8888' });
     expect(Object.keys(acc).sort()).toEqual([...SOURCE_KEYS, 'typeLabel'].sort());
   });
-  it('记一笔：金额为 0、同一账户转账、跨币种缺到账金额被拒绝，并指出字段', () => {
+  it('记一笔：金额为 0 被拒绝，并指出字段', () => {
     const env = createTestEnv();
     const a = basicAccounts(env);
     const L = env.ledger;
     expect(ruleOf(() => L.addTransaction({ kind: 'expense', amount: 0, accountId: a.cash, merchantName: '午饭' }))).toEqual({ message: '金额要大于 0', field: 'amount' });
-    expect(ruleOf(() => L.addTransaction({ kind: 'transfer', amount: 100, accountId: a.cash, toAccountId: a.cash }))).toEqual({ message: '转出和转入不能是同一个来源', field: 'toAccountId' });
-    expect(ruleOf(() => L.addTransaction({ kind: 'transfer', amount: 100, accountId: a.cash, toAccountId: a.usd }))).toEqual({ message: '跨币种转账要填写到账金额（美元）', field: 'toAmount' });
   });
-  it('转账不计入本月收支；跨币种转账记下转出金额与到账金额', () => {
+  it('记一笔只能是支出或收入：转账、余额调整、退款都被拒绝，什么也不写', () => {
     const env = createTestEnv();
     const a = basicAccounts(env);
     const L = env.ledger;
-    const tx = L.addTransaction({ kind: 'transfer', amount: toMinor(71.3), accountId: a.cash, toAccountId: a.usd, toAmount: toMinor(10, 'USD'), date: '2026-12-02' }).data!;
-    expect(L.getTransaction(tx.id)).toMatchObject({ accountId: a.cash, amount: toMinor(71.3), currency: 'CNY', toAccountId: a.usd, toAmount: toMinor(10, 'USD'), toCurrency: 'USD' });
-    expect(L.monthSummary('2026-12')).toMatchObject({ expense: 0, income: 0 });
+    for (const kind of ['transfer', 'adjustment', 'refund']) {
+      expect(ruleOf(() => L.addTransaction({ kind: kind as 'expense', amount: 100, accountId: a.cash, merchantName: '某处' }))).toEqual({ message: '记一笔只能选支出或收入', field: 'kind' });
+    }
+    expect(L.listTransactions({})).toEqual([]);
+    expect(L.addTransaction({ kind: 'income', amount: 100, accountId: a.cash, merchantName: '工资' }).ok).toBe(true);
+    expect(L.addTransaction({ kind: 'expense', amount: 100, accountId: a.cash, merchantName: '午饭' }).ok).toBe(true);
   });
   it('外币消费同时有原币金额与折合人民币金额', () => {
     const env = createTestEnv();
@@ -162,20 +163,44 @@ describe('账单导入', () => {
     L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'b.csv', rows: [row({ amount: 3000, counterparty: '美团外卖', payMethod: '花呗' })] });
     expect(L.draftSummary()).toMatchObject({ total: 3, unmapped: 0 });
   });
-  it('余额宝转入、信用卡还款识别为转账草稿，另一端也按映射对应账户', () => {
+  it('信用卡还款、充值提现、余额宝转入转出、自己账户互转直接跳过并计数；转给他人的钱仍按支出进草稿箱', () => {
     const env = createTestEnv();
     const a = basicAccounts(env);
     const L = env.ledger;
-    const yeb = L.addAccount({ name: '余额宝', type: 'platform', currency: 'CNY' }).data!.id;
     L.mapPayMethod('alipay', '余额', a.alipay);
-    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row({ amount: 5000, counterparty: '余额宝', direction: '不计收支', goods: '余额宝-单次转入' })] });
-    const d = L.listDrafts('all')[0];
-    expect(d.payload).toMatchObject({ kind: 'transfer', accountId: a.alipay });
-    expect(d.blockers.map((b) => b.message)).toEqual(['付款方式「余额宝」还没对应到来源']);
-    L.mapPayMethod('alipay', '余额宝', yeb);
-    expect(L.confirmDraft(d.id).ok).toBe(true);
-    expect(L.listTransactions({})[0]).toMatchObject({ kind: 'transfer', accountId: a.alipay, toAccountId: yeb, amount: 5000 });
-    expect(L.monthSummary('2026-12')).toMatchObject({ expense: 0, income: 0 });
+    const rows = [
+      row({ amount: 5000, counterparty: '余额宝', direction: '不计收支', goods: '余额宝-单次转入' }),
+      row({ amount: 3000, counterparty: '余额宝', direction: '不计收支', goods: '余额宝-转出到余额' }),
+      row({ amount: 260000, counterparty: '招商银行', direction: '不计收支', status: '还款成功', goods: '信用卡还款' }),
+      row({ amount: 10000, counterparty: '', direction: '不计收支', status: '充值成功', goods: '账户充值' }),
+      row({ amount: 20000, counterparty: '', direction: '不计收支', status: '提现成功', goods: '余额提现' }),
+      row({ amount: 40000, counterparty: '本人', direction: '不计收支', status: '转账成功', goods: '转账到银行卡' }),
+      row({ amount: 350000, counterparty: '房东', direction: '支出', goods: '转账', txType: '转账' }),
+      row({ amount: 500, counterparty: '一卡通', status: '交易关闭' }),
+    ];
+    expect(L.previewRows('alipay', rows)).toMatchObject({ rowCount: 8, toDrafts: 1, skippedClosed: 1, skippedNonConsumption: 6, skippedDuplicate: 0, needsManual: 0 });
+    const res = L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows });
+    expect(res.data).toMatchObject({ draftCount: 1, skippedClosed: 1, skippedNonConsumption: 6, skippedDuplicate: 0 });
+    expect(res.message).toBe('已导入「a.csv」：1 条进入草稿箱，跳过 1 笔交易关闭、6 笔非消费流水');
+    const drafts = L.listDrafts('all');
+    expect(drafts.map((d) => [d.payload.kind, d.payload.merchantName, d.payload.amount])).toEqual([['expense', '房东', 350000]]);
+    expect(L.listBatches()[0]).toMatchObject({ draftCount: 1, skippedClosed: 1, skippedNonConsumption: 6 });
+    // 再导一次：非消费流水仍计为非消费，不算已导入过
+    const again = L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows });
+    expect(again.data).toMatchObject({ draftCount: 0, skippedClosed: 1, skippedNonConsumption: 6, skippedDuplicate: 1 });
+  });
+  it('整份都是非消费流水：0 条进草稿箱，结果里写明跳过了几笔', () => {
+    const env = createTestEnv();
+    basicAccounts(env);
+    const L = env.ledger;
+    const rows = [
+      row({ amount: 5000, counterparty: '余额宝', direction: '不计收支', goods: '余额宝-单次转入' }),
+      row({ amount: 260000, counterparty: '招商银行', direction: '不计收支', status: '还款成功', goods: '信用卡还款' }),
+    ];
+    expect(L.previewRows('alipay', rows)).toMatchObject({ toDrafts: 0, skippedNonConsumption: 2 });
+    const res = L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows });
+    expect(res.message).toBe('已导入「a.csv」：0 条进入草稿箱，跳过 2 笔非消费流水');
+    expect(L.listDrafts('all')).toEqual([]);
   });
   it('未知交易状态只让该行标「需人工处理」，其余行正常导入；选定类型后可确认', () => {
     const env = createTestEnv();
@@ -381,7 +406,7 @@ describe('备份与导出', () => {
     const env = createSeedEnv();
     const csv = env.ledger.exportCsv();
     const lines = csv.replace(/^﻿/, '').split('\r\n');
-    expect(lines[0]).toBe('日期,时间,类型,来源,转入来源,金额,币种,原币金额,原币币种,折合人民币,商户,分类,备注,录入方式,平台交易单号');
+    expect(lines[0]).toBe('日期,时间,类型,来源,金额,币种,原币金额,原币币种,折合人民币,商户,分类,备注,录入方式,平台交易单号');
     expect(lines.find((l) => l.includes('ChatGPT Plus'))).toMatch(/,20\.00,USD,14[0-9.]+,/);
   });
 });

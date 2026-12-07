@@ -27,7 +27,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   );
 }
 
-type Kind = 'expense' | 'income' | 'transfer';
+type Kind = 'expense' | 'income';
 const q = t.ui.quickAdd;
 const parse = (s: string, cur: Currency) => (s.trim() === '' ? NaN : toMinor(Number(s.replace(/,/g, '')), cur));
 
@@ -41,8 +41,6 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
   const [kind, setKind] = useState<Kind>('expense');
   const [amount, setAmount] = useState('');
   const [accountId, setAccountId] = useState('');
-  const [toAccountId, setToAccountId] = useState('');
-  const [toAmount, setToAmount] = useState('');
   const [merchant, setMerchant] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [date, setDate] = useState(me.data?.today ?? '');
@@ -56,15 +54,13 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
     if (!date && me.data?.today) setDate(me.data.today);
   }, [me.data?.today, date]);
   const acc = accs.find((a) => a.id === accountId);
-  const toAcc = accs.find((a) => a.id === toAccountId);
   const cur = acc?.currency ?? 'CNY';
-  const crossCurrency = kind === 'transfer' && acc && toAcc && acc.currency !== toAcc.currency;
   const catOptions = (cats.data?.items ?? []).filter((c) => c.kind === (kind === 'income' ? 'income' : 'expense'));
 
   const save = useLedgerAction(
     () => api.post<Result>('/api/transactions', {
       kind, amount: parse(amount, cur), accountId, date,
-      ...(kind === 'transfer' ? { toAccountId, toAmount: crossCurrency ? parse(toAmount, toAcc!.currency) : undefined } : { merchantName: merchant, categoryId: categoryId || null }),
+      merchantName: merchant, categoryId: categoryId || null,
       note, original: foreign && foreign.amount ? { amount: parse(foreign.amount, foreign.currency), currency: foreign.currency } : undefined,
     }),
     { fieldErrors: ['categoryId'], onDone: () => onDone() },
@@ -93,7 +89,7 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
     <form onSubmit={submit} className="grid gap-4" noValidate>
       <DialogTitle className="pr-10 text-[19px] font-semibold">{q.title}</DialogTitle>
       <Segmented<Kind> label={q.title} value={kind} onChange={(k) => { setKind(k); setErrors({}); }} className="w-full"
-        options={[{ value: 'expense', label: q.expense }, { value: 'income', label: q.income }, { value: 'transfer', label: q.transfer }]} />
+        options={[{ value: 'expense', label: q.expense }, { value: 'income', label: q.income }]} />
       <Field label={q.amount} required error={err('amount')} htmlFor="qa-amount">
         <div className="relative">
           <span className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-[20px] text-text-2">{CURRENCIES[cur].symbol}</span>
@@ -102,30 +98,17 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
         </div>
       </Field>
       <div className="grid items-start gap-4 sm:grid-cols-2">
-        <Field label={kind === 'transfer' ? q.fromAccount : kind === 'income' ? q.inAccount : q.payAccount} required error={err('accountId')} htmlFor="qa-acc">
+        <Field label={kind === 'income' ? q.inAccount : q.payAccount} required error={err('accountId')} htmlFor="qa-acc">
           <Select id="qa-acc" value={accountId} onValueChange={setAccountId} invalid={!!err('accountId')} items={accItems} />
         </Field>
-        {kind === 'transfer' ? (
-          <Field label={q.toAccount} required error={err('toAccountId')} htmlFor="qa-to">
-            <Select id="qa-to" value={toAccountId} onValueChange={setToAccountId} invalid={!!err('toAccountId')} items={[{ value: '', label: t.ui.drafts.selectAccount }, ...accItems]} />
-          </Field>
-        ) : (
-          <Field label={q.merchant} htmlFor="qa-m">
-            <Input id="qa-m" placeholder={q.merchantPh} value={merchant} onChange={(e) => setMerchant(e.target.value)} />
-          </Field>
-        )}
+        <Field label={q.merchant} htmlFor="qa-m">
+          <Input id="qa-m" placeholder={q.merchantPh} value={merchant} onChange={(e) => setMerchant(e.target.value)} />
+        </Field>
       </div>
-      {crossCurrency && (
-        <Field label={`${q.toAmount}（${t.currency[toAcc!.currency]}）`} required error={err('toAmount')} htmlFor="qa-toamt">
-          <Input id="qa-toamt" inputMode="decimal" className="num" value={toAmount} onChange={(e) => setToAmount(e.target.value)} aria-invalid={!!err('toAmount')} />
-        </Field>
-      )}
-      {kind !== 'transfer' && (
-        <Field label={q.category} error={err('categoryId')} htmlFor="qa-cat">
-          <Select id="qa-cat" value={categoryId} onValueChange={(v) => { setCategoryId(v); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!err('categoryId')}
-            items={[{ value: '', label: q.autoCategory }, ...categoryItems(catOptions, { selected: categoryId })]} />
-        </Field>
-      )}
+      <Field label={q.category} error={err('categoryId')} htmlFor="qa-cat">
+        <Select id="qa-cat" value={categoryId} onValueChange={(v) => { setCategoryId(v); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!err('categoryId')}
+          items={[{ value: '', label: q.autoCategory }, ...categoryItems(catOptions, { selected: categoryId })]} />
+      </Field>
       <div className="grid grid-cols-2 items-start gap-3 sm:gap-4">
         <Field label={q.date} error={err('date')} htmlFor="qa-date">
           <DatePicker id="qa-date" value={date} onChange={setDate} />

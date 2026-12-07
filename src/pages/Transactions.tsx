@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { ArrowDown, ArrowLeftRight, ArrowUp, Download, FileText, Info, PenLine, RotateCcw, Scale, Search, Trash2, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Download, FileText, Info, PenLine, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Attachments } from '@/components/Attachments';
@@ -16,7 +16,7 @@ import { useAccounts, useCategories, useLedgerAction, useMerchants, useTransacti
 import type { Attachment, Tx } from '@/lib/types';
 
 const x = t.ui.tx;
-const KIND_ICON = { expense: ArrowUp, income: ArrowDown, refund: RotateCcw, transfer: ArrowLeftRight, adjustment: Scale };
+const KIND_ICON = { expense: ArrowUp, income: ArrowDown, refund: RotateCcw };
 const FILTER_KEYS = ['keyword', 'from', 'to', 'accountId', 'categoryId', 'merchantId', 'min', 'max'] as const;
 const PAGE = 100;
 
@@ -112,17 +112,17 @@ export function Transactions() {
 
 function TxRow({ tx, onOpen }: { tx: Tx; onOpen: () => void }) {
   const Icon = KIND_ICON[tx.kind];
-  const sign = tx.kind === 'expense' || tx.kind === 'transfer' ? -tx.amount : tx.amount;
+  const sign = tx.kind === 'expense' ? -tx.amount : tx.amount;
   return (
     <li className="border-t border-sep first:border-t-0">
       <button onClick={onOpen} className="flex w-full items-center gap-3 py-3 text-left">
         <span className="grid size-9 shrink-0 place-items-center rounded-full bg-fill text-text-2"><Icon className="size-[18px]" aria-hidden /></span>
         <span className="grid min-w-0 flex-1">
-          <span className="truncate text-[16px] font-medium">{tx.kind === 'transfer' ? `${tx.accountName} → ${tx.toAccountName}` : tx.merchantName || tx.kindLabel}</span>
-          <span className="num truncate text-[14px] text-text-2">{[tx.kind === 'transfer' ? tx.kindLabel : tx.categoryLabel, tx.refundCategoryLabel && x.byOriginal(tx.refundCategoryLabel), tx.kind !== 'transfer' && tx.accountName, tx.time, tx.note].filter(Boolean).join(' · ')}</span>
+          <span className="truncate text-[16px] font-medium">{tx.merchantName || tx.kindLabel}</span>
+          <span className="num truncate text-[14px] text-text-2">{[tx.categoryLabel, tx.refundCategoryLabel && x.byOriginal(tx.refundCategoryLabel), tx.accountName, tx.time, tx.note].filter(Boolean).join(' · ')}</span>
         </span>
         <span className="grid shrink-0 justify-items-end gap-1">
-          <Money value={sign} currency={tx.currency} sign={tx.kind === 'income' || tx.kind === 'refund' || (tx.kind === 'adjustment' && tx.amount > 0)} className="text-[16px] font-semibold" />
+          <Money value={sign} currency={tx.currency} sign={tx.kind !== 'expense'} className="text-[16px] font-semibold" />
           <span className="flex flex-wrap justify-end gap-1">
             {tx.originalCurrency && <StatusTag tone="neutral" label={x.original(formatMoney(tx.originalAmount!, tx.originalCurrency))} />}
             {tx.currency !== 'CNY' && <StatusTag tone={tx.fxFallback ? 'warning' : 'neutral'} label={`≈ ${formatMoney(tx.amountCNY)}${tx.fxFallback ? ` · ${x.fxFallback}` : ''}`} />}
@@ -150,22 +150,19 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
   const [merchant, setMerchant] = useState(tx.merchantName);
   const [categoryId, setCategoryId] = useState(tx.categoryId ?? '');
   const [note, setNote] = useState(tx.note);
-  // 跨币种转账：到账金额按到账币种单独填写；同币种由服务端跟着金额走
-  const crossCurrency = tx.kind === 'transfer' && !!tx.toCurrency && tx.toCurrency !== tx.currency;
-  const [toAmount, setToAmount] = useState(crossCurrency && tx.toAmount != null ? String(toMajor(tx.toAmount, tx.toCurrency!)) : '');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [confirmDel, setConfirmDel] = useState(false);
   // 附件单独取：没有附件或还没取到时不显示附件区
   const files = useQuery({ queryKey: ['ledger', 'tx-attachments', tx.id], queryFn: () => api.get<{ items: Attachment[] }>(`/api/transactions/${tx.id}/attachments`) });
   const save = useLedgerAction(() => api.put<Result>(`/api/transactions/${tx.id}`, {
     version: tx.version,
-    changes: { date, amount: tx.kind === 'adjustment' ? Math.sign(tx.amount) * toMinor(Number(amount), tx.currency) : toMinor(Number(amount), tx.currency), note, ...(tx.kind !== 'transfer' ? { merchantName: merchant, categoryId: categoryId || null } : {}), ...(crossCurrency ? { toAmount: toAmount.trim() === '' ? null : toMinor(Number(toAmount), tx.toCurrency!) } : {}) },
+    changes: { date, amount: toMinor(Number(amount), tx.currency), note, merchantName: merchant, categoryId: categoryId || null },
   }), { fieldErrors: ['categoryId'], onDone: onClose });
   const del = useLedgerAction(() => api.del<Result>(`/api/transactions/${tx.id}?version=${tx.version}`), { onDone: onClose });
   const undoAuto = useLedgerAction(() => api.post<Result>(`/api/transactions/${tx.id}/undo-auto-post`), { onDone: onClose });
   const catList = (cats.data?.items ?? []).filter((c) => c.kind === (tx.kind === 'income' ? 'income' : 'expense'));
   const rows: [string, string | null][] = [
-    [x.kind, tx.kindLabel], [x.source, tx.sourceLabel], [x.account, tx.toAccountName ? `${tx.accountName} → ${tx.toAccountName}` : tx.accountName],
+    [x.kind, tx.kindLabel], [x.source, tx.sourceLabel], [x.account, tx.accountName],
     [x.platformTxId, tx.platformTxId], [x.merchantOrderId, tx.merchantOrderId], [x.counterparty, tx.counterparty], [x.payMethod, tx.payMethodRaw], [x.status, tx.statusRaw],
   ];
   return (
@@ -178,21 +175,14 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
       <div className="grid items-start gap-3 sm:grid-cols-2">
         <Field label={x.date} error={errors.date} htmlFor="te-date"><DatePicker id="te-date" value={date} onChange={setDate} /></Field>
         <Field label={`${t.ui.quickAdd.amount}（${tx.currency}）`} error={errors.amount} htmlFor="te-amt"><Input id="te-amt" inputMode="decimal" className="num" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={!!errors.amount} /></Field>
-        {crossCurrency && (
-          <Field className="sm:col-start-2" label={`${t.ui.quickAdd.toAmount}（${tx.toCurrency}）`} error={errors.toAmount} htmlFor="te-toamt">
-            <Input id="te-toamt" inputMode="decimal" className="num" value={toAmount} onChange={(e) => setToAmount(e.target.value)} aria-invalid={!!errors.toAmount} />
-          </Field>
-        )}
       </div>
-      {tx.kind !== 'transfer' && tx.kind !== 'adjustment' && (
-        <div className="grid items-start gap-3 sm:grid-cols-2">
-          <Field label={x.merchant} htmlFor="te-m"><Input id="te-m" value={merchant} onChange={(e) => setMerchant(e.target.value)} /></Field>
-          <Field label={x.category} error={errors.categoryId} htmlFor="te-c">
-            <Select id="te-c" value={categoryId} onValueChange={(v) => { setCategoryId(v); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!errors.categoryId}
-              items={[{ value: '', label: t.uncategorized }, ...categoryItems(catList, { selected: categoryId })]} />
-          </Field>
-        </div>
-      )}
+      <div className="grid items-start gap-3 sm:grid-cols-2">
+        <Field label={x.merchant} htmlFor="te-m"><Input id="te-m" value={merchant} onChange={(e) => setMerchant(e.target.value)} /></Field>
+        <Field label={x.category} error={errors.categoryId} htmlFor="te-c">
+          <Select id="te-c" value={categoryId} onValueChange={(v) => { setCategoryId(v); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!errors.categoryId}
+            items={[{ value: '', label: t.uncategorized }, ...categoryItems(catList, { selected: categoryId })]} />
+        </Field>
+      </div>
       <Field label={x.note} htmlFor="te-n"><Input id="te-n" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
       {tx.fxFallback && <p className="flex items-center gap-1.5 text-[13px] text-warn-text"><Info className="size-3.5" aria-hidden />{x.fxFallback}</p>}
       <DialogFooter className="sm:justify-between">

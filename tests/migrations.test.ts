@@ -67,11 +67,74 @@ describe('迁移：来源去掉余额相关列', () => {
     }
     expect(L.listAccounts().map((a) => a.name)).toEqual(['招行信用卡', '现金']);
     const txs = L.listTransactions({});
+    // 余额调整 t3 由后面的 0010 迁移删除（见下一组）
     expect(txs.map((x) => [x.id, x.amount, x.accountName]).sort()).toEqual([
       ['t1', 3500, '招行信用卡'],
       ['t2', 100000, '现金'],
-      ['t3', -1200, '招行信用卡'],
     ]);
+    db.$client.close();
+  });
+});
+
+describe('迁移：交易只剩支出、收入、退款', () => {
+  it('旧库里的转账与余额调整（连同附件）被删除，未处理的转账草稿丢弃；支出、收入、退款与原币金额原样保留', () => {
+    const { file, sqlite } = databaseAt('0009_source_without_balance');
+    sqlite.exec(`
+      INSERT INTO users (id, username, password_hash) VALUES ('u1', 'alice', 'x');
+      INSERT INTO ledgers (id, owner_user_id, name) VALUES ('L1', 'u1', 'alice');
+      INSERT INTO user_settings (user_id) VALUES ('u1');
+      INSERT INTO accounts (id, ledger_id, name, type, currency, sort)
+        VALUES ('a-card', 'L1', '招行信用卡', 'credit', 'CNY', 1), ('a-cash', 'L1', '现金', 'cash', 'CNY', 2), ('a-usd', 'L1', '美元卡', 'debit', 'USD', 3);
+      INSERT INTO transactions (id, ledger_id, kind, date, amount, currency, account_id, to_account_id, to_amount, to_currency, original_amount, original_currency, merchant_name, source, platform, platform_tx_id, refund_of)
+        VALUES ('t-exp', 'L1', 'expense', '2026-11-20', 3500, 'CNY', 'a-card', NULL, NULL, NULL, NULL, NULL, '京东', 'alipay', 'alipay', 'P1', NULL),
+               ('t-ref', 'L1', 'refund', '2026-11-22', 1500, 'CNY', 'a-card', NULL, NULL, NULL, NULL, NULL, '京东 退款', 'alipay', 'alipay', 'P1_R1', 't-exp'),
+               ('t-inc', 'L1', 'income', '2026-11-25', 100000, 'CNY', 'a-cash', NULL, NULL, NULL, NULL, NULL, '工资', 'manual', NULL, NULL, NULL),
+               ('t-usd', 'L1', 'expense', '2026-11-26', 7200, 'CNY', 'a-card', NULL, NULL, NULL, 1000, 'USD', 'Steam', 'manual', NULL, NULL, NULL),
+               ('t-tr', 'L1', 'transfer', '2026-11-27', 260000, 'CNY', 'a-cash', 'a-card', 260000, 'CNY', NULL, NULL, '', 'manual', NULL, NULL, NULL),
+               ('t-fx', 'L1', 'transfer', '2026-11-28', 7130, 'CNY', 'a-cash', 'a-usd', 1000, 'USD', NULL, NULL, '', 'manual', NULL, NULL, NULL),
+               ('t-adj', 'L1', 'adjustment', '2026-11-30', -1200, 'CNY', 'a-card', NULL, NULL, NULL, NULL, NULL, '余额调整', 'manual', NULL, NULL, NULL);
+      INSERT INTO drafts (id, ledger_id, kind, source, status, flags, payload)
+        VALUES ('d-tr', 'L1', 'transaction', 'alipay', 'pending', '{"unmappedCounterpart":"余额宝"}', '{"kind":"transfer","date":"2026-12-01","amount":5000,"currency":"CNY","accountId":"a-cash","toAccountId":null,"merchantName":"余额宝"}'),
+               ('d-exp', 'L1', 'transaction', 'ai', 'pending', '{}', '{"kind":"expense","date":"2026-12-01","amount":800,"currency":"CNY","accountId":"a-cash","merchantName":"瑞幸"}');
+      INSERT INTO attachments (id, ledger_id, transaction_id, draft_id, file_name, mime_type, size, content)
+        VALUES ('f-exp', 'L1', 't-exp', NULL, '发票.pdf', 'application/pdf', 4, X'25504446'),
+               ('f-tr', 'L1', 't-tr', NULL, '还款.png', 'image/png', 4, X'89504e47'),
+               ('f-dtr', 'L1', NULL, 'd-tr', '截图.png', 'image/png', 4, X'89504e47'),
+               ('f-dexp', 'L1', NULL, 'd-exp', '小票.png', 'image/png', 4, X'89504e47');
+    `);
+    sqlite.close();
+
+    const db = openDatabase(file);
+    const columns = (db.$client.prepare('PRAGMA table_info(transactions)').all() as { name: string }[]).map((c) => c.name);
+    for (const c of ['to_account_id', 'to_amount', 'to_currency']) expect(columns).not.toContain(c);
+    expect(columns).toEqual(expect.arrayContaining(['original_amount', 'original_currency', 'refund_of', 'kind', 'amount', 'account_id']));
+    // 外键仍然完整：附件仍指向交易表，交易仍指向来源
+    expect(db.$client.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+
+    const L = new LedgerService(db, { ledgerId: 'L1', userId: 'u1', today: () => '2026-12-05' });
+    const txs = L.listTransactions({});
+    expect(txs.map((x) => [x.id, x.kind, x.amount]).sort()).toEqual([
+      ['t-exp', 'expense', 3500],
+      ['t-inc', 'income', 100000],
+      ['t-ref', 'refund', 1500],
+      ['t-usd', 'expense', 7200],
+    ]);
+    expect(L.getTransaction('t-ref')).toMatchObject({ refundOf: 't-exp' });
+    expect(L.getTransaction('t-usd')).toMatchObject({ originalAmount: 1000, originalCurrency: 'USD' });
+    expect(L.getTransaction('t-tr')).toBeUndefined();
+    expect(L.getTransaction('t-adj')).toBeUndefined();
+    // 统计：支出已扣退款、收入不变，没有余额调整一栏
+    const nov = L.monthSummary('2026-11');
+    expect(nov).toMatchObject({ expense: 3500 + 7200 - 1500, grossExpense: 3500 + 7200, refund: 1500, income: 100000 });
+    expect(nov).not.toHaveProperty('adjustment');
+    // 附件：支出的附件保留，转账的附件随转账删除；被丢弃的转账草稿的附件也删除
+    expect(L.transactionAttachments('t-exp').map((x) => x.id)).toEqual(['f-exp']);
+    expect(L.getAttachment('f-tr')).toBeUndefined();
+    expect(L.getAttachment('f-dtr')).toBeUndefined();
+    expect(L.getAttachment('f-dexp')).toMatchObject({ draftId: 'd-exp' });
+    // 草稿：未处理的转账草稿丢弃，其余草稿不动
+    expect(L.listDrafts('all').map((d) => d.id)).toEqual(['d-exp']);
+    expect(() => L.confirmDraft('d-tr')).toThrow('这条草稿已经处理过了');
     db.$client.close();
   });
 });

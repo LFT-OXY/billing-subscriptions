@@ -88,6 +88,8 @@ test('记一笔：金额为 0 被拒绝并在字段旁提示；保存后出现�
 
   await page.getByRole('button', { name: '记一笔' }).click();
   const dialog = page.getByRole('dialog');
+  // 记一笔只有支出、收入两种
+  await expect(dialog.getByRole('radiogroup', { name: '记一笔' }).getByRole('radio')).toHaveText(['支出', '收入']);
   await dialog.getByLabel('金额').fill('0');
   await dialog.getByRole('button', { name: '保存' }).click();
   await expect(dialog.getByRole('alert').filter({ hasText: '金额要大于 0' })).toBeVisible();
@@ -107,19 +109,23 @@ test('导入账单：预览 → 导入 → 对应付款方式 → 选分类确�
     '2026-12-04 19:42:10,餐饮美食,盒马,x,晚饭,支出,86.40,余额,交易成功,2026120422001400901\t,T1\t,,',
     '2026-12-03 12:00:00,餐饮美食,瑞幸咖啡,x,拿铁,支出,13.90,余额,交易成功,2026120322001400902\t,T2\t,,',
     '2026-12-02 10:00:00,充值缴费,一卡通充值,/,一卡通,支出,50.00,余额,交易关闭,2026120222001400903\t,\t,,',
+    '2026-12-01 09:00:00,投资理财,余额宝,/,余额宝-单次转入,不计收支,500.00,余额,交易成功,2026120122001400904\t,\t,,',
   ].join('\r\n'), 'gb18030');
   await page.goto('/import');
   await page.locator('input[type=file]').setInputFiles({ name: '支付宝交易明细.csv', mimeType: 'text/csv', buffer: csv });
   await expect(page.getByText('识别为 支付宝 · 支付宝 App CSV')).toBeVisible();
   await expect(page.locator('dl').getByText('将进入草稿箱').locator('..')).toContainText('2');
   await expect(page.locator('dl').getByText('交易关闭，跳过').locator('..')).toContainText('1');
+  await expect(page.locator('dl').getByText('非消费流水，跳过').locator('..')).toContainText('1');
+  await expect(page.getByText('建议只导支付宝和微信的账单；银行卡和信用卡只导没走这两个平台的部分，避免同一笔记两次。')).toBeVisible();
   // 步骤条：已完成的步骤除颜色外还有可读的「已完成」标记，当前步骤仍标为当前
   const steps = page.getByRole('list').filter({ hasText: '选择账单文件' }).getByRole('listitem');
   await expect(steps.nth(0)).toContainText('已完成');
   await expect(steps.nth(1)).toHaveAttribute('aria-current', 'step');
   await expect(steps.nth(1)).not.toContainText('已完成');
   await page.getByRole('button', { name: '导入 2 条到草稿箱' }).click();
-  await expect(page.getByText(/已导入「支付宝交易明细.csv」：2 条进入草稿箱，跳过 1 笔交易关闭/)).toBeVisible();
+  // 结果同时出现在提示条和导入卡片里
+  await expect(page.getByText('已导入「支付宝交易明细.csv」：2 条进入草稿箱，跳过 1 笔交易关闭、1 笔非消费流水').first()).toBeVisible();
   await expect(steps.nth(0)).toContainText('已完成');
   await expect(steps.nth(1)).toContainText('已完成');
   await expect(steps.nth(2)).toHaveAttribute('aria-current', 'step');
@@ -141,7 +147,7 @@ test('导入账单：预览 → 导入 → 对应付款方式 → 选分类确�
   await page.goto('/import');
   await page.locator('input[type=file]').setInputFiles({ name: '支付宝交易明细-2.csv', mimeType: 'text/csv', buffer: csv2 });
   await page.getByRole('button', { name: '导入 1 条到草稿箱' }).click();
-  await expect(page.getByText(/已导入「支付宝交易明细-2.csv」：1 条进入草稿箱/)).toBeVisible();
+  await expect(page.getByText(/已导入「支付宝交易明细-2.csv」：1 条进入草稿箱/).first()).toBeVisible();
   await page.goto('/drafts');
   await page.getByRole('button', { name: /批量确认 1 条没问题的/ }).click();
   await expect(page.getByText('批量确认 1 条；1 条有问题要单独处理，仍在草稿箱')).toBeVisible();
@@ -266,11 +272,11 @@ test('统计：从顶部胶囊进入，「统计」高亮；点某月展开明�
   await page.getByRole('button', { name: /^2026 年 12 月：/ }).click();
   const detail = page.locator('[data-month-detail]');
   await expect(detail.getByRole('heading', { name: /2026 年 12 月/ })).toBeVisible();
-  await expect(detail.getByText('余额调整（不计入收支）')).toBeVisible();
+  await expect(detail).not.toContainText('余额调整');
 
   await page.getByRole('radio', { name: '表格' }).click();
   const table = page.getByRole('table');
-  await expect(table.getByRole('columnheader')).toHaveText(['月份', '支出', '其中订阅', '退款冲减', '收入', '余额调整', '结余']);
+  await expect(table.getByRole('columnheader')).toHaveText(['月份', '支出', '其中订阅', '退款冲减', '收入', '结余']);
   await expect(table.getByRole('row')).toHaveCount(13);
   await expect(page).toHaveURL(/view=table/);
 
@@ -322,7 +328,7 @@ test('统计：分类占比选时段、切收支、展开大类，用键盘进�
   await page.goto('/reports');
   const share = page.locator('[data-category-share]');
   await expect(share.getByRole('heading', { name: '分类占比' })).toBeVisible();
-  await expect(share.getByText('退款已冲减到原支出所在的分类；转账和余额调整不计入。')).toBeVisible();
+  await expect(share.getByText('退款已冲减到原支出所在的分类。')).toBeVisible();
 
   // 上月：展开「餐饮」看到正餐
   await share.getByRole('radio', { name: '上月' }).click();
@@ -336,7 +342,7 @@ test('统计：分类占比选时段、切收支、展开大类，用键盘进�
   await expect(page).toHaveURL(/kind=income/);
   await share.getByRole('button', { name: /^收入/ }).click();
   await expect(share.getByRole('link', { name: /工资/ })).toBeVisible();
-  await expect(share.getByText('转账和余额调整不计入收入。')).toBeVisible();
+  await expect(share.getByText('只算收入，不含退款。')).toBeVisible();
 
   // 自选：开始晚于结束时提示，不请求
   await share.getByRole('radio', { name: '自选' }).click();

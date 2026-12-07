@@ -159,8 +159,6 @@ function MonthCard({ d, loading }: { d?: O; loading: boolean }) {
       <ul className="mt-3">
         <KV icon={<Repeat className="size-[18px] text-text-2" aria-hidden />} label={o.ofSubs} value={<Money value={m.subscription} />} />
         <KV icon={<RotateCcw className="size-[18px] text-text-2" aria-hidden />} label={o.refund} value={<Money value={-m.refund} />} />
-        {/* 余额校准已删除，只有库里遗留的余额调整（工单 03 迁移删除）才显示这一行 */}
-        {m.adjustment !== 0 && <KV icon={<Info className="size-[18px] text-text-2" aria-hidden />} label={o.adjustment} value={<Money value={m.adjustment} sign />} />}
         <KV icon={<FileText className="size-[18px] text-text-2" aria-hidden />} label={o.income} value={<Money value={m.income} />} />
       </ul>
       {m.fxFallback && <p className="mt-2 flex items-center gap-1.5 text-[13px] text-warn-text"><Info className="size-3.5" aria-hidden />{o.fxFallback}</p>}

@@ -184,10 +184,10 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
   const update = useLedgerAction((edits: Record<string, unknown>) => api.put<Result>(`/api/drafts/${d.id}`, edits), { silent: true });
   // 付款方式还没对应时，行内选账户等同于记住对应：同批与以后导入的同名付款方式都会对上
   const map = useLedgerAction((x: { raw: string; accountId: string }) => api.post<Result>('/api/pay-methods', { platform: p.platform, ...x }));
-  const pickAccount = (field: 'accountId' | 'toAccountId', accountId: string) => {
-    const raw = field === 'accountId' ? d.flags.unmappedPayMethod : d.flags.unmappedCounterpart;
+  const pickAccount = (accountId: string) => {
+    const raw = d.flags.unmappedPayMethod;
     if (raw && p.platform && accountId) map.mutate({ raw, accountId });
-    else update.mutate({ [field]: accountId });
+    else update.mutate({ accountId });
   };
   const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, { edits: categoryId !== (p.categoryId ?? '') ? { categoryId: categoryId || null } : {} }), {
     fieldErrors: ['categoryId'],
@@ -205,25 +205,18 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
         <Head d={d} />
         <div className="flex items-baseline justify-between gap-3">
           <p className="truncate text-[17px] font-semibold">{p.merchantName || t.kind[p.kind]}</p>
-          <Money value={sign} currency={p.currency} sign={p.kind !== 'expense' && p.kind !== 'transfer'} className="text-[17px] font-semibold sm:hidden" />
+          <Money value={sign} currency={p.currency} sign={p.kind !== 'expense'} className="text-[17px] font-semibold sm:hidden" />
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-[14px] text-text-2">
           {d.flags.needsManual && (
             <Select aria-label={dr.kind} className="h-9 w-auto text-base md:text-[15px]" value="" onValueChange={(v) => v && update.mutate({ kind: v })}
-              items={[{ value: '', label: `${dr.needsManual}：${t.kind[p.kind]}?` }, ...(['expense', 'income', 'transfer', 'refund'] as const).map((k) => ({ value: k, label: t.kind[k] }))]} />
+              items={[{ value: '', label: `${dr.needsManual}：${t.kind[p.kind]}?` }, ...(['expense', 'income', 'refund'] as const).map((k) => ({ value: k, label: t.kind[k] }))]} />
           )}
           <span className="inline-flex items-center gap-1.5"><CreditCard className="size-4" aria-hidden />
-            <Select aria-label={dr.account} className="h-9 w-auto min-w-[140px] text-base md:text-[15px]" value={p.accountId ?? ''} invalid={!p.accountId} onValueChange={(v) => pickAccount('accountId', v)}
+            <Select aria-label={dr.account} className="h-9 w-auto min-w-[140px] text-base md:text-[15px]" value={p.accountId ?? ''} invalid={!p.accountId} onValueChange={pickAccount}
               items={[...(!p.accountId ? [{ value: '', label: d.flags.unmappedPayMethod ? `「${d.flags.unmappedPayMethod}」→ ${dr.selectAccount}` : dr.selectAccount }] : []), ...accounts.map((a) => ({ value: a.id, label: a.name }))]} />
           </span>
-          {p.kind === 'transfer' ? (
-            <span className="inline-flex items-center gap-1.5"><ArrowRight className="size-4" aria-hidden />
-              <Select aria-label={dr.toAccount} className="h-9 w-auto min-w-[140px] text-base md:text-[15px]" value={p.toAccountId ?? ''} invalid={!p.toAccountId} onValueChange={(v) => pickAccount('toAccountId', v)}
-                items={[...(!p.toAccountId ? [{ value: '', label: d.flags.unmappedCounterpart ? `「${d.flags.unmappedCounterpart}」→ ${dr.selectAccount}` : dr.selectAccount }] : []), ...accounts.map((a) => ({ value: a.id, label: a.name }))]} />
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5">{dr.category}<CategorySelect value={categoryId} onChange={(v) => { setCategoryId(v); setCategoryError(''); }} cats={cats} kind={p.kind === 'income' ? 'income' : 'expense'} invalid={!!categoryError || (!!d.flags.unknownMerchant && !categoryId) || (categoryId === (p.categoryId ?? '') && d.blockers.some((b) => b.code === 'categoryInvalid'))} /></span>
-          )}
+          <span className="inline-flex items-center gap-1.5">{dr.category}<CategorySelect value={categoryId} onChange={(v) => { setCategoryId(v); setCategoryError(''); }} cats={cats} kind={p.kind === 'income' ? 'income' : 'expense'} invalid={!!categoryError || (!!d.flags.unknownMerchant && !categoryId) || (categoryId === (p.categoryId ?? '') && d.blockers.some((b) => b.code === 'categoryInvalid'))} /></span>
         </div>
         {categoryError && <p className="mt-1.5 text-[13px] font-medium text-warn-text" role="alert">{categoryError}</p>}
         {p.note && <p className="mt-2 text-[14px] text-text-2">{p.note}</p>}
@@ -233,7 +226,7 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
         <Blockers d={{ ...d, blockers: d.blockers.filter((b) => !(b.code === 'unknownMerchant' && categoryId) && !(b.code === 'categoryInvalid' && (categoryId !== (p.categoryId ?? '') || categoryError))) }} />
         <Attachments items={d.attachments} className="mt-3" />
       </div>
-      <Money value={sign} currency={p.currency} sign={p.kind !== 'expense' && p.kind !== 'transfer'} className="hidden pt-6 text-right text-[17px] font-semibold sm:block" />
+      <Money value={sign} currency={p.currency} sign={p.kind !== 'expense'} className="hidden pt-6 text-right text-[17px] font-semibold sm:block" />
       <div className="flex flex-wrap items-start gap-2 sm:flex-col sm:items-stretch">
         {unresolvedDup ? (
           <>

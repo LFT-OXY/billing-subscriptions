@@ -9,7 +9,6 @@ describe('阻止确认的问题', () => {
   });
   it('付款方式未对应、疑似重复未处理、未知商户未选分类、提议冲突、需人工处理', () => {
     expect(codes({ kind: 'transaction', flags: { unmappedPayMethod: '花呗' }, categoryId: 'x' })).toEqual(['unmappedPayMethod']);
-    expect(codes({ kind: 'transaction', flags: { unmappedCounterpart: '余额宝' }, categoryId: 'x' })).toEqual(['unmappedPayMethod']);
     expect(codes({ kind: 'transaction', flags: { suspectedDuplicateOf: 't1' }, categoryId: 'x' })).toEqual(['suspectedDuplicate']);
     expect(codes({ kind: 'transaction', flags: { unknownMerchant: '叮咚买菜' }, categoryId: null })).toEqual(['unknownMerchant']);
     expect(codes({ kind: 'modify', flags: { conflict: { currentVersion: 2 } }, categoryId: null })).toEqual(['conflict']);

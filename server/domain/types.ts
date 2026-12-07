@@ -1,6 +1,6 @@
 import type { Currency } from '../../shared/money.ts';
 
-export type TxKind = 'expense' | 'income' | 'transfer' | 'refund' | 'adjustment';
+export type TxKind = 'expense' | 'income' | 'refund';
 export type TxSource = 'manual' | 'alipay' | 'wechat' | 'ai' | 'subscription-auto';
 export type Platform = 'alipay' | 'wechat';
 type CycleUnit = 'day' | 'week' | 'month' | 'year';
@@ -47,7 +47,6 @@ export interface PeriodStatusView {
 /** 草稿上的问题标记；「阻止确认的问题」由它们派生 */
 export interface DraftFlags {
   unmappedPayMethod?: string;
-  unmappedCounterpart?: string;
   suspectedDuplicateOf?: string;
   duplicateResolved?: boolean;
   unknownMerchant?: string;
@@ -81,6 +80,8 @@ export interface StandardRow {
   raw: Record<string, string>;
 }
 
+/** closed：交易关闭；nonConsumption：信用卡还款、充值提现、余额宝 / 零钱通转入转出、自己账户之间互转等不是消费的流水 */
+export type RowSkip = 'closed' | 'nonConsumption';
 export type RowClass =
-  | { skip: 'closed' }
-  | { kind: TxKind; needsManual?: string; transferDirection?: 'out' | 'in' };
+  | { skip: RowSkip }
+  | { kind: TxKind; needsManual?: string };

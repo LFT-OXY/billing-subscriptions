@@ -393,6 +393,8 @@ describe('/mcp 协议与工具', () => {
     expect(all.hasMore).toBe(false);
     expect(all.items[3]).toMatchObject({ date: '2026-11-03', kind: 'expense', amount: '32.00', currency: 'CNY', accountId: cash.id, accountName: '现金', merchantName: '星巴克', categoryId: coffee.id, note: '拿铁' });
     expect(all.items[3].categoryLabel).toContain('咖啡');
+    // 交易只有支出、收入、退款：不再返回转入来源
+    for (const k of ['toAccountId', 'toAccountName']) expect(Object.keys(all.items[3])).not.toContain(k);
 
     expect(ids(await callTool(token, 'list_transactions', { from: '2026-11-01', to: '2026-11-30' }))).toEqual([t3.id, t2.id, t1.id]);
     expect(ids(await callTool(token, 'list_transactions', { accountId: card.id }))).toEqual([t3.id, t2.id]);
@@ -641,12 +643,13 @@ describe('AI 提交草稿', () => {
     expect(await call([item(card.id, { date: '2026-02-30' })])).toMatch(/第 1 条.*YYYY-MM-DD/);
     expect(await call([item(card.id, { kind: 'gift' })])).toMatch(/第 1 条.*kind/);
     expect(await call([item(card.id, { merchant: '错名' })])).toMatch(/第 1 条.*merchant/);
-    expect(await call([item(card.id, { kind: 'transfer' })])).toMatch(/第 1 条.*转入来源/);
+    // 只收支出、收入、退款：转账、余额调整逐条拒绝并说明原因
+    expect(await call([item(card.id), item(card.id, { kind: 'transfer' })])).toMatch(/第 2 条.*不再记转账和余额调整.*expense.*income.*refund/);
+    expect(await call([item(card.id, { kind: 'adjustment' })])).toMatch(/第 1 条.*不再记转账和余额调整/);
+    expect(await call([item(card.id, { toAccountId: card.id })])).toMatch(/第 1 条.*toAccountId/);
     expect(await call([item(card.id, { categoryId: 'nope' })])).toMatch(/第 1 条/);
-    // 转入账户已归档：与网页记转账同一规则，提交时就拒绝
     const old = (await a.post('/api/accounts', { name: '旧储蓄卡', type: 'debit', currency: 'CNY' })).data.data;
     expect((await a.post(`/api/accounts/${old.id}/archive`)).status).toBe(200);
-    expect(await call([item(card.id), item(card.id, { kind: 'transfer', toAccountId: old.id })])).toMatch(/第 2 条.*旧储蓄卡.*已归档/);
     expect(await call([item(old.id)])).toMatch(/第 1 条.*旧储蓄卡.*已归档/);
     expect(await pending(a)).toEqual([]);
   });

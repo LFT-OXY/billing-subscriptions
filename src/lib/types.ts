@@ -30,10 +30,10 @@ export interface SubscriptionDetail extends Subscription {
   attachments: Attachment[];
 }
 export interface Tx {
-  id: string; kind: 'expense' | 'income' | 'transfer' | 'refund' | 'adjustment'; date: string; time: string | null; amount: number; currency: Currency; accountId: string;
-  toAccountId: string | null; toAmount: number | null; toCurrency: Currency | null; originalAmount: number | null; originalCurrency: Currency | null; merchantId: string | null; merchantName: string;
+  id: string; kind: 'expense' | 'income' | 'refund'; date: string; time: string | null; amount: number; currency: Currency; accountId: string;
+  originalAmount: number | null; originalCurrency: Currency | null; merchantId: string | null; merchantName: string;
   categoryId: string | null; note: string; source: string; platform: string | null; platformTxId: string | null; merchantOrderId: string | null; counterparty: string | null; payMethodRaw: string | null;
-  statusRaw: string | null; version: number; kindLabel: string; sourceLabel: string; accountName: string; toAccountName: string | null; categoryLabel: string; amountCNY: number; fxFallback: boolean;
+  statusRaw: string | null; version: number; kindLabel: string; sourceLabel: string; accountName: string; categoryLabel: string; amountCNY: number; fxFallback: boolean;
   subscriptionName: string | null; subscriptionId: string | null; refundOfTx: { id: string; date: string; merchantName: string; amount: number } | null;
   /** 关联了原支出的退款：按原支出的分类归集（统计与按分类筛选），值为原支出的分类路径 */
   refundCategoryLabel: string | null;
@@ -47,14 +47,14 @@ export interface Draft {
   tokenName: string | null; sourceNote: string | null;
   /** 所在批次（整批，不受筛选影响）还没处理的条数与其中可直接确认的条数；没有批次时为 0 */
   batchPending: number; batchClean: number;
-  flags: { unmappedPayMethod?: string; unmappedCounterpart?: string; suspectedDuplicateOf?: string; duplicateResolved?: boolean; unknownMerchant?: string; refundCandidate?: string; refundUnlinked?: boolean; conflict?: { currentVersion?: number; deleted?: boolean }; needsManual?: string };
+  flags: { unmappedPayMethod?: string; suspectedDuplicateOf?: string; duplicateResolved?: boolean; unknownMerchant?: string; refundCandidate?: string; refundUnlinked?: boolean; conflict?: { currentVersion?: number; deleted?: boolean }; needsManual?: string };
   payload: {
-    kind: Tx['kind']; date: string; time: string | null; amount: number; currency: Currency; accountId: string | null; toAccountId?: string | null; merchantId: string | null; merchantName: string;
-    categoryId: string | null; note: string; platform?: string | null; payMethodRaw?: string | null; counterpartRaw?: string | null;
+    kind: Tx['kind']; date: string; time: string | null; amount: number; currency: Currency; accountId: string | null; merchantId: string | null; merchantName: string;
+    categoryId: string | null; note: string; platform?: string | null; payMethodRaw?: string | null;
     targetType?: 'transaction' | 'subscription'; targetId?: string; targetVersion?: number; before?: Record<string, unknown>; after?: Record<string, unknown>; reason?: string; name?: string; cycle?: { unit: string; every: number }; startDate?: string;
   };
   attachments: Attachment[];
-  title: string; sourceLabel: string; blockers: Blocker[]; accountName: string | null; toAccountName: string | null; categoryLabel: string | null; target: Tx | null;
+  title: string; sourceLabel: string; blockers: Blocker[]; accountName: string | null; categoryLabel: string | null; target: Tx | null;
   /** 订阅修改提议的目标订阅（交易提议时为 null） */
   targetSubscription: { id: string; name: string; amount: number; currency: Currency; cycleUnit: string; cycleEvery: number; version: number } | null;
   refundTarget: { id: string; date: string; merchantName: string; amount: number } | null;
@@ -64,7 +64,7 @@ export interface DraftSummary {
   total: number; alipay: number; wechat: number; ai: number; suspectedDuplicate: number; refund: number; unknownMerchant: number; unmapped: number; proposals: number; conflicts: number; clean: number;
 }
 export interface DraftCounts { all: number; problems: number; import: number; ai: number }
-interface MonthSummary { month: string; expense: number; grossExpense: number; refund: number; income: number; adjustment: number; subscription: number; fxFallback: boolean; byCategory: { name: string; value: number }[] }
+interface MonthSummary { month: string; expense: number; grossExpense: number; refund: number; income: number; subscription: number; fxFallback: boolean; byCategory: { name: string; value: number }[] }
 export interface Trend {
   range: '12m' | number; months: (Omit<MonthSummary, 'byCategory'> & { byCategory: { id: string | null; name: string; value: number }[]; partial: boolean })[]; asOf: string; years: number[]; empty: boolean;
   totals: { expense: number; income: number; net: number; avgExpense: number | null; fullMonths: number };
@@ -94,7 +94,7 @@ export interface MergePreview {
 export interface CategoryRule { id: string; merchantId: string; merchantName: string; categoryId: string; categoryLabel: string; source: 'learned' | 'manual'; learnedOn: string }
 export interface MergeRecord { id: string; keepId: string; keepName: string; absorbed: string[]; txCount: number; aliasCount: number; ruleMoved: boolean; createdAt: string; undoneAt: string | null }
 export interface Batch {
-  id: string; platform: string; format: string; fileName: string; rowCount: number; draftCount: number; skippedClosed: number; skippedDuplicate: number; needsManual: number;
+  id: string; platform: string; format: string; fileName: string; rowCount: number; draftCount: number; skippedClosed: number; skippedNonConsumption: number; skippedDuplicate: number; needsManual: number;
   status: 'active' | 'undone'; importedAt: string; undoneAt: string | null; platformLabel: string; formatLabel: string; confirmed: number; pending: number; hasFile: boolean;
 }
 export interface Reminder { id: string; kind: string; title: string; link: string | null; tone: Tone; createdAt: string; readAt: string | null }

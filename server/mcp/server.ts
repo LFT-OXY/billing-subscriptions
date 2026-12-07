@@ -90,7 +90,7 @@ const AI_DRAFT_PARAMS = { status: 'string', batchId: 'string', limit: 'number', 
 const DRAFT_STATUSES = ['pending', 'confirmed', 'discarded'] as const;
 const SUBMIT_META = { idempotencyKey: 'idempotencyKey', sourceNote: 'sourceNote' } as const;
 const TX_ITEM_PARAMS = {
-  kind: 'string', date: 'date', time: 'string', amount: 'number', currency: 'string', accountId: 'string', toAccountId: 'string', merchantName: 'string', categoryId: 'string', note: 'string',
+  kind: 'string', date: 'date', time: 'string', amount: 'number', currency: 'string', accountId: 'string', merchantName: 'string', categoryId: 'string', note: 'string',
 } as const;
 const TX_ITEM_REQUIRED = ['kind', 'date', 'amount', 'accountId'] as const;
 const SUB_DRAFT_PARAMS = {
@@ -182,7 +182,7 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
     return json({
       items: rows.slice(0, limit).map((x) => ({
         id: x.id, date: x.date, time: x.time, kind: x.kind, kindLabel: x.kindLabel, amount: amount(x.amount, x.currency), currency: x.currency, amountCNY: amount(x.amountCNY, 'CNY'),
-        accountId: x.accountId, accountName: x.accountName, toAccountId: x.toAccountId, toAccountName: x.toAccountName,
+        accountId: x.accountId, accountName: x.accountName,
         merchantId: x.merchantId, merchantName: x.merchantName, counterparty: x.counterparty, categoryId: x.categoryId, categoryLabel: x.categoryLabel,
         note: x.note, sourceLabel: x.sourceLabel, subscriptionId: x.subscriptionId, subscriptionName: x.subscriptionName, refundOf: x.refundOf,
       })),
@@ -247,14 +247,13 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
 /** 提交工具：提交档、确认档可见。只写草稿箱，不直接写正式账本 */
 function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName: string) {
   const txItem = toolArgs({
-    kind: required(z.string(), '类型：expense 支出、income 收入、transfer 转账、refund 退款'),
+    kind: required(z.string(), '类型：expense 支出、income 收入、refund 退款；不收转账、余额调整（信用卡还款、充值提现、自己来源之间的转账不是消费，不用提交）'),
     date: required(z.string(), '日期，YYYY-MM-DD'),
     time: lenient(z.string(), '时间，HH:MM'),
     amount: required(z.number(), '金额，主单位的正数（例如 12.5 表示 12.50 元），小数位不超过币种精度'),
     currency: lenient(z.string(), '币种 CNY、USD 或 JPY，默认用来源币种'),
-    accountId: required(z.string(), '付款来源 id（list_accounts）；转账时为转出来源'),
-    toAccountId: lenient(z.string(), '转账的转入来源 id，只在 transfer 时必填'),
-    merchantName: lenient(z.string(), '商户名称（transfer 以外必填），能对上已有商户或别名时自动归到该商户'),
+    accountId: required(z.string(), '付款来源 id（list_accounts）'),
+    merchantName: lenient(z.string(), '商户名称（必填），能对上已有商户或别名时自动归到该商户'),
     categoryId: lenient(z.string(), '分类 id（list_categories），不填时按商户的默认分类'),
     note: lenient(z.string(), '备注'),
   });
