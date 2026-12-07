@@ -57,3 +57,10 @@
 | 2026-12-07T11:51:59+08:00 | 05 复查 | 只复查 5 条已修项：恢复上限+中文 413、PDF 行 44px（原本整行即链接）、缩略图描边与底色、预览弹层不透明、大小文字对比度 | workflow.md 2.2 | bac7e3a; screenshots/05-fix/drafts-attachment-preview-mobile-390.png; drafts-with-attachments-mobile-390.png; screenshots/logs/05-fix-unit.log; 05-fix-e2e.log; 05-fix-red.log | 5 条均已修复；单元 465 过、e2e 26 过（看了日志） |
 | 2026-12-07T11:52:18+08:00 | 05 回写规范 | 后端规则表加 3 行（附件归属与走向、含附件导出可恢复、大字符串正则栈溢出），database-guidelines 补 REF_KEYS transactionId 与附件恢复说明 | 前三条已有测试（第 3 级）；PDF/缩略图 44px 已由 e2e 断言，沿用前端已有点击区规则行 | .atw/spec/backend/quality-guidelines.md; .atw/spec/backend/database-guidelines.md; tests/mcp.test.ts:1167 | 已写 |
 | 2026-12-07T11:52:19+08:00 | 05 关单 | 工单 05 关单 | 审查、修一轮、复查、回写完成 | 23c68b4 bac7e3a | 标准：0 硬违规、判断项照发；规格：恢复上限已修；视觉：4 项已修；修复中另修 base64 栈溢出真缺陷；复查 5/5 通过 |
+| 2026-12-07T11:56:24+08:00 | 06 实现 | confirmAiDrafts 逐条调网页 confirmDraft、每条各自事务，失败那条回滚不影响其余；退款排最后；重复 id 第二次返回「已处理」 | 与网页确认路径一致 | 62a83b6 server/services/ledger.ts:1790 | 已实现 |
+| 2026-12-07T11:56:25+08:00 | 06 实现 | AI 确认不限草稿来源，导入草稿也可被 AI 确认 | 工单与 PRD 正文只限类型与阻碍项；但 Discover 决定 7 写「范围与第 5 条按钮相同」，第 5 条按钮只针对 AI/手动来源 | 62a83b6; prd.md:279 | 拿不准：交审查规格轴判断 |
+| 2026-12-07T11:59:54+08:00 | 06 提问 | 问用户：AI 确认是否排除导入来源草稿（PRD 正文与 Discover 决定 7 不一致） | 规格轴审查指出 PRD:130 与工单漏了决定 7 的来源条件 | prd.md:130; prd.md:279; 规格轴审查报告 | 用户选排除导入草稿；已改 prd.md:130 并在验收标准加一行（用户选项中已同意补正 PRD） |
+| 2026-12-07T12:02:03+08:00 | 06 审查 | 分诊：规格 2 条送修（排除导入草稿——经用户确认；执行时再校验档位），标准 0 硬违规、判断项照发（注释挂错位置、退款排序重复、重复查询、两条测试缺口） | workflow.md 2.2 | /tmp/review-06.patch；两轴审查报告 | 派回同一实现助手修一轮 |
+| 2026-12-07T12:02:04+08:00 | 06 复查 | 只复查 2 条已修项：导入草稿逐条拒绝、confirm_drafts 执行时再校验档位 | workflow.md 2.2 | 93b25d9 server/services/ledger.ts:1802 server/mcp/server.ts:346; screenshots/logs/06-fix-red.log; 06-fix-test-all.log | 2 条均已修复；全量 472 过（看了日志）；档位再校验拒绝分支经 /mcp 不可达无测试 |
+| 2026-12-07T12:02:05+08:00 | 06 回写规范 | 后端规则表加 1 行：AI 确认范围（排除导入）、逐条事务、执行时档位再校验（按 atw-update-spec 规则直接写入） | 已有测试强制（第 3 级） | .atw/spec/backend/quality-guidelines.md; tests/mcp.test.ts:1360 | 已写 |
+| 2026-12-07T12:02:06+08:00 | 06 关单 | 工单 06 关单 | 实现、审查、用户决定、修一轮、复查、回写完成 | 62a83b6 93b25d9 | 标准：0 硬违规、判断项照发；规格：导入草稿排除与档位再校验已修；PRD:130 已按用户决定补正 |

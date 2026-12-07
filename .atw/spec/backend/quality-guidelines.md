@@ -27,6 +27,7 @@
 | 附件：BLOB 存 SQLite、单一归属（草稿 / 交易 / 订阅之一）外键 `ON DELETE cascade`；随草稿的走向集中在 `resolveDraft`（`server/services/ledger.ts:1524`）：确认转挂到生成或被修改的记录，丢弃与删除提议确认时删除；草稿行仍不物理删除；附件幂等键另建唯一约束（PRD 要求），附件被删后其键可重用（已知，接受）；订阅一半只有外键兜底（无删除订阅入口，工单 04 方案 A） | test（订阅删除一半除外） | `tests/mcp.test.ts:961`–`:1208` | 12-06-billing-p3-mcp-notify 工单 05 | — |
 | 自己导出的文件一定能恢复——含附件：恢复接口上限随 `maxUploadBytes` 推算（50 MB + ⌈上传上限×4/3⌉×10，`server/http/app.ts:476`），超限返回中文 JSON 413 | test | `tests/mcp.test.ts:1167` | 12-06-billing-p3-mcp-notify 工单 05 审查 | — |
 | 不用分组重复的正则（如 `^(?:[A-Za-z0-9+/]{4})*…$`）校验可能达 MB 级的字符串：会栈溢出导致上传/恢复 500；base64 统一用 `isBase64`（`server/services/ledger.ts:133`） | test | `tests/mcp.test.ts:1167`（20 MB 附件恢复） | 12-06-billing-p3-mcp-notify 工单 05 修复中发现 | — |
+| AI 确认（确认档 `confirm_drafts`）：只确认来源为 AI 或手动、类型为交易或订阅、`blockers` 为空的待处理草稿（范围与 Telegram 按钮相同，导入草稿逐条拒绝——用户 2026-12-07 确认）；逐条走网页 `confirmDraft`、每条各自事务，一条失败不影响其余；超 50 条整次拒绝；处理函数执行时再校验档位 | test（执行时档位再校验的拒绝分支经 `/mcp` 不可达，无测试） | `tests/mcp.test.ts:1360` 等工单 06 用例；实现 `server/services/ledger.ts:1790`–`:1802`、`server/mcp/server.ts:346` | 12-06-billing-p3-mcp-notify 工单 06 | — |
 | 恢复数据拒绝指向文件外的 UUID 与不合法设置 | test | `tests/review-fixes.test.ts` | 评审发现（P1） | — |
 | 恢复数据逐行校验字段取值（金额整数、币种与 kind/状态取值、日期合法），不合法整份拒绝不写入；只改写引用字段，指向已删除记录的可空引用恢复为空 | test | `tests/review-fixes.test.ts`「备份恢复：自己导出的文件一定能恢复，恢复时逐行校验」 | 评审复核遗留（P1） | — |
 | 删除数据目录文件前解析符号链接、限定 imports/ 与 backups/ | test | `tests/review-fixes.test.ts`「数据目录文件删除」 | 评审发现（P1） | — |
