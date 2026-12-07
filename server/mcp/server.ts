@@ -332,16 +332,20 @@ function registerAttachmentTool(server: McpServer, ledger: LedgerService, maxUpl
   }, (args) => badParam(args, ATTACHMENT_PARAMS, Object.keys(ATTACHMENT_PARAMS)) ?? attempt(() => ledger.uploadAiAttachment(args, maxUploadBytes).data));
 }
 
-/** 确认工具：只有确认档可见。只确认交易、订阅草稿，修改 / 删除提议在任何档位都不能经 MCP 确认 */
+/** 确认工具：只有确认档可见。只确认 AI 或手动来源的交易、订阅草稿，导入草稿与修改 / 删除提议在任何档位都不能经 MCP 确认 */
 function registerConfirmTool(server: McpServer, ledger: LedgerService) {
   server.registerTool('confirm_drafts', {
     description: `确认本账本里的待处理草稿，一次 1–${AI_CONFIRM_MAX} 条，效果与用户在网页上确认相同：交易草稿入账（新商户记住分类、能对上订阅的自动对上），订阅草稿成为正式订阅。`
-      + '只确认没有阻碍项的交易、订阅草稿；有阻碍项的草稿、修改或删除提议（只能由用户在网页上确认）、已处理或不存在的草稿逐条拒绝并给出原因，不影响其余草稿。'
+      + '只确认来源为 AI 或手动、没有阻碍项的交易、订阅草稿；有阻碍项的草稿、导入的账单草稿、修改或删除提议（只能由用户在网页上确认）、已处理或不存在的草稿逐条拒绝并给出原因，不影响其余草稿。'
       + '返回 items（与 draftIds 顺序一致）：status 为 confirmed 时 resultId 为生成的交易或订阅 id，为 rejected 时 reason 为原因。',
     inputSchema: z.looseObject({
       draftIds: required(z.array(z.string()), `要确认的草稿 id 列表（提交工具返回的 draftIds，或 list_ai_drafts 里待处理的草稿），1–${AI_CONFIRM_MAX} 条`),
     }),
-  }, (args) => badParam(args, { draftIds: 'draftIds' }, ['draftIds']) ?? attempt(() => ledger.confirmAiDrafts(args.draftIds as string[]).data));
+  }, (args, ctx) => {
+    // 执行时按本次请求的鉴权信息再核对一次档位，不只靠注册时的判断
+    if (!ctx.http?.authInfo?.scopes.includes('confirm')) return fail(msg.mcp.scopeDenied);
+    return badParam(args, { draftIds: 'draftIds' }, ['draftIds']) ?? attempt(() => ledger.confirmAiDrafts(args.draftIds as string[]).data);
+  });
 }
 
 function buildServer(info: ApiTokenInfo, deps: McpRouteDeps) {

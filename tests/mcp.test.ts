@@ -1,4 +1,5 @@
 // MCP 令牌与 /mcp 端点：令牌接口经 /api 测，MCP 经 createApp 向 /mcp 发 JSON-RPC 测（鉴权、Origin、限流、档位、查询工具、请求体上限、AI 提交草稿、附件、AI 确认草稿）。
+import iconv from 'iconv-lite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -1354,6 +1355,35 @@ describe('AI 确认草稿', () => {
     expect((await a.get(`/api/transactions/${existing.id}`)).data).toMatchObject({ amount: 3200 });
     expect((await pending(b)).map((d) => d.id)).toEqual([bobs]);
     expect(((await a.get('/api/transactions')).data.items as any[]).map((x) => x.merchantName).sort()).toEqual(['书店', '咖啡店', '花店', '面包房'].sort());
+  });
+
+  it('只确认来源为 AI 或手动的草稿：导入的账单草稿被拒并提示到网页处理，不影响其余', async () => {
+    const { a, card, cat, token } = await setup();
+    const csv = iconv.encode([
+      '------------------------支付宝（中国）网络技术有限公司  电子客户回单------------------------',
+      '交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,',
+      '2026-12-04 19:42:10,餐饮美食,美团外卖,x,黄焖鸡米饭,支出,36.80,余额,交易成功,2026120422001400001\t,T1\t,,',
+    ].join('\r\n'), 'gb18030');
+    const f = new FormData();
+    f.append('file', new Blob([new Uint8Array(csv)]), '支付宝交易明细.csv');
+    expect((await app.request('/api/imports', { method: 'POST', headers: { origin: ORIGIN, cookie: a.cookie }, body: f })).status).toBe(200);
+    const imported = (await pending(a))[0];
+    expect(imported).toMatchObject({ source: 'alipay' });
+    // 网页上补好账户和分类，导入草稿本身已没有阻碍项
+    expect((await a.put(`/api/drafts/${imported.id}`, { accountId: card.id, categoryId: cat })).status).toBe(200);
+    expect((await pending(a))[0].blockers).toEqual([]);
+    const me = (await a.get('/api/me')).data.user;
+    const ledgerId = deps.db.select().from(ledgers).where(eq(ledgers.ownerUserId, me.id)).get()!.id;
+    const svc = new LedgerService(deps.db, { ledgerId, userId: me.id, today: () => '2026-12-05' });
+    const manual = svc.submitTransactionDraft('manual', { kind: 'expense', amount: 900, date: '2026-12-04', accountId: card.id, merchantName: '早餐铺', categoryId: cat }).data!.id;
+    const { draftIds: [ai] } = await submit(token, [tx(card.id, { categoryId: cat })]);
+
+    const r = await callTool(token, CONFIRM_TOOL, { draftIds: [imported.id, manual, ai] });
+    expect(r).toMatchObject({ confirmed: 2, rejected: 1 });
+    expect(r.items.map((x: { status: string }) => x.status)).toEqual(['rejected', 'confirmed', 'confirmed']);
+    expect(r.items[0].reason).toContain('导入');
+    expect(r.items[0].reason).toContain('网页');
+    expect((await pending(a)).map((d) => d.id)).toEqual([imported.id]);
   });
 
   it('缺汇率的草稿被拒并说明缺哪种币种，不留下任何写入；同批其余照常确认', async () => {
