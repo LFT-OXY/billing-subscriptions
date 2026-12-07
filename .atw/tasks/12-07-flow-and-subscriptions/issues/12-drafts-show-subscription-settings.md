@@ -2,7 +2,7 @@
 
 **What to build:** 确认 AI 提交的订阅草稿时，能看到它是否到期自动记一笔、提前几天提醒（含默认值）；修改提议对比表里这两项用中文名和「开 / 关」「N 天」显示，不露英文字段名。
 
-**Impl:** ready
+**Impl:** done
 
 **Blocked by:** None — can start immediately
 

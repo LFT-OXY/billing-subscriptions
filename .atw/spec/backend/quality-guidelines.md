@@ -63,6 +63,7 @@
 | 账本的每个写操作都配逆操作或往返测试：改后读回、撤销后可重做、删后导出再恢复 | Docs only | 本文件「写操作要有往返测试」 | P1 复盘（外部复查的正确性缺陷多在逆路径） | — |
 | 不写空 catch | script | `floor_guard.py`（评审时） | 评审发现（P1） | — |
 | 日志不记录密码、令牌与账本内容 | Docs only | `logging-guidelines.md` | PRD「接口与安全」 | — |
+| 订阅「到期自动记一笔」「提前几天提醒」没填时的默认值只在 `shared/subscription.ts` 的 `SUB_DEFAULTS` 定义，服务端新建订阅、草稿箱显示、订阅表单初始值都从它取（数据库表结构的 `.default` 是存量兜底，另存） | architecture（唯一来源模块） | `shared/subscription.ts`；引用 `server/services/ledger.ts:2006`、`src/pages/Drafts.tsx:267`、`src/pages/SubscriptionForm.tsx:43` | 12-07-flow-and-subscriptions 工单 12 | — |
 
 ## 新增拒绝条件
 
