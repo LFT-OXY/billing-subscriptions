@@ -27,6 +27,10 @@ class FakeTelegram {
   /** 'ok' | 'blocked' | 'down' | 'network'；rateLimitOnce 设了时下一次 sendMessage 回 429 */
   sendMode = 'ok';
   rateLimitOnce: number | null = null;
+  /** 设了时下一次 getUpdates 回 429 */
+  pollRateLimitOnce: number | null = null;
+  /** 每次 sendMessage 成功前调用（测试里在这时模拟管理员换 bot） */
+  onSend: (() => Promise<void>) | null = null;
   fetch = async (url: string, init?: RequestInit): Promise<Response> => {
     if (url.includes('frankfurter')) return new Response(JSON.stringify({ rates: { '2026-12-04': { CNY: 7.1 } } }), { status: 200 });
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
@@ -39,6 +43,11 @@ class FakeTelegram {
     if (!bot) return json(401, { ok: false, error_code: 401, description: 'Unauthorized' });
     if (method === 'getMe') return json(200, { ok: true, result: { id: bot.id, is_bot: true, first_name: 'Billing', username: bot.username } });
     if (method === 'getUpdates') {
+      if (this.pollRateLimitOnce != null) {
+        const s = this.pollRateLimitOnce;
+        this.pollRateLimitOnce = null;
+        return json(429, { ok: false, error_code: 429, description: `Too Many Requests: retry after ${s}`, parameters: { retry_after: s } });
+      }
       const offset = typeof body.offset === 'number' ? body.offset : 0;
       return json(200, { ok: true, result: this.updates.filter((u) => u.update_id >= offset) });
     }
@@ -51,6 +60,7 @@ class FakeTelegram {
       if (this.sendMode === 'network') throw new TypeError('fetch failed');
       if (this.sendMode === 'blocked') return json(403, { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' });
       if (this.sendMode === 'down') return new Response('oops', { status: 502 });
+      if (this.onSend) await this.onSend();
       this.sent.push({ token, chat_id: body.chat_id, text: String(body.text), parse_mode: body.parse_mode as string | undefined });
       return json(200, { ok: true, result: { message_id: this.sent.length } });
     }
@@ -261,7 +271,8 @@ describe('用户绑定 Telegram', () => {
     expect((await telegram$(u)).channel).toMatchObject({ bound: true, account: 'Alice' });
     const r = await u.del('/api/notify/telegram/binding');
     expect(r.status).toBe(200);
-    expect((await telegram$(u)).channel).toMatchObject({ bound: false });
+    // 自己解绑：不是「需要重新绑定」
+    expect((await telegram$(u)).channel).toMatchObject({ bound: false, rebind: false });
     tg.sent = [];
     addReminder(u.id, 'trial', '试用要转正了');
     await scheduler().tick();
@@ -331,7 +342,7 @@ describe('清空与更换 bot', () => {
     const pending = await bindCode(c);
     await configureBot(admin, TOKEN_B);
     for (const x of [a, b]) {
-      expect((await telegram$(x)).channel).toMatchObject({ bound: false });
+      expect((await telegram$(x)).channel).toMatchObject({ bound: false, rebind: true });
       expect((await remindersOf(x)).filter((r) => r.kind === 'telegram-rebind')).toHaveLength(1);
     }
     expect((await remindersOf(c)).some((r) => r.kind === 'telegram-rebind')).toBe(false);
@@ -463,7 +474,7 @@ describe('导出与恢复', () => {
     expect(r.data.message).toContain('Telegram');
     expect(r.data.message).toContain('重新绑定');
     const ch = (await telegram$(b)).channel;
-    expect(ch).toMatchObject({ bound: false, status: 'disabled' });
+    expect(ch).toMatchObject({ bound: false, rebind: true, status: 'disabled' });
     expect(ch.types).toMatchObject({ calibrate: false, trial: true });
     expect((await b.put('/api/notify/telegram/status', { enabled: true })).status).toBe(422);
   });
@@ -480,5 +491,71 @@ describe('导出与恢复', () => {
     expect(r.status).toBe(200);
     expect(r.data.message).not.toContain('重新绑定');
     expect((await telegram$(b)).channel).toMatchObject({ bound: true, account: '@bob_tg', status: 'enabled', types: expect.objectContaining({ calibrate: false }) });
+  });
+});
+
+describe('审查修复：限流、中途换 bot 与回复文案', () => {
+  it('getUpdates 遇 429 按 retry_after 等待后重试；绑定成功的回复遇 429 也按 retry_after 重试', async () => {
+    const admin = await setupAdmin();
+    const u = await userVia(admin, 'alice');
+    await configureBot(admin);
+    const { code } = await bindCode(u);
+    startUpdate(`/start ${code}`);
+    tg.pollRateLimitOnce = 4;
+    tg.rateLimitOnce = 5;
+    await scheduler().pollTelegram();
+    expect(sleeps).toEqual([4000, 5000]);
+    expect((await telegram$(u)).channel).toMatchObject({ bound: true });
+    expect(repliesTo(5001).some((x) => x.includes('绑定成功'))).toBe(true);
+  });
+  it('retry_after 超过 60 秒不等待：推送这次按失败处理，轮询这次按出错返回', async () => {
+    const admin = await setupAdmin();
+    const u = await userVia(admin, 'alice');
+    await scheduler().tick();
+    await configureBot(admin);
+    await bind(u);
+    tg.sent = [];
+    sleeps = [];
+    tg.rateLimitOnce = 3600;
+    addReminder(u.id, 'trial', '试用要转正了');
+    await scheduler().tick();
+    expect(sleeps.every((ms) => ms <= 60_000)).toBe(true);
+    expect(tg.sent).toHaveLength(0);
+    expect((await remindersOf(u)).filter((r) => r.kind === 'push-failed')).toHaveLength(1);
+    tg.pollRateLimitOnce = 3600;
+    sleeps = [];
+    expect(await scheduler().pollTelegram()).toBe('error');
+    expect(sleeps).toEqual([]);
+  });
+  it('处理一批更新的中途管理员换了 bot：这批余下的不再处理，新 bot 的 offset 不被旧 update_id 覆盖', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const b = await userVia(admin, 'bob');
+    await configureBot(admin);
+    const ca = await bindCode(a);
+    const cb = await bindCode(b);
+    startUpdate(`/start ${ca.code}`);
+    startUpdate(`/start ${cb.code}`, { chatId: 7001, fromId: 9003, username: 'bob_tg' });
+    tg.onSend = async () => {
+      tg.onSend = null;
+      await configureBot(admin, TOKEN_B);
+    };
+    await scheduler().pollTelegram();
+    expect((await telegram$(b)).channel).toBeNull();
+    expect(repliesTo(7001)).toEqual([]);
+    await scheduler().pollTelegram();
+    const last = tg.methods('getUpdates').at(-1)!;
+    expect(last.url).toContain(TOKEN_B);
+    expect(last.body.offset).toBe(0);
+  });
+  it('私聊 /start 不带码时提示到网页生成绑定链接；带无效码仍回复「绑定码无效或已过期」', async () => {
+    const admin = await setupAdmin();
+    await configureBot(admin);
+    startUpdate('/start');
+    startUpdate('/start nosuchcode', { chatId: 6001, fromId: 9002 });
+    await scheduler().pollTelegram();
+    expect(repliesTo(5001)).toEqual([expect.stringContaining('请在网页设置页生成绑定链接')]);
+    expect(repliesTo(5001)[0]).not.toContain('无效');
+    expect(repliesTo(6001)).toEqual([expect.stringContaining('绑定码无效或已过期')]);
   });
 });

@@ -9,8 +9,8 @@ import { logger } from '../logger.ts';
 import { getAppSetting, setAppSetting } from './accounts-admin.ts';
 import { rule, RuleError } from './errors.ts';
 import { msg } from './messages.ts';
-import { allOn, channelOf, latestReminder, remindUser } from './notify.ts';
-import { BOT_KEY, botSetting, getMe, OFFSET_KEY, tgCall, type BotSetting } from './notify-telegram.ts';
+import { allOn, channelOf, latestReminder, MAX_RETRIES, MAX_RETRY_AFTER_MS, remindUser } from './notify.ts';
+import { BOT_KEY, botSetting, getMe, OFFSET_KEY, tgCall, type BotSetting, type TgResult } from './notify-telegram.ts';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 type User = typeof users.$inferSelect;
@@ -58,7 +58,8 @@ function voidBindings(db: DB, now: Date) {
   const at = now.toISOString();
   for (const ch of db.select().from(notifyChannels).where(eq(notifyChannels.type, 'telegram')).all()) {
     if (!ch.config.chatId) continue;
-    db.update(notifyChannels).set({ config: {}, status: 'disabled', updatedAt: at }).where(eq(notifyChannels.id, ch.id)).run();
+    // 被作废的标记 rebind，界面说明是换了机器人；用户自己解绑时 config 为空对象
+    db.update(notifyChannels).set({ config: { rebind: 'bot-switched' }, status: 'disabled', updatedAt: at }).where(eq(notifyChannels.id, ch.id)).run();
     remindUser(db, ch.userId, 'telegram-rebind', `telegram-rebind:${ch.id}:${at}`, t.reminder.telegramRebind);
   }
   db.delete(telegramBindCodes).run();
@@ -116,7 +117,8 @@ function handleMessage(db: DB, message: TgMessage, now: Date): string | null {
   const chatId = message.chat.id;
   const fromId = message.from?.id;
   if (typeof chatId !== 'number' || typeof fromId !== 'number') return null;
-  const userId = match[1] ? consumeCode(db, match[1], now) : null;
+  if (!match[1]) return m.tgReplyNoCode;
+  const userId = consumeCode(db, match[1], now);
   const user = userId ? db.select().from(users).where(eq(users.id, userId)).get() : undefined;
   if (!user || user.status !== 'active') return m.tgReplyInvalid;
   const { username, first_name: firstName } = message.from ?? {};
@@ -142,17 +144,28 @@ function handleMessage(db: DB, message: TgMessage, now: Date): string | null {
 }
 
 export const POLL_TIMEOUT_SEC = 30;
+type Sleep = (ms: number) => Promise<void>;
+const realSleep: Sleep = (ms) => new Promise<void>((r) => setTimeout(r, ms));
+/** 遇 429 按 retry_after 等待后重试（最多 MAX_RETRIES 次）；retry_after 超过上限或别的失败直接返回 */
+async function withRetryAfter<T>(call: () => Promise<TgResult<T>>, sleep: Sleep): Promise<TgResult<T>> {
+  for (let attempt = 0; ; attempt++) {
+    const r = await call();
+    if (r.ok || r.retryAfterMs === undefined || r.retryAfterMs > MAX_RETRY_AFTER_MS || attempt >= MAX_RETRIES) return r;
+    await sleep(r.retryAfterMs);
+  }
+}
 /**
  * 长轮询一次：没配 token 返回 'idle'；请求失败返回 'error'（调用方退避）；否则逐条处理并返回 'ok'。
  * 每条先把 offset 推到 update_id + 1 再处理：进程中途退出时宁可漏处理一条，不重复处理。
  */
-export async function pollTelegramOnce(db: DB, deps: { fetchImpl?: Fetch; now: () => Date; timeoutSec?: number }): Promise<'idle' | 'ok' | 'error'> {
+export async function pollTelegramOnce(db: DB, deps: { fetchImpl?: Fetch; now: () => Date; timeoutSec?: number; sleep?: Sleep }): Promise<'idle' | 'ok' | 'error'> {
   const token = botSetting(db).token;
   if (!token) return 'idle';
   const fetchImpl = deps.fetchImpl ?? fetch;
   const timeoutSec = deps.timeoutSec ?? 0;
   const offset = getAppSetting<number>(db, OFFSET_KEY, 0);
-  const r = await tgCall<unknown[]>(fetchImpl, token, 'getUpdates', { offset, timeout: timeoutSec, allowed_updates: ['message'] }, (timeoutSec + 10) * 1000);
+  const sleep = deps.sleep ?? realSleep;
+  const r = await withRetryAfter(() => tgCall<unknown[]>(fetchImpl, token, 'getUpdates', { offset, timeout: timeoutSec, allowed_updates: ['message'] }, (timeoutSec + 10) * 1000), sleep);
   if (!r.ok) {
     logger.warn('telegram poll failed', { error: r.error });
     return 'error';
@@ -163,12 +176,14 @@ export async function pollTelegramOnce(db: DB, deps: { fetchImpl?: Fetch; now: (
     .filter((u): u is { update_id: number; message?: TgMessage } => typeof u?.update_id === 'number')
     .sort((a, b) => a.update_id - b.update_id);
   for (const u of updates) {
+    // 每条都再核对一次：处理上一条时（等回复的那段）管理员可能换了或清空了 bot，这时停下，不把旧 bot 的 update_id 写进新 bot 的 offset
+    if (botSetting(db).token !== token) break;
     if (u.update_id < getAppSetting<number>(db, OFFSET_KEY, 0)) continue;
     setAppSetting(db, OFFSET_KEY, u.update_id + 1);
     if (!u.message) continue;
     const reply = handleMessage(db, u.message, deps.now());
     if (!reply) continue;
-    const sent = await tgCall(fetchImpl, token, 'sendMessage', { chat_id: u.message.chat!.id, text: reply });
+    const sent = await withRetryAfter(() => tgCall(fetchImpl, token, 'sendMessage', { chat_id: u.message!.chat!.id, text: reply }), sleep);
     if (!sent.ok) logger.warn('telegram reply failed', { error: sent.error });
   }
   return 'ok';

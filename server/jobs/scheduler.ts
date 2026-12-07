@@ -75,7 +75,7 @@ export function createScheduler(deps: SchedulerDeps) {
     }
   }
   /** 轮询一次（测试里直接调用；timeoutSec 为 0 即短轮询） */
-  const pollTelegram = (timeoutSec = 0) => pollTelegramOnce(deps.db, { fetchImpl: deps.fetchImpl, now: deps.now, timeoutSec });
+  const pollTelegram = (timeoutSec = 0) => pollTelegramOnce(deps.db, { fetchImpl: deps.fetchImpl, now: deps.now, timeoutSec, sleep: deps.sleep });
   let timer: NodeJS.Timeout | null = null;
   let stopped = false;
   async function pollLoop() {

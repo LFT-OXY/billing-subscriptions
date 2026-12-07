@@ -31,6 +31,8 @@ const typesFor = (user: Pick<User, 'role'>) => NOTIFY_TYPES.filter((x) => user.r
 
 export const MAX_RETRIES = 3;
 export const AUTO_DISABLE_AFTER = 5;
+/** 渠道要求的等待（Telegram 429 的 retry_after）最多等这么久；更长就不等，这次按失败处理，免得拖住整轮调度 */
+export const MAX_RETRY_AFTER_MS = 60_000;
 const RETRY_DELAYS = [1000, 3000, 10_000];
 
 export interface PushMessage { title: string; body: string; group: string; url?: string }
@@ -56,7 +58,7 @@ const sendContext = (db: DB, deps: Pick<DeliverDeps, 'fetchImpl' | 'resolveHost'
 });
 /** 日志里抹掉渠道配置里的秘密（服务器地址以外的值）与 bot token */
 const redactConfig = (text: string, config: Record<string, string>, token?: string) =>
-  Object.entries({ ...config, token: token ?? '' }).reduce((acc, [k, v]) => (k === 'server' || !v ? acc : acc.split(v).join('***')), text);
+  Object.entries({ ...config, token: token ?? '' }).reduce((acc, [k, v]) => (k === 'server' || k === 'rebind' || !v ? acc : acc.split(v).join('***')), text);
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const channelType = (v: string): ChannelType => (CHANNEL_TYPES.includes(v as ChannelType) ? (v as ChannelType) : rule(m.unknownChannel, 'type'));
@@ -70,7 +72,7 @@ function view(ch: Channel, user: Pick<User, 'role'>) {
   const base = { status: ch.status, failCount: ch.failCount, types };
   return ch.type === 'bark'
     ? { ...base, keySet: !!ch.config.deviceKey, server: ch.config.server }
-    : { ...base, bound: !!ch.config.chatId, account: ch.config.chatId ? ch.config.account : null };
+    : { ...base, bound: !!ch.config.chatId, account: ch.config.chatId ? ch.config.account : null, rebind: !ch.config.chatId && !!ch.config.rebind };
 }
 
 /** telegramBot：管理员配置了 bot 时给出用户名（生成绑定链接用），没配为 null */
@@ -172,7 +174,7 @@ async function sendWithRetry(adapter: ChannelAdapter, ch: Channel, message: Push
   for (;;) {
     attempts++;
     const r = await safeSend(adapter, ch, message, ctx);
-    if (r.ok || attempts > MAX_RETRIES) return { r, attempts };
+    if (r.ok || attempts > MAX_RETRIES || (r.retryAfterMs ?? 0) > MAX_RETRY_AFTER_MS) return { r, attempts };
     await sleep(r.retryAfterMs ?? RETRY_DELAYS[attempts - 1]);
   }
 }
@@ -259,7 +261,8 @@ export function restoreChannels(db: DB, userId: string, list: unknown): Restored
     const item = x as { type?: unknown; server?: unknown; types?: unknown };
     if (!item || typeof item !== 'object' || !CHANNEL_TYPES.includes(item.type as ChannelType)) rule(t.rule.restoreInvalid);
     const type = item.type as ChannelType;
-    let config: Record<string, string> = {};
+    // Telegram 绑定不随导出迁移：新建的渠道标记「需要重新绑定」，界面据此说明原因
+    let config: Record<string, string> = { rebind: 'restored' };
     if (type === 'bark') {
       try {
         config = { server: normalizeBarkServer(item.server), deviceKey: '' };

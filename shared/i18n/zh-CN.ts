@@ -363,6 +363,7 @@ export const zhCN = {
       tgUnreachable: '连不上 Telegram 服务器，请检查服务器的网络',
       tgBadResponse: 'Telegram 的返回格式不对',
       tgReplyBound: (name: string) => `绑定成功：账单订阅账号「${name}」的提醒会推送到这里。要解绑，请到网页设置页「通知渠道」。`,
+      tgReplyNoCode: '请在网页设置页生成绑定链接后，再从链接打开这里点「开始」。',
       tgReplyInvalid: '绑定码无效或已过期，请回到网页设置页重新生成绑定链接。',
     },
     notFound: '找不到这条记录',

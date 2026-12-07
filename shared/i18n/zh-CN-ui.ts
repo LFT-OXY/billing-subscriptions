@@ -169,6 +169,7 @@ export const ui = {
     tgLinkExpires: (time: string) => `${time} 前有效，只能用一次`, tgLinkExpired: '链接已过期，请重新生成',
     tgOpenLink: '在 Telegram 中打开', tgCopyLink: '复制链接', tgCopied: '已复制绑定链接', tgWaiting: '正在等你在 Telegram 里点「开始」…',
     tgAccount: '绑定的账号', tgUnbind: '解绑',
+    tgUnboundNote: '点下面的按钮生成一次性链接，在 Telegram 里打开后点「开始」就绑定好了。',
     tgNeedBind: '管理员更换了机器人或从导出文件恢复后，需要重新绑定。提醒类型已保留。',
     tgDisabledNote: '已停用：绑定和提醒类型都保留，不会推送。',
     tgAutoDisabledNote: (n: number) => `连续 ${n} 次推送失败，已自动停用。可能是屏蔽了机器人；在 Telegram 里解除屏蔽，发一条测试消息确认后再启用。`,

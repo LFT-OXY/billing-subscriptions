@@ -366,7 +366,7 @@ const nt = t.ui.notify;
 const NOTIFY_KEY = ['notify'];
 type ChannelStatus = 'enabled' | 'disabled' | 'auto-disabled';
 interface BarkChannel { status: ChannelStatus; server: string; keySet: boolean; failCount: number; types: Record<string, boolean> }
-interface TelegramChannel { status: ChannelStatus; bound: boolean; account: string | null; failCount: number; types: Record<string, boolean> }
+interface TelegramChannel { status: ChannelStatus; bound: boolean; account: string | null; rebind: boolean; failCount: number; types: Record<string, boolean> }
 interface NotifyData { types: string[]; channels: { bark: BarkChannel | null; telegram: TelegramChannel | null }; telegramBot: { username: string } | null }
 const CHANNEL_TONE = { none: 'neutral', enabled: 'success', disabled: 'neutral', 'auto-disabled': 'warning' } as const;
 const CHANNEL_ICON = { none: undefined, enabled: 'matched', disabled: 'cancelled', 'auto-disabled': 'missed' } as const;
@@ -525,7 +525,7 @@ function TelegramCard({ bot, ch, types }: { bot: { username: string } | null; ch
       )}
       {state === 'unbound' && (
         <>
-          {ch && <p className="text-[13px] text-text-2">{nt.tgNeedBind}</p>}
+          <p className="text-[13px] text-text-2" data-telegram-unbound-note={ch?.rebind ? 'rebind' : 'plain'}>{ch?.rebind ? nt.tgNeedBind : nt.tgUnboundNote}</p>
           <div><Button size="sm" disabled={bind.isPending} onClick={() => bind.mutate(undefined)}><Send aria-hidden />{nt.tgBind}</Button></div>
         </>
       )}
@@ -554,7 +554,7 @@ function TelegramCard({ bot, ch, types }: { bot: { username: string } | null; ch
             {state === 'enabled'
               ? <Button size="sm" variant="secondary" disabled={toggle.isPending} onClick={() => toggle.mutate(false)}>{nt.disable}</Button>
               : <Button size="sm" variant="secondary" disabled={toggle.isPending} onClick={() => toggle.mutate(true)}>{nt.enable}</Button>}
-            <Button size="sm" variant="ghost" disabled={unbind.isPending} onClick={() => unbind.mutate(undefined)}>{nt.tgUnbind}</Button>
+            <Button size="sm" variant="secondary" disabled={unbind.isPending} onClick={() => unbind.mutate(undefined)}>{nt.tgUnbind}</Button>
           </div>
           <TestResult channel="telegram" pending={send.isPending} test={test} />
         </>
@@ -572,9 +572,10 @@ function TelegramAdmin() {
   const [err, setErr] = useState<string | undefined>();
   const [confirm, setConfirm] = useState(false);
   const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null);
-  // bot 变了会影响成员的通知设置，两类数据一起刷新
-  const after = () => { setToken(''); setTest(null); };
-  const save = useApiMutation((v: string) => api.put<Result>('/api/admin/telegram', { token: v }), after, { onFieldError: (_f, message) => setErr(message) });
+  const qc = useQueryClient();
+  // bot 变了会影响成员的通知设置：只刷新 Telegram 管理与通知渠道两类数据
+  const after = () => { setToken(''); setTest(null); void qc.invalidateQueries({ queryKey: NOTIFY_KEY }); };
+  const save = useApiMutation((v: string) => api.put<Result>('/api/admin/telegram', { token: v }), after, { queryKey: TG_ADMIN_KEY, onFieldError: (_f, message) => setErr(message) });
   const run = useApiMutation(
     () => { setTest(null); return api.post<Result>('/api/admin/telegram/test').then((r) => { setTest({ ok: true, message: r.message }); return null; }); },
     undefined,
