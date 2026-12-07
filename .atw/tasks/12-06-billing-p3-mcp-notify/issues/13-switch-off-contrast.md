@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** doing
 
 来源：工单 09 视觉审查（关闭态开关几乎看不见，非文字对比度不足 3:1），记在 `.atw/spec/backend/quality-guidelines.md` 规则表 Docs only 行；用户要求补完再验收。组件 `src/components/ui/switch.tsx`，使用处：`src/pages/Settings.tsx`、`src/pages/Accounts.tsx`。
 

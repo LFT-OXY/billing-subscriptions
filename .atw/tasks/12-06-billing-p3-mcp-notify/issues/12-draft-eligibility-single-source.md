@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 来源：工单 09 审查判断项（决定日志 09 审查分诊行）；用户要求补完再验收。现状：`server/services/ledger.ts` 的 `draftDigest` 手写了一遍「来源为 AI 或手动、类型为交易或订阅、blockers 为空」，与 `aiDraftProblem` 重复；工单 07 另有重复常量（前端 `AUTO_DISABLE_AFTER`、「已重试 3 次」文案与 `MAX_RETRIES`、`ui.notify.typeLabels` 与 `zhCN.notifyType` 两份 9 类标签）。
 
