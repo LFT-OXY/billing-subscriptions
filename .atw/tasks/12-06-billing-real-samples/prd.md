@@ -1,6 +1,6 @@
 # 账单订阅：真实账单样本核对
 
-> 父任务：`12-05-billing-subscriptions`。承接 P1（`12-06-billing-p1-core`）移交的 6 条解析器相关验收标准；需求原文以父任务 `prd.md`「验收标准 → P1 第一阶段 → 账单导入」为准。
+> 原父任务：`12-05-billing-subscriptions`（2026-12-07 已关闭归档，本任务独立跟踪，原文在 `.atw/tasks/archive/2026-12/12-05-billing-subscriptions/prd.md`）。承接 P1（`12-06-billing-p1-core`）移交的 6 条解析器相关验收标准；需求原文以父任务 `prd.md`「验收标准 → P1 第一阶段 → 账单导入」为准。
 
 ## Goal
 
