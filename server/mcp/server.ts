@@ -60,17 +60,16 @@ const FX_CURRENCIES = ['USD', 'JPY'] as const;
 const PARAM_ENUM = { fxCurrency: FX_CURRENCIES } as const;
 /**
  * 配合 lenient / required 与 z.looseObject：不认识的参数名（避免筛选条件被悄悄忽略）、类型不对或缺少必填的值都给出中文错误。
- * prefix 用于数组里的第几条。
  */
-function badParam(args: Record<string, unknown>, types: Record<string, keyof typeof PARAM_TYPE>, need: readonly string[] = [], prefix = (m: string) => m): CallToolResult | null {
+function badParam(args: Record<string, unknown>, types: Record<string, keyof typeof PARAM_TYPE>, need: readonly string[] = []): CallToolResult | null {
   for (const k of Object.keys(args)) {
-    if (!Object.hasOwn(types, k)) return fail(prefix(msg.mcp.unknownParam(k, Object.keys(types))));
+    if (!Object.hasOwn(types, k)) return fail(msg.mcp.unknownParam(k, Object.keys(types)));
     if (args[k] === null) {
       const values = PARAM_ENUM[types[k] as keyof typeof PARAM_ENUM];
-      return fail(prefix(values ? msg.mcp.badEnum(k, values) : msg.mcp.badParamType(k, PARAM_TYPE[types[k]])));
+      return fail(values ? msg.mcp.badEnum(k, values) : msg.mcp.badParamType(k, PARAM_TYPE[types[k]]));
     }
   }
-  for (const k of need) if (args[k] === undefined) return fail(prefix(msg.mcp.requiredParam(k, PARAM_TYPE[types[k]])));
+  for (const k of need) if (args[k] === undefined) return fail(msg.mcp.requiredParam(k, PARAM_TYPE[types[k]]));
   return null;
 }
 /** 账本服务按规则拒绝（RuleError）时转成可读错误，其余异常照常抛出 */
@@ -289,11 +288,13 @@ function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName
     const bad = badParam(args, { ...SUBMIT_META, items: 'items' }, ['idempotencyKey', 'sourceNote', 'items']);
     if (bad) return bad;
     const items = args.items as Record<string, unknown>[];
-    // 参数类型不对的条目全部报出，不只第一条
-    const itemErrors = items.map((x, i) => badParam(x, TX_ITEM_PARAMS, TX_ITEM_REQUIRED, (m) => msg.mcp.itemError(i + 1, m))).filter((r) => r !== null);
-    if (itemErrors.length) return fail(itemErrors.map((r) => (r.content[0] as { text: string }).text).join('\n'));
+    // 参数类型不对的条目交给账本服务，与类型不收等规则错误一起逐条报出，不只第一条
+    const paramErrors = items.map((x) => {
+      const r = badParam(x, TX_ITEM_PARAMS, TX_ITEM_REQUIRED);
+      return r && (r.content[0] as { text: string }).text;
+    });
     const meta: AiSubmitMeta = { idempotencyKey: args.idempotencyKey, sourceNote: args.sourceNote, tokenName };
-    return attempt(() => ledger.submitAiTransactionDrafts(meta, items).data);
+    return attempt(() => ledger.submitAiTransactionDrafts(meta, items, paramErrors).data);
   });
 
   server.registerTool('submit_subscription_draft', {

@@ -1654,13 +1654,19 @@ export class LedgerService {
     };
   }
   /** AI 提交交易草稿：一次 ≤50 条、共享一个批次；任意一条不合法则整次拒绝，错误逐条列出第几条与原因 */
-  submitAiTransactionDrafts(meta: AiSubmitMeta, items: AiTxItem[]): Result<AiSubmitResult> {
+  /** paramErrors：调用方已查出的逐条参数错误（下标对应 items），与本处的规则错误合并报出 */
+  submitAiTransactionDrafts(meta: AiSubmitMeta, items: AiTxItem[], paramErrors: readonly (string | null)[] = []): Result<AiSubmitResult> {
     if (!items.length) rule(t.rule.aiItemsEmpty, 'items');
     if (items.length > AI_SUBMIT_MAX) rule(t.rule.aiItemsTooMany(AI_SUBMIT_MAX, items.length), 'items');
     return this.aiSubmission(meta, { kind: 'transaction', items }, (batchId, cols) => {
       // 逐条校验，坏的全部报出（序号与原因），有一条不合法就整次不提交
       const bad: RuleError[] = [];
       const payloads = items.map((x, i) => {
+        const paramError = paramErrors[i];
+        if (paramError) {
+          bad.push(new RuleError(t.rule.aiItem(i + 1, paramError), 'items'));
+          return null;
+        }
         try {
           return this.aiTxPayload(x);
         } catch (err) {
@@ -2069,12 +2075,16 @@ export class LedgerService {
     return this.atomic(() => {
       const p = this.period(periodId) ?? notFound(t.rule.periodNotFound);
       if (p.state === 'skipped') this.db.update(subscriptionPeriods).set({ state: 'scheduled' }).where(eq(subscriptionPeriods.id, p.id)).run();
-      this.settle();
+      // 用户主动撤销跳过：这一期不受「重开自动记账只记今天及以后」的限制
+      this.settle(p.id);
       return { ok: true, message: t.result.done };
     });
   }
-  /** 生成各期扣费；打开自动记账的订阅，已到期、未跳过的期记一笔支出 */
-  settle() {
+  /**
+   * 生成各期扣费；打开自动记账的订阅，已到期、未跳过的期记一笔支出。
+   * 重开自动记账前已过扣费日的期不补记，unskippedPeriodId（用户刚撤销跳过的那一期）除外
+   */
+  settle(unskippedPeriodId?: string) {
     const today = this.today;
     const horizon = addDays(today, HORIZON_DAYS);
     const subs = this.db.select().from(subscriptions).where(and(eq(subscriptions.ledgerId, this.ledgerId), ne(subscriptions.status, 'cancelled'))).all();
@@ -2095,7 +2105,7 @@ export class LedgerService {
     for (const p of duePeriods) {
       const s = subMap.get(p.subscriptionId);
       const acc = s && accs.get(s.accountId);
-      if (!s?.autoPost || !acc || acc.archived || (s.autoPostFrom && p.due < s.autoPostFrom)) continue;
+      if (!s?.autoPost || !acc || acc.archived || (s.autoPostFrom && p.due < s.autoPostFrom && p.id !== unskippedPeriodId)) continue;
       const c = this.convertBetween(p.expected, p.currency, acc.currency, p.due);
       if ('missing' in c) continue; // 没汇率：这期先不记，等有汇率的那次每日处理再记
       const amount = c.value;

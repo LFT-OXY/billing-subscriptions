@@ -662,6 +662,10 @@ describe('AI 提交草稿', () => {
     expect(many).toMatch(/第 3 条.*不再记转账和余额调整/);
     expect(many).toMatch(/第 4 条.*金额/);
     expect(many).not.toMatch(/第 2 条/);
+    // 参数类型错与类型不收混在一批：两条都报出，一条不写
+    const mixed = await call([item(card.id, { kind: 'transfer' }), item(card.id, { amount: '12' })]);
+    expect(mixed).toMatch(/第 1 条.*不再记转账和余额调整/);
+    expect(mixed).toMatch(/第 2 条.*amount/);
     expect(await call([item(card.id, { toAccountId: card.id })])).toMatch(/第 1 条.*toAccountId/);
     expect(await call([item(card.id, { categoryId: 'nope' })])).toMatch(/第 1 条/);
     const old = (await a.post('/api/accounts', { name: '旧储蓄卡', type: 'debit', currency: 'CNY' })).data.data;

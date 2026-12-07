@@ -305,7 +305,6 @@ export const zhCN = {
       badOffset: 'offset 要是不小于 0 的整数',
       badParamType: (name: string, type: string) => `参数 ${name} 要是${type}`,
       requiredParam: (name: string, type: string) => `参数 ${name} 必填，要是${type}`,
-      itemError: (n: number, message: string) => `items 第 ${n} 条：${message}`,
       badEnum: (name: string, values: readonly string[]) => `参数 ${name} 只能是：${values.join('、')}`,
       scopeDenied: '这个令牌的档位不允许此操作',
       unknownParam: (name: string, known: string[]) => `不认识的参数 ${name}，${known.length ? `可用的参数：${known.join('、')}` : '这个工具不接受参数'}`,

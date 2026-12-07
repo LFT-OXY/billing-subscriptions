@@ -413,6 +413,23 @@ describe('订阅提醒清单', () => {
     expect(again.map((x) => [x.date, x.amount])).toEqual([['2026-12-05', 320000]]);
     expect(period()).toMatchObject({ state: 'paid', label: '已记账', matchedTxId: again[0].id });
   });
+  it('跳过的那一期在关掉再打开自动记账之后撤销跳过：用户主动撤销不受「只记今天及以后」限制，立刻记一笔', () => {
+    const env = createTestEnv('2026-12-05');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    const sub = L.addSubscription({ name: '房租', amount: 320000, currency: 'CNY', accountId: a.cash, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } }).data!;
+    const period = () => L.subscriptionPeriodViews(sub.id).find((p) => p.due === '2026-12-05')!;
+    L.deleteTransaction(period().matchedTxId!);
+    expect(period().state).toBe('skipped');
+    env.clock.set('2026-12-07');
+    L.updateSubscription(sub.id, { autoPost: false }, L.subscriptionDetail(sub.id)!.version);
+    L.updateSubscription(sub.id, { autoPost: true }, L.subscriptionDetail(sub.id)!.version);
+    expect(L.subscriptionDetail(sub.id)!.autoPostFrom).toBe('2026-12-07');
+    L.unskipPeriod(period().id);
+    const again = L.listTransactions({}).filter((x) => x.source === 'subscription-auto');
+    expect(again.map((x) => [x.date, x.amount])).toEqual([['2026-12-05', 320000]]);
+    expect(period()).toMatchObject({ state: 'paid', label: '已记账', matchedTxId: again[0].id });
+  });
   it('撤销自动记账（交易详情里的按钮）：删掉那一笔，这一期转为已跳过', () => {
     const env = createTestEnv('2026-12-05');
     const a = basicAccounts(env);
