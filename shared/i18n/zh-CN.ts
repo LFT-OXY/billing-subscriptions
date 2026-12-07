@@ -318,7 +318,7 @@ export const zhCN = {
       itemError: (n: number, message: string) => `items 第 ${n} 条：${message}`,
       badEnum: (name: string, values: readonly string[]) => `参数 ${name} 只能是：${values.join('、')}`,
       scopeDenied: '这个令牌的档位不允许此操作',
-      unknownParam: (name: string, known: string[]) => `不认识的参数 ${name}，可用的参数：${known.join('、')}`,
+      unknownParam: (name: string, known: string[]) => `不认识的参数 ${name}，${known.length ? `可用的参数：${known.join('、')}` : '这个工具不接受参数'}`,
     },
     notify: {
       channel: { bark: 'Bark', telegram: 'Telegram' } as Record<string, string>,

@@ -460,6 +460,46 @@ describe('/mcp 协议与工具', () => {
     expect(tools.find((x) => x.name === 'list_subscriptions')!.inputSchema.properties.includeCancelled).toMatchObject({ type: 'boolean' });
   });
 
+  it('账户、分类、商户、汇率查询工具的参数类型不对或参数名不认识时，同样返回中文可读错误', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const { token } = await newToken(a);
+    const readable = (text: string, param: string) => {
+      expect(text).toContain(param);
+      expect(text).toMatch(/[一-龥]/);
+      expect(text).not.toMatch(/Input validation|Invalid arguments|expected/i);
+    };
+    readable(await callToolError(token, 'list_accounts', { includeArchived: 'yes' }), 'includeArchived');
+    readable(await callToolError(token, 'list_accounts', { archived: true }), 'archived');
+    // 分类、商户工具没有参数：传任何参数都算不认识，值的类型不对也一样
+    readable(await callToolError(token, 'list_categories', { kind: 'expense' }), 'kind');
+    readable(await callToolError(token, 'list_categories', { parentId: 5 }), 'parentId');
+    readable(await callToolError(token, 'list_merchants', { keyword: '盒马' }), 'keyword');
+    readable(await callToolError(token, 'list_merchants', { limit: 'abc' }), 'limit');
+    readable(await callToolError(token, 'get_fx_rate', { date: 20261201, currency: 'USD' }), 'date');
+    readable(await callToolError(token, 'get_fx_rate', { date: '2026-12-01', currency: 5 }), 'currency');
+    readable(await callToolError(token, 'get_fx_rate', { date: '2026-12-01', currency: 'EUR' }), 'currency');
+    readable(await callToolError(token, 'get_fx_rate', { currency: 'USD' }), 'date');
+    readable(await callToolError(token, 'get_fx_rate', { date: '2026-12-01' }), 'currency');
+    readable(await callToolError(token, 'get_fx_rate', { date: '2026-12-01', currency: 'USD', base: 'CNY' }), 'base');
+    expect(await callToolError(token, 'get_fx_rate', { date: '2026-13-01', currency: 'USD' })).toContain('YYYY-MM-DD');
+    // 发给客户端的参数说明仍带正确类型、必填项与币种可选值，且不出现 null 默认值
+    type Schema = { properties: Record<string, { type?: string; enum?: string[]; default?: unknown }>; required?: string[] };
+    const tools = (await mcp(token, 'tools/list')).body.result.tools as { name: string; inputSchema: Schema }[];
+    const schemaOf = (name: string) => tools.find((x) => x.name === name)!.inputSchema;
+    expect(schemaOf('list_accounts').properties.includeArchived).toMatchObject({ type: 'boolean' });
+    expect('default' in schemaOf('list_accounts').properties.includeArchived).toBe(false);
+    expect(schemaOf('list_accounts').required ?? []).toEqual([]);
+    expect(schemaOf('list_categories').properties ?? {}).toEqual({});
+    expect(schemaOf('list_merchants').properties ?? {}).toEqual({});
+    const fx = schemaOf('get_fx_rate');
+    expect(fx.properties.date).toMatchObject({ type: 'string' });
+    expect(fx.properties.currency).toMatchObject({ type: 'string', enum: ['USD', 'JPY'] });
+    expect('default' in fx.properties.date).toBe(false);
+    expect('default' in fx.properties.currency).toBe(false);
+    expect([...(fx.required ?? [])].sort()).toEqual(['currency', 'date']);
+  });
+
   it('列出订阅及各期核对状态，与网页订阅详情一致；只看到令牌所属用户的订阅', async () => {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');

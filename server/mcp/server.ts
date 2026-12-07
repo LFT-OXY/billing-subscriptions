@@ -37,7 +37,7 @@ const lenient = <T extends z.ZodType>(schema: T, description: string) => schema.
 /** 必填参数：缺失或类型不对都换成 null，由 badParam 按必填给出中文错误；发给客户端的 JSON Schema 里标为 required */
 const required = <T extends z.ZodType>(schema: T, description: string) => schema.catch(null as never).meta({ description, default: undefined });
 const PARAM_TYPE = {
-  string: '字符串', date: 'YYYY-MM-DD 格式的日期字符串', number: '数字', boolean: 'true 或 false', items: '由对象组成的数组', object: '对象',
+  string: '字符串', date: 'YYYY-MM-DD 格式的日期字符串', fxCurrency: 'USD 或 JPY', number: '数字', boolean: 'true 或 false', items: '由对象组成的数组', object: '对象',
   draftIds: '由草稿 id 字符串组成的数组',
   idempotencyKey: `${IDEMPOTENCY_KEY_MIN}–${IDEMPOTENCY_KEY_MAX} 个字符的幂等键字符串`, sourceNote: `不超过 ${SOURCE_NOTE_MAX} 字符的来源说明字符串`,
 };
@@ -63,6 +63,8 @@ function attempt(fn: () => unknown): CallToolResult {
   }
 }
 const TX_PARAMS = { from: 'date', to: 'date', accountId: 'string', categoryId: 'string', merchantId: 'string', keyword: 'string', limit: 'number', offset: 'number' } as const;
+const ACCOUNT_PARAMS = { includeArchived: 'boolean' } as const;
+const FX_PARAMS = { date: 'date', currency: 'fxCurrency' } as const;
 const SUB_PARAMS = { includeCancelled: 'boolean' } as const;
 const AI_DRAFT_PARAMS = { status: 'string', batchId: 'string', limit: 'number', offset: 'number' } as const;
 const DRAFT_STATUSES = ['pending', 'confirmed', 'discarded'] as const;
@@ -98,19 +100,21 @@ const SOURCE_NOTE_DESC = `来源说明，不超过 ${SOURCE_NOTE_MAX} 字符，�
 function registerQueryTools(server: McpServer, ledger: LedgerService) {
   server.registerTool('list_accounts', {
     description: '列出账本里的账户（id、名称、类型、币种、当前余额）。余额为该账户币种的金额字符串。',
-    inputSchema: z.object({ includeArchived: z.boolean().optional().describe('是否包含已归档账户，默认不包含') }),
+    inputSchema: z.looseObject({ includeArchived: lenient(z.boolean(), '是否包含已归档账户，默认不包含') }),
     annotations: { readOnlyHint: true },
-  }, ({ includeArchived }) => json({
-    items: ledger.listAccounts({ includeArchived: !!includeArchived }).map((a) => ({
+  }, (q) => badParam(q, ACCOUNT_PARAMS) ?? json({
+    items: ledger.listAccounts({ includeArchived: !!q.includeArchived }).map((a) => ({
       id: a.id, name: a.name, type: a.type, typeLabel: a.typeLabel, currency: a.currency, balance: amount(a.balance, a.currency), archived: a.archived, last4: a.last4,
     })),
   }));
 
   server.registerTool('list_categories', {
     description: '列出两级分类：一级分类带 children（二级分类）。kind 为 expense（支出）或 income（收入）。',
-    inputSchema: z.object({}),
+    inputSchema: z.looseObject({}),
     annotations: { readOnlyHint: true },
-  }, () => {
+  }, (q) => {
+    const bad = badParam(q, {});
+    if (bad) return bad;
     const all = ledger.listCategories();
     return json({
       items: all.filter((c) => !c.parentId).map((p) => ({
@@ -121,9 +125,9 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
 
   server.registerTool('list_merchants', {
     description: '列出商户及其别名（识别账单对方名称用）、自动归类的分类。',
-    inputSchema: z.object({}),
+    inputSchema: z.looseObject({}),
     annotations: { readOnlyHint: true },
-  }, () => json({
+  }, (q) => badParam(q, {}) ?? json({
     items: ledger.listMerchants().map((m) => ({ id: m.id, name: m.name, aliases: m.aliases.map((a) => a.alias), categoryId: m.autoCategoryId, categoryLabel: m.autoCategoryLabel })),
   }));
 
@@ -205,13 +209,16 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
 
   server.registerTool('get_fx_rate', {
     description: '查某天某外币对人民币的汇率（1 单位外币 = rate 人民币）。当天没有时用之前最近一天的，rateDate 为实际取用的日期；完全没有汇率时 rate 为 null。',
-    inputSchema: z.object({
-      date: z.string().describe('日期，YYYY-MM-DD'),
-      currency: z.enum(['USD', 'JPY']).describe('外币币种'),
+    inputSchema: z.looseObject({
+      date: required(z.string(), '日期，YYYY-MM-DD'),
+      currency: required(z.enum(['USD', 'JPY']), '外币币种'),
     }),
     annotations: { readOnlyHint: true },
-  }, ({ date, currency }) => {
-    if (!isIsoDate(date)) return { isError: true, content: [{ type: 'text', text: msg.mcp.badDate }] };
+  }, (q) => {
+    const bad = badParam(q, FX_PARAMS, ['date', 'currency']);
+    if (bad) return bad;
+    const { date, currency } = q as { date: string; currency: 'USD' | 'JPY' };
+    if (!isIsoDate(date)) return fail(msg.mcp.badDate);
     const r = ledger.convertToCNY(1, currency, date);
     return json({ date, currency, rate: r.rate, rateDate: r.rateDate });
   });
