@@ -12,7 +12,7 @@
   "assignee": "autuhae",
   "createdAt": "2026-12-07",
   "completedAt": null,
-  "branch": "main",
+  "branch": "flow-and-subscriptions",
   "base_branch": "main",
   "worktree_path": null,
   "commit": null,
@@ -23,7 +23,7 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "implementation_base_sha": "25c0e0ba4048e4d2d05f10d6ab39c3cd3ccf97c3",
-    "whole_task_base_sha": "25c0e0ba4048e4d2d05f10d6ab39c3cd3ccf97c3"
+    "implementation_base_sha": "652ae7235d7aabfc34121ff385ddb5eb1d98c604",
+    "whole_task_base_sha": "652ae7235d7aabfc34121ff385ddb5eb1d98c604"
   }
 }

@@ -24,4 +24,5 @@
 | 日期、下拉、复选、单选与悬停提示用组件库（`src/components/ui/`），不用原生 `<select`、`type="date"`、`type="checkbox"`、`type="radio"` 与 JSX 元素上的 `title=`；隐藏的原生文件框除外 | test | `tests/conventions.test.ts:81`（`src/components/ui/` 除外；把 `title` 当自身属性的组件放行名单在测试里）；写法见 component-guidelines.md「控件必须用组件库」 | 12-07-flow-and-subscriptions 工单 01 | — |
 | 毛玻璃面板（对话框、底部弹层、弹层、下拉、菜单、悬停提示、轻提示、手机顶栏）一律 `glass` 同时写 `glass-pop`（95%），只有垫着渐隐底衬的桌面顶部胶囊与手机底部标签栏用 `glass` | test | `tests/conventions.test.ts`「毛玻璃面板一律用不透明一档的 glass-pop…」（盲区：按行匹配，同一行里另有元素写了 `glass-pop` 时整行放行；两条导航按 `aria-label={n.main}` 放行）；令牌见 design-system.md `--glass` / `--glass-pop` | 12-07-flow-and-subscriptions 工单 10 | — |
 | 消息目录（`shared/i18n/`）不出现旧模型的说法：余额、期初、校准、可能漏扣、无账单导入、转正、转账（「余额宝」是产品名不算；`aiKindRemoved` 是 AI 提交旧类型时的拒收原因，放行） | test | `tests/conventions.test.ts`「消息目录里没有旧模型的说法」 | 12-07-flow-and-subscriptions 工单 10 | — |
+| 统计页各卡按自己的时间范围判断空：月度收支为空时只换掉月度收支卡，分类占比与订阅成本照常挂载 | test | `e2e/flows.spec.ts:496`（来源只在今年有交易、月度切到去年，分类占比仍显示今年合计）、`:488`；写法见 design-system.md「来源筛选」 | 12-07-flow-and-subscriptions 工单 11（跨模型复查要改 1） | — |
 | 1440 与 390 视口对照视觉基线 | Docs only | 取证用 atw-ui 截图工具 `--compare`，尚未做成自动化测试 | PRD 测试决策、P1 评审复核遗留 | — |

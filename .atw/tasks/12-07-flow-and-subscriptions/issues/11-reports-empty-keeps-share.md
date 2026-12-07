@@ -2,7 +2,7 @@
 
 **What to build:** 月度收支所选时间范围内所选来源没有交易时，空状态只出现在月度收支卡里；分类占比卡照常挂载，按它自己的时间范围取数、自己判断是否为空。
 
-**Impl:** ready
+**Impl:** done
 
 **Blocked by:** None — can start immediately
 
