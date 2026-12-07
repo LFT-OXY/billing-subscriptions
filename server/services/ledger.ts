@@ -123,6 +123,8 @@ export const IDEMPOTENCY_KEY_MAX = 128;
 export const SOURCE_NOTE_MAX = 200;
 export const ATTACHMENTS_PER_DRAFT = 5;
 export const ATTACHMENT_NAME_MAX = 120;
+export const CATEGORY_NAME_MAX = 20;
+export const MERCHANT_ALIAS_MAX = 60;
 /**
  * 严格的标准 base64（不含空白）；上传时先去掉空白和 data: 前缀再校验。
  * 不用分组重复的正则：几 MB 的输入会让正则引擎栈溢出
@@ -299,25 +301,46 @@ export class LedgerService {
       .where(and(eq(categories.ledgerId, this.ledgerId), parentId ? eq(categories.parentId, parentId) : and(isNull(categories.parentId), eq(categories.kind, kind)))).get()?.m;
     return (max ?? -1) + 1;
   }
+  /** 分类名称：必填、去掉首尾空格、不超过 CATEGORY_NAME_MAX 个字 */
+  private categoryName(name: unknown) {
+    const n = (typeof name === 'string' ? name.trim() : '') || rule(t.rule.nameRequired, 'name');
+    if ([...n].length > CATEGORY_NAME_MAX) rule(t.rule.categoryNameTooLong(CATEGORY_NAME_MAX), 'name');
+    return n;
+  }
+  /**
+   * 同一层不能重名（不分大小写）：大类之间按收支类型分开比，子分类只和同一大类下的比；self 为改名、移动的分类自己。
+   * 只拦新建、改名、移动，已有的重名数据不迁移
+   */
+  private assertCategoryNameFree(name: string, parentId: string | null, kind: 'expense' | 'income', field: string, self?: string) {
+    const key = name.toLowerCase();
+    const all = this.listCategories();
+    const clash = all.some((c) => c.id !== self && c.parentId === parentId && (parentId || c.kind === kind) && c.name.toLowerCase() === key);
+    if (clash) rule(t.rule.categoryNameTaken(name, parentId ? (all.find((c) => c.id === parentId)?.name ?? '') : null, t.kind[kind]), field);
+  }
   addCategory(input: { name: string; parentId?: string | null; kind?: 'expense' | 'income' }): Result<{ id: string }> {
     return this.atomic(() => {
-      const name = input.name?.trim() || rule(t.rule.nameRequired, 'name');
+      const name = this.categoryName(input.name);
       let kind = input.kind ?? 'expense';
       if (input.parentId) {
         const p = this.listCategories().find((c) => c.id === input.parentId) ?? notFound(t.rule.categoryNotFound);
         if (p.parentId) rule(t.rule.categoryDepth, 'parentId');
+        if (input.kind && input.kind !== p.kind) rule(t.rule.categoryKindFollowsParent(p.name, t.kind[p.kind]), 'kind');
         kind = p.kind;
       }
+      this.assertCategoryNameFree(name, input.parentId ?? null, kind, 'name');
       const id = randomUUID();
       this.db.insert(categories).values({ id, ledgerId: this.ledgerId, name, parentId: input.parentId ?? null, kind, sort: this.nextSort(input.parentId ?? null, kind) }).run();
       return { ok: true, message: t.result.done, data: { id } };
     });
   }
   renameCategory(id: string, name: string): Result {
-    const n = name?.trim() || rule(t.rule.nameRequired, 'name');
-    const res = this.db.update(categories).set({ name: n }).where(and(eq(categories.id, id), eq(categories.ledgerId, this.ledgerId))).run();
-    if (!res.changes) notFound(t.rule.categoryNotFound);
-    return { ok: true, message: t.result.done };
+    return this.atomic(() => {
+      const n = this.categoryName(name);
+      const cat = this.getCategory(id) ?? notFound(t.rule.categoryNotFound);
+      this.assertCategoryNameFree(n, cat.parentId, cat.kind, 'name', cat.id);
+      this.db.update(categories).set({ name: n }).where(and(eq(categories.id, cat.id), eq(categories.ledgerId, this.ledgerId))).run();
+      return { ok: true, message: t.result.done };
+    });
   }
   /** 每个分类直接挂着的交易、订阅、规则数量（大类不含子分类的） */
   private categoryUsage() {
@@ -357,6 +380,7 @@ export class LedgerService {
       if (parent.parentId) rule(t.rule.categoryDepth, 'parentId');
       if (parent.kind !== cat.kind) rule(t.rule.categoryMoveTarget, 'parentId');
       if (parent.id !== cat.parentId) {
+        this.assertCategoryNameFree(cat.name, parent.id, parent.kind, 'parentId', cat.id);
         this.db.update(categories).set({ parentId: parent.id, sort: this.nextSort(parent.id, parent.kind) }).where(and(eq(categories.id, cat.id), eq(categories.ledgerId, this.ledgerId))).run();
       }
       return { ok: true, message: t.result.categoryMoved(cat.name, parent.name) };
@@ -489,6 +513,7 @@ export class LedgerService {
     return this.atomic(() => {
       const m = this.getMerchant(id) ?? notFound(t.rule.merchantNotFound);
       const a = (typeof alias === 'string' ? alias.trim() : '') || rule(t.rule.aliasRequired, 'alias');
+      if ([...a].length > MERCHANT_ALIAS_MAX) rule(t.rule.aliasTooLong(MERCHANT_ALIAS_MAX), 'alias');
       for (const x of this.merchantsUsingName(a)) {
         if (x.id === m.id) rule(t.rule.aliasDuplicate(a), 'alias');
         rule(t.rule.aliasTaken(a, x.name), 'alias');

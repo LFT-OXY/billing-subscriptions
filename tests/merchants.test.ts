@@ -303,3 +303,14 @@ describe('商户接口：只作用于自己的账本', () => {
     }
   });
 });
+
+describe('别名长度（工单 12-07-flow-and-subscriptions #09）', () => {
+  it('别名最多 60 个字，超出被拒、什么都不加', () => {
+    const { L, spend, merchant, rejection } = setup();
+    spend('盒马', '2026-12-01');
+    const m = merchant('盒马')!;
+    expect(rejection(() => L.addMerchantAlias(m.id, '名'.repeat(61)))).toEqual({ status: 422, message: '别名最多 60 个字', field: 'alias' });
+    expect(merchant('盒马')!.aliases).toEqual([]);
+    expect(L.addMerchantAlias(m.id, '名'.repeat(60)).ok).toBe(true);
+  });
+});

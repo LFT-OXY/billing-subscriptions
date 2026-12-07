@@ -377,7 +377,7 @@ describe('/mcp 协议与工具', () => {
     const b = await userVia(admin, 'bob');
     const cash = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
     const card = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY' })).data.data;
-    const food = (await a.post('/api/categories', { name: '餐饮', kind: 'expense' })).data.data;
+    const food = (await a.post('/api/categories', { name: '吃喝', kind: 'expense' })).data.data;
     const coffee = (await a.post('/api/categories', { name: '咖啡', parentId: food.id })).data.data;
     const add = async (x: Record<string, unknown>) => (await a.post('/api/transactions', { kind: 'expense', ...x })).data.data;
     const t1 = await add({ amount: 3200, accountId: cash.id, merchantName: '星巴克', categoryId: coffee.id, date: '2026-11-03', note: '拿铁' });
@@ -1663,6 +1663,46 @@ describe('AI 管理分类与商户', () => {
     expect(await callTool(token, 'create_category', { idempotencyKey: rk, name: '旅行', kind: 'expense' })).toMatchObject({ name: '旅行' });
     // 键长度不合法
     expect(await callToolError(token, 'create_category', { idempotencyKey: 'short', name: '旅行', kind: 'expense' })).toContain('幂等键');
+  });
+
+  it('重名、子分类给了相反的收支类型、名称或别名过长时拒绝并给原因，与网页规则一致', async () => {
+    const { a, hema, token } = await setup();
+    const pets = await callTool(token, 'create_category', { idempotencyKey: key(), name: '宠物', kind: 'expense' });
+    const home = await callTool(token, 'create_category', { idempotencyKey: key(), name: '居家', kind: 'expense' });
+    const food = await callTool(token, 'create_category', { idempotencyKey: key(), name: '猫粮', parentId: pets.id });
+    const other = await callTool(token, 'create_category', { idempotencyKey: key(), name: '猫粮', parentId: home.id });
+    const before = await categories(a);
+    expect(await callToolError(token, 'create_category', { idempotencyKey: key(), name: '宠物', kind: 'expense' })).toBe('已经有叫「宠物」的支出大类');
+    expect(await callToolError(token, 'create_category', { idempotencyKey: key(), name: '猫粮', parentId: pets.id })).toBe('「宠物」下已经有叫「猫粮」的子分类');
+    expect(await callToolError(token, 'rename_category', { idempotencyKey: key(), categoryId: home.id, name: '宠物' })).toBe('已经有叫「宠物」的支出大类');
+    expect(await callToolError(token, 'move_category', { idempotencyKey: key(), categoryId: other.id, parentId: pets.id })).toBe('「宠物」下已经有叫「猫粮」的子分类');
+    expect(await callToolError(token, 'create_category', { idempotencyKey: key(), name: '奖金', parentId: pets.id, kind: 'income' })).toBe('子分类的收支类型跟随大类「宠物」（支出），kind 不用填或填成一样的');
+    expect(await callToolError(token, 'create_category', { idempotencyKey: key(), name: '长'.repeat(21), kind: 'expense' })).toBe('分类名称最多 20 个字');
+    expect(await callToolError(token, 'rename_category', { idempotencyKey: key(), categoryId: food.id, name: '长'.repeat(21) })).toBe('分类名称最多 20 个字');
+    expect(await categories(a)).toEqual(before);
+    expect(await callToolError(token, 'add_merchant_alias', { idempotencyKey: key(), merchantId: hema.id, alias: '名'.repeat(61) })).toBe('别名最多 60 个字');
+    expect((await callTool(token, 'list_merchants')).items.find((x: { id: string }) => x.id === hema.id).aliases).toEqual([]);
+  });
+
+  it('从导出恢复后清空分类与商户工具的幂等记录：同一个键重新执行，不返回恢复前的旧 id', async () => {
+    const { a, token } = await setup();
+    const k = key();
+    const first = await callTool(token, 'create_category', { idempotencyKey: k, name: '宠物', kind: 'expense' });
+    const dump = (await a.get('/api/export/json')).data;
+    const admin = new Client();
+    expect((await admin.post('/api/auth/login', { username: 'admin', password: 'admin password 123' })).status).toBe(200);
+    const b = await userVia(admin, 'bob');
+    const me = (await b.get('/api/me')).data.user;
+    const ledgerId = deps.db.select().from(ledgers).where(eq(ledgers.ownerUserId, me.id)).get()!.id;
+    // 先在 bob 的账本里用同一个键做一次，再恢复：恢复会换新全部分类 id，旧记录随之清空
+    const { token: bt } = await newToken(b, 'bob', 'submit');
+    expect(await callTool(bt, 'create_category', { idempotencyKey: k, name: '宠物', kind: 'expense' })).toMatchObject({ name: '宠物' });
+    expect((await b.post('/api/export/restore', dump)).status).toBe(200);
+    expect(deps.db.$client.prepare('select count(*) as n from ai_catalog_ops where ledger_id = ?').get(ledgerId)).toEqual({ n: 0 });
+    const { token: bt2 } = await newToken(b, 'bob2', 'submit');
+    const again = await callTool(bt2, 'create_category', { idempotencyKey: k, name: '旅行', kind: 'expense' });
+    expect(again.id).not.toBe(first.id);
+    expect((await categories(b)).some((c) => c.id === again.id)).toBe(true);
   });
 
   it('幂等键按账本隔离：别的用户用同一个键互不影响', async () => {

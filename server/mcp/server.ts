@@ -8,7 +8,7 @@ import type { DB } from '../db/index.ts';
 import { logger } from '../logger.ts';
 import { findApiToken, touchApiToken, type ApiTokenInfo } from '../services/api-tokens.ts';
 import { RuleError } from '../services/errors.ts';
-import { AI_CONFIRM_MAX, AI_SUBMIT_MAX, ATTACHMENT_NAME_MAX, ATTACHMENTS_PER_DRAFT, IDEMPOTENCY_KEY_MAX, IDEMPOTENCY_KEY_MIN, SOURCE_NOTE_MAX, type AiProposal, type AiSubmitMeta, type LedgerService } from '../services/ledger.ts';
+import { AI_CONFIRM_MAX, AI_SUBMIT_MAX, ATTACHMENT_NAME_MAX, ATTACHMENTS_PER_DRAFT, CATEGORY_NAME_MAX, IDEMPOTENCY_KEY_MAX, IDEMPOTENCY_KEY_MIN, MERCHANT_ALIAS_MAX, SOURCE_NOTE_MAX, type AiProposal, type AiSubmitMeta, type LedgerService } from '../services/ledger.ts';
 import { msg } from '../services/messages.ts';
 
 export const MCP_RATE_PER_MINUTE = 60;
@@ -414,10 +414,10 @@ function registerCatalogTools(server: McpServer, ledger: LedgerService) {
 
   server.registerTool('create_category', {
     description: '直接新建分类（不进草稿箱，立即生效）：不给 parentId 时新建一级分类，kind 为 expense（支出，默认）或 income（收入）；'
-      + '给 parentId（一级分类 id，list_categories）时新建其下的二级分类，收支类型跟随一级分类（kind 不用填）。最多两级。返回新分类。',
+      + '给 parentId（一级分类 id，list_categories）时新建其下的二级分类，收支类型跟随一级分类（kind 不用填，填了要与一级一致）。最多两级；同一层不能重名（不分大小写）。返回新分类。',
     inputSchema: toolArgs({
       idempotencyKey: required(z.string(), CATALOG_KEY_DESC),
-      name: required(z.string(), '分类名称'),
+      name: required(z.string(), `分类名称，最多 ${CATEGORY_NAME_MAX} 个字`),
       kind: lenient(z.string(), '一级分类的收支类型：expense 支出或 income 收入，默认 expense'),
       parentId: lenient(z.string(), '上级（一级）分类 id；不填则新建一级分类'),
     }),
@@ -431,7 +431,7 @@ function registerCatalogTools(server: McpServer, ledger: LedgerService) {
     inputSchema: toolArgs({
       idempotencyKey: required(z.string(), CATALOG_KEY_DESC),
       categoryId: required(z.string(), '分类 id（list_categories）'),
-      name: required(z.string(), '新名称'),
+      name: required(z.string(), `新名称，最多 ${CATEGORY_NAME_MAX} 个字，不能与同一层的其他分类重名`),
     }),
   }, (args, ctx) => run('rename_category', args, ctx, RENAME_CATEGORY_PARAMS, ['idempotencyKey', 'categoryId', 'name'], () => {
     ledger.renameCategory(args.categoryId, args.name);
@@ -469,7 +469,7 @@ function registerCatalogTools(server: McpServer, ledger: LedgerService) {
     inputSchema: toolArgs({
       idempotencyKey: required(z.string(), CATALOG_KEY_DESC),
       merchantId: required(z.string(), '商户 id（list_merchants）'),
-      alias: required(z.string(), '别名'),
+      alias: required(z.string(), `别名，最多 ${MERCHANT_ALIAS_MAX} 个字`),
     }),
   }, (args, ctx) => run('add_merchant_alias', args, ctx, MERCHANT_ALIAS_PARAMS, ['idempotencyKey', 'merchantId', 'alias'], () => {
     ledger.addMerchantAlias(args.merchantId, args.alias);

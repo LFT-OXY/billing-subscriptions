@@ -20,7 +20,7 @@ function setup() {
     try {
       fn();
     } catch (e) {
-      if (e instanceof RuleError) return { status: e.status, message: e.message };
+      if (e instanceof RuleError) return { status: e.status, message: e.message, field: e.field };
       throw e;
     }
     return null;
@@ -97,6 +97,51 @@ describe('移动子分类：只能移到同收支类型的大类', () => {
     expect(rejection(() => L.moveCategory(id('food-coffee'), id('transport-taxi')))?.status).toBe(422);
     expect(rejection(() => L.moveCategory(id('food-coffee'), id('income')))?.status).toBe(422);
     expect([parentOf('insurance'), parentOf('food-coffee')]).toEqual([null, id('food')]);
+  });
+});
+
+describe('分类重名与名称长度：新建、改名、移动时同一层不能重名（工单 12-07-flow-and-subscriptions #09）', () => {
+  it('新建大类与同收支类型的大类重名被拒（不分大小写、去掉首尾空格），与收入大类或子分类同名可以', () => {
+    const { L, names, rejection } = setup();
+    expect(rejection(() => L.addCategory({ name: ' 餐饮 ', kind: 'expense' }))).toEqual({ status: 422, message: '已经有叫「餐饮」的支出大类', field: 'name' });
+    L.addCategory({ name: 'Apple', kind: 'expense' });
+    expect(rejection(() => L.addCategory({ name: 'apple', kind: 'expense' }))?.message).toBe('已经有叫「apple」的支出大类');
+    expect(L.addCategory({ name: '餐饮', kind: 'income' }).ok).toBe(true);
+    expect(L.addCategory({ name: '外卖', kind: 'expense' }).ok).toBe(true);
+    expect(names(null).filter((n) => n === '餐饮')).toEqual(['餐饮']);
+  });
+  it('新建子分类与同一大类下的子分类重名被拒，别的大类下同名可以', () => {
+    const { L, id, names, rejection } = setup();
+    expect(rejection(() => L.addCategory({ name: '外卖', parentId: id('food') }))).toEqual({ status: 422, message: '「餐饮」下已经有叫「外卖」的子分类', field: 'name' });
+    expect(names(id('food'))).toEqual(['外卖', '咖啡茶饮', '买菜', '正餐']);
+    expect(L.addCategory({ name: '外卖', parentId: id('shopping') }).ok).toBe(true);
+  });
+  it('改名与同层其他分类重名被拒，分类不变；改成自己原来的名字照常', () => {
+    const { L, id, rejection } = setup();
+    expect(rejection(() => L.renameCategory(id('food-coffee'), '正餐'))).toEqual({ status: 422, message: '「餐饮」下已经有叫「正餐」的子分类', field: 'name' });
+    expect(rejection(() => L.renameCategory(id('transport'), '餐饮'))).toEqual({ status: 422, message: '已经有叫「餐饮」的支出大类', field: 'name' });
+    expect(L.listCategories().find((c) => c.id === id('food-coffee'))?.name).toBe('咖啡茶饮');
+    expect(L.renameCategory(id('food-coffee'), '咖啡茶饮').ok).toBe(true);
+    expect(L.renameCategory(id('transport'), '收入').ok).toBe(true);
+  });
+  it('移动子分类时目标大类下已有同名子分类被拒，分类留在原处', () => {
+    const { L, id, rejection } = setup();
+    const extra = L.addCategory({ name: '打车', parentId: id('food') }).data!.id;
+    expect(rejection(() => L.moveCategory(extra, id('transport')))).toEqual({ status: 422, message: '「交通」下已经有叫「打车」的子分类', field: 'parentId' });
+    expect(L.listCategories().find((c) => c.id === extra)?.parentId).toBe(id('food'));
+  });
+  it('新建子分类时给了与大类相反的收支类型被拒；给一样的或不给照常', () => {
+    const { L, id, rejection } = setup();
+    expect(rejection(() => L.addCategory({ name: '奖金', parentId: id('food'), kind: 'income' }))).toEqual({ status: 422, message: '子分类的收支类型跟随大类「餐饮」（支出），kind 不用填或填成一样的', field: 'kind' });
+    expect(L.addCategory({ name: '烘焙', parentId: id('food'), kind: 'expense' }).ok).toBe(true);
+    expect(L.addCategory({ name: '奖金', parentId: id('income') }).ok).toBe(true);
+  });
+  it('分类名称最多 20 个字，新建与改名超出被拒', () => {
+    const { L, id, rejection } = setup();
+    const long = '长'.repeat(21);
+    expect(rejection(() => L.addCategory({ name: long, kind: 'expense' }))).toEqual({ status: 422, message: '分类名称最多 20 个字', field: 'name' });
+    expect(rejection(() => L.renameCategory(id('food'), long))?.message).toBe('分类名称最多 20 个字');
+    expect(L.addCategory({ name: '长'.repeat(20), kind: 'expense' }).ok).toBe(true);
   });
 });
 
@@ -291,6 +336,14 @@ describe('分类接口：只作用于自己的账本', () => {
       expect((await a.post(`/api/categories/${coffee.id}/move`, { parentId: transport.id })).status).toBe(200);
       expect(((await a.get('/api/categories')).data.items as typeof cats).find((c) => c.id === coffee.id)!.parentId).toBe(transport.id);
       expect((await a.post('/api/categories/reorder', { ids: 'x' })).status).toBe(422);
+      // 重名：接口返回 422，原因与字段供表单显示
+      const dup = await a.post('/api/categories', { name: '交通', kind: 'expense' });
+      expect(dup.status).toBe(422);
+      expect(dup.data.error).toMatchObject({ message: '已经有叫「交通」的支出大类', field: 'name' });
+      const taxi = cats.find((c) => c.name === '打车')!;
+      const renamed = await a.put(`/api/categories/${taxi.id}`, { name: '地铁公交' });
+      expect(renamed.status).toBe(422);
+      expect(renamed.data.error).toMatchObject({ message: '「交通」下已经有叫「地铁公交」的子分类', field: 'name' });
     } finally {
       rmSync(s.dir, { recursive: true, force: true });
     }
