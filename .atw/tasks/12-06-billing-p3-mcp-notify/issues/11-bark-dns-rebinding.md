@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 来源：工单 07 修复后的剩余风险（决定日志 2026-12-07T12:53:08）；用户要求补完再验收。现状：`server/services/notify-bark.ts` 保存时与发送前各解析一次并拒绝内网地址，但随后 `fetch` 连接时会再解析一次主机名，TTL 很短的 DNS 重绑定可在两次解析之间把地址换成内网。
 
