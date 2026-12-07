@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { deflateSync } from 'node:zlib';
 import iconv from 'iconv-lite';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 test.describe.configure({ mode: 'serial' });
 const ADMIN = { username: 'admin', password: 'admin password 123' };
@@ -1376,28 +1376,35 @@ test('设置：配置 Bark（假服务器）并发送测试消息，成功与失
     await expect(calibrate).toBeChecked();
     await card.locator('[data-bark-types] label').filter({ hasText: '余额校准' }).click();
     await expect(calibrate).not.toBeChecked();
-    // 关闭态轨道与所在卡片底的非文字对比度 ≥3:1，浅色、深色各量一次（取实际计算色，半透明色先在画布上叠到底色上再算）
-    const offContrast = (dark: boolean) => calibrate.evaluate((el, d) => {
+    // 关闭态轨道与所在背景的非文字对比度 ≥3:1，浅色、深色各量一次：取实际计算色，从根到开关逐层把底色按
+    // 「自身及祖先 opacity 之积」叠到画布上（祖先降透明度会算进去），有无轨道两次合成色相比
+    // 先等过渡动画结束再量，免得量到降透明度之前的中间帧
+    const offContrast = (sw: Locator, dark: boolean) => sw.evaluate(async (el, d) => {
       document.documentElement.classList.toggle('dark', d);
-      let bg = el.parentElement;
-      while (bg && getComputedStyle(bg).backgroundColor === 'rgba(0, 0, 0, 0)') bg = bg.parentElement;
+      await Promise.all(document.getAnimations().map((x) => x.finished.catch(() => undefined)));
+      const chain: Element[] = [];
+      for (let n: Element | null = el; n; n = n.parentElement) chain.unshift(n);
       const ctx = document.createElement('canvas').getContext('2d')!;
-      const pixel = (...fills: string[]) => {
-        ctx.clearRect(0, 0, 1, 1);
-        for (const f of fills) { ctx.fillStyle = f; ctx.fillRect(0, 0, 1, 1); }
+      const pixel = (upto: number) => {
+        ctx.globalAlpha = 1; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 1, 1);
+        let o = 1;
+        for (const n of chain.slice(0, upto)) {
+          const cs = getComputedStyle(n);
+          o *= Number(cs.opacity);
+          ctx.globalAlpha = o; ctx.fillStyle = cs.backgroundColor; ctx.fillRect(0, 0, 1, 1);
+        }
         return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)];
       };
       const lum = (c: number[]) => {
         const [r, g, b] = c.map((v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
         return 0.2126 * r + 0.7152 * g + 0.0722 * b;
       };
-      const back = getComputedStyle(bg!).backgroundColor;
-      const [a, b] = [lum(pixel(back, getComputedStyle(el).backgroundColor)), lum(pixel(back))];
+      const [a, b] = [lum(pixel(chain.length)), lum(pixel(chain.length - 1))];
       return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     }, dark);
-    await expect.poll(() => offContrast(false)).toBeGreaterThanOrEqual(3);
-    await expect.poll(() => offContrast(true)).toBeGreaterThanOrEqual(3);
-    await offContrast(false);
+    expect(await offContrast(calibrate, false)).toBeGreaterThanOrEqual(3);
+    expect(await offContrast(calibrate, true)).toBeGreaterThanOrEqual(3);
+    await offContrast(calibrate, false);
     expect(((await (await page.request.get('/api/notify')).json()).channels.bark.types as Record<string, boolean>).calibrate).toBe(false);
     await expect(card.getByRole('switch', { name: '备份失败（仅管理员）' })).toBeVisible();
 
@@ -1405,6 +1412,10 @@ test('设置：配置 Bark（假服务器）并发送测试消息，成功与失
     await expect(card.locator('[data-bark="disabled"]')).toContainText('配置和提醒类型都保留');
     await expect(card.locator('[data-bark-types]')).toContainText('渠道已停用，以下设置暂不生效');
     await expect(card.locator('[data-bark-types][data-inactive]')).toHaveCount(1);
+    // 渠道停用时开关仍可改，关闭态边界照样清楚（只淡化文字，不淡化开关）
+    expect(await offContrast(calibrate, false)).toBeGreaterThanOrEqual(3);
+    expect(await offContrast(calibrate, true)).toBeGreaterThanOrEqual(3);
+    await offContrast(calibrate, false);
     await card.getByRole('button', { name: '启用' }).click();
     await expect(card.locator('[data-bark="enabled"]')).toBeVisible();
 

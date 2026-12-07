@@ -479,11 +479,11 @@ function ChannelTypes({ channel, types, value, active }: { channel: Channel; typ
     <fieldset className="grid gap-1" {...{ [`data-${channel}-types`]: '' }} data-inactive={active ? undefined : ''}>
       <legend className="text-[15px] font-medium">{nt.types}</legend>
       <p className="mb-1 text-[13px] text-text-2">{active ? nt.typesLead : nt.typesInactive}</p>
-      {/* 渠道停用时开关仍可改，整体降一档，免得看上去像在生效；65% 下正文对比度仍 ≥4.5:1 */}
-      <div className={`grid gap-x-6 transition-opacity duration-150 sm:grid-cols-2 ${active ? '' : 'opacity-[.65]'}`}>
+      {/* 渠道停用时开关仍可改，文字标签降一档，免得看上去像在生效；65% 下正文对比度仍 ≥4.5:1。开关本身不降，关闭态轨道要保持 ≥3:1 */}
+      <div className="grid gap-x-6 sm:grid-cols-2">
         {types.map((k) => (
           <label key={k} className="flex min-h-11 cursor-pointer items-center justify-between gap-3 border-t border-sep py-1.5 text-[15px] first:border-t-0 sm:[&:nth-child(2)]:border-t-0">
-            <span className="min-w-0">{nt.typeLabels[k]}</span>
+            <span className={`min-w-0 transition-opacity duration-150 ${active ? '' : 'opacity-[.65]'}`}>{nt.typeLabels[k]}</span>
             <Switch checked={value[k] !== false} disabled={setType.isPending} onCheckedChange={(v) => setType.mutate({ [k]: v })} aria-label={nt.typeLabels[k]} />
           </label>
         ))}
@@ -564,14 +564,14 @@ function TelegramCard({ bot, ch, types }: { bot: { username: string } | null; ch
   );
 }
 
-/** 每日草稿汇总：开关与发送时间（用户时区）；只在已绑定时出现。渠道停用时仍可改，整体降一档并说明暂不发送（同 ChannelTypes） */
+/** 每日草稿汇总：开关与发送时间（用户时区）；只在已绑定时出现。渠道停用时仍可改，开关以外的部分降一档并说明暂不发送（同 ChannelTypes） */
 function DigestSettings({ digest, active }: { digest: { enabled: boolean; time: string }; active: boolean }) {
   const [time, setTime] = useState(digest.time);
   const [saved, setSaved] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const save = useApiMutation((x: { enabled?: boolean; time?: string }) => api.put<Result>('/api/notify/telegram/digest', x), undefined, { queryKey: NOTIFY_KEY, onFieldError: (_f, message) => setErr(message) });
   const dirty = time !== digest.time;
-  // 65% 下正文对比度仍 ≥4.5:1（与 ChannelTypes 相同）
+  // 65% 下正文对比度仍 ≥4.5:1（与 ChannelTypes 相同）；开关不套 dim，关闭态轨道要保持 ≥3:1
   const dim = `transition-opacity duration-150 ${active ? '' : 'opacity-[.65]'}`;
   return (
     <div className="grid gap-3 border-t border-sep pt-4" data-telegram-digest={digest.enabled ? 'on' : 'off'} data-inactive={active ? undefined : ''}>
@@ -580,7 +580,7 @@ function DigestSettings({ digest, active }: { digest: { enabled: boolean; time: 
           <span className="block text-[15px] font-medium">{nt.digestTitle}</span>
           <span className="block text-[13px] text-text-2" data-telegram-digest-note={active ? undefined : 'inactive'}>{active ? nt.digestLead : nt.digestInactive}</span>
         </span>
-        <Switch className={dim} checked={digest.enabled} disabled={save.isPending} onCheckedChange={(v) => save.mutate({ enabled: v })} aria-label={nt.digestTitle} />
+        <Switch checked={digest.enabled} disabled={save.isPending} onCheckedChange={(v) => save.mutate({ enabled: v })} aria-label={nt.digestTitle} />
       </label>
       <div className={dim}>
         {digest.enabled ? (
