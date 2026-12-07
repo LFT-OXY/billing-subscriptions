@@ -13,7 +13,7 @@ export const ui = {
   controls: {
     datePlaceholder: '年-月-日', pickDate: '打开日历', clearDate: '清除日期', prevMonth: '上个月', nextMonth: '下个月',
     rangePlaceholder: '选择日期范围', rangeSep: ' – ',
-    allSources: '全部来源', selectedN: (n: number) => `已选 ${n} 个`, searchSources: '搜索来源', noSourceMatch: '没有匹配的来源',
+    allSources: '全部来源', selectedN: (n: number) => `已选 ${n} 个`, searchSources: '搜索来源', noSourceMatch: '没有匹配的来源', clearSources: '清空来源', labelled: (label: string, value: string) => `${label}：${value}`,
     removeTag: (label: string) => `去掉条件：${label}`, clearAll: '全部清除', tail: (last4: string) => `··${last4}`,
   },
   auth: {

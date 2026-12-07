@@ -73,7 +73,7 @@ export type SourceGroup = { label: string; items: { id: string; name: string; la
 
 /**
  * 来源分组勾选列表：收起时是一行摘要（全部来源 / 名称 / 已选 N 个）；展开后按类型分组、可多选、显示卡号后四位，
- * 超过 6 项出现搜索框，列表限高 288px 内部滚动。value 为空表示不限来源。
+ * 超过 6 项出现搜索框，列表限高 288px 内部滚动；有已选来源时列表下方出现「清空来源」。value 为空表示不限来源。
  */
 export function SourcePicker({ groups, value, onChange, label, defaultOpen = false }: { groups: SourceGroup[]; value: string[]; onChange: (ids: string[]) => void; label: string; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -87,7 +87,7 @@ export function SourcePicker({ groups, value, onChange, label, defaultOpen = fal
   const toggle = (id: string) => onChange(value.includes(id) ? value.filter((v) => v !== id) : [...value, id]);
   return (
     <div className="grid gap-2">
-      <button type="button" aria-expanded={open} aria-label={`${label}：${summary}`} onClick={() => setOpen(!open)}
+      <button type="button" aria-expanded={open} aria-label={c.labelled(label, summary)} onClick={() => setOpen(!open)}
         className="flex h-11 w-full items-center justify-between gap-2 rounded-ctl border border-input bg-card px-3 text-left text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40">
         <span className={cn('min-w-0 truncate', !value.length && 'text-text-2')}>{summary}</span>
         <ChevronDown className={cn('size-4 shrink-0 text-text-2 transition-transform duration-150', open && 'rotate-180')} aria-hidden />
@@ -120,6 +120,9 @@ export function SourcePicker({ groups, value, onChange, label, defaultOpen = fal
             ))}
             {!shown.length && <p className="px-2.5 py-2 text-[14px] text-text-2">{c.noSourceMatch}</p>}
           </div>
+          {value.length > 0 && (
+            <button type="button" onClick={() => onChange([])} className="mt-1 px-2.5 py-1 text-[14px] font-medium text-accent-text hover:underline">{c.clearSources}</button>
+          )}
         </div>
       )}
     </div>

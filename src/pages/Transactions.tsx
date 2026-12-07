@@ -192,7 +192,7 @@ function DateButton({ from, to, onChange }: { from: string; to: string; onChange
   const label = preset ? x.presets[preset] : `${from || x.openEnd}${x.rangeSep}${to || x.openEnd}`;
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger aria-label={`${x.dateRange}：${label}`} className={cn(buttonVariants({ variant: 'secondary' }), 'h-11 min-w-0 justify-center md:w-auto')}>
+      <PopoverTrigger aria-label={x.tag(x.dateRange, label)} className={cn(buttonVariants({ variant: 'secondary' }), 'h-11 min-w-0 justify-center md:w-auto')}>
         <CalendarDays aria-hidden />
         <span className="num truncate">{label}</span>
         <ChevronDown className="size-4 shrink-0 text-text-2" aria-hidden />
@@ -226,17 +226,19 @@ function FilterPanel({ count, onClear, children }: { count: number; onClear: () 
   const triggerClass = cn(buttonVariants({ variant: count ? 'default' : 'secondary' }), 'h-11 min-w-0 justify-center');
   const label = count ? x.filterCount(count) : x.filter;
   const footer = (
-    <div className="flex items-center justify-between border-t border-sep pt-3">
+    <div className="flex shrink-0 items-center justify-between border-t border-sep pt-3">
       <Button variant="ghost" onClick={onClear}>{x.clearFilters}</Button>
       <Button onClick={() => setOpen(false)}>{t.ui.common.done}</Button>
     </div>
   );
+  // 条件区单独滚动，底部「清除条件」「完成」始终在面板里看得到（来源多时出现搜索框，内容会变长）
+  const body = <div className="-mx-1 grid min-h-0 flex-1 gap-4 overflow-y-auto px-1 pb-1">{children}</div>;
   if (desktop) {
     return (
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger aria-label={label} className={triggerClass}>{trigger}</PopoverTrigger>
-        <PopoverContent align="end" className="glass-pop max-h-[calc(100dvh-120px)] w-[380px] gap-4 overflow-y-auto p-4">
-          {children}
+        <PopoverContent align="end" className="glass-pop max-h-[calc(100dvh-120px)] w-[380px] gap-4 overflow-hidden p-4">
+          {body}
           {footer}
         </PopoverContent>
       </Popover>
@@ -246,9 +248,9 @@ function FilterPanel({ count, onClear, children }: { count: number; onClear: () 
     <>
       <button type="button" aria-label={label} aria-haspopup="dialog" className={triggerClass} onClick={() => setOpen(true)}>{trigger}</button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
-          <DialogTitle className="pr-10 text-[19px] font-semibold">{x.filter}</DialogTitle>
-          {children}
+        <DialogContent className="flex flex-col overflow-hidden">
+          <DialogTitle className="shrink-0 pr-10 text-[19px] font-semibold">{x.filter}</DialogTitle>
+          {body}
           {footer}
         </DialogContent>
       </Dialog>

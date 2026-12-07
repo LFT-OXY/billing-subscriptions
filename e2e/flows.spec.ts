@@ -1150,7 +1150,7 @@ test('交易：编辑弹窗打开期间分类被迁移删除，只改备注保�
   await expect(dialog).toBeHidden();
 });
 
-test('交易筛选：顶部只有搜索、日期与「筛选」；面板里勾两个来源、选类型，条件成可删标签写进地址，刷新保留，点 × 只去掉一条，「全部清除」去掉全部', async ({ page }) => {
+test('交易筛选：顶部只有搜索、日期与「筛选」；面板里勾两个来源、选类型，条件成可删标签写进地址，刷新保留，点 × 只去掉一条，「全部清除」去掉面板条件、保留日期与搜索词', async ({ page }) => {
   await login(page);
   const acc = async (name: string, type: string, last4?: string) => (await (await page.request.post('/api/accounts', { data: { name, type, currency: 'CNY', last4 } })).json()).data.id as string;
   const [card, debit, cash] = [await acc('筛选信用卡', 'credit', '0123'), await acc('筛选储蓄卡', 'debit', '4567'), await acc('筛选现金', 'cash')];
@@ -1169,6 +1169,8 @@ test('交易筛选：顶部只有搜索、日期与「筛选」；面板里勾�
   const list = page.getByRole('group', { name: '来源' });
   await list.getByRole('checkbox', { name: /筛选信用卡/ }).click();
   await list.getByRole('checkbox', { name: /筛选储蓄卡/ }).click();
+  // 已选来源时列表下方有「清空来源」
+  await expect(page.getByRole('button', { name: '清空来源' })).toBeVisible();
   await page.getByRole('group', { name: '类型' }).getByRole('button', { name: '支出' }).click();
   await page.getByRole('button', { name: '完成' }).click();
 
@@ -1198,13 +1200,21 @@ test('交易筛选：顶部只有搜索、日期与「筛选」；面板里勾�
   await expect(page.getByRole('button', { name: /^筛选返现/ })).toHaveCount(0);
   expect(new URL(page.url()).searchParams.getAll('accountId')).toEqual([]);
 
-  // 日期选「本月」写进地址；「全部清除」去掉全部标签
+  // 日期选「本月」、搜索「筛选」都写进地址；「全部清除」只去掉面板条件的标签，日期与搜索词保留
   await page.getByRole('button', { name: /^日期范围：/ }).click();
   await page.getByRole('radio', { name: '本月' }).click();
   await expect(page.getByRole('button', { name: /^日期范围：本月/ })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('from')).toBe(`${today.slice(0, 7)}-01`);
+  await page.getByLabel('关键词').fill('筛选');
+  await page.getByLabel('关键词').press('Enter');
+  await expect(page).toHaveURL(/keyword=/);
   await page.getByRole('button', { name: '全部清除' }).click();
   await expect(tags).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^日期范围：本月/ })).toBeVisible();
+  await expect(page.getByLabel('关键词')).toHaveValue('筛选');
+  expect(new URL(page.url()).searchParams.get('from')).toBe(`${today.slice(0, 7)}-01`);
+  expect(new URL(page.url()).searchParams.get('keyword')).toBe('筛选');
+  expect(new URL(page.url()).searchParams.getAll('kind')).toEqual([]);
   await expect(page.getByRole('button', { name: /^筛选返现/ })).toBeVisible();
   await expect(page.getByRole('button', { name: '筛选', exact: true })).toBeVisible();
 });
