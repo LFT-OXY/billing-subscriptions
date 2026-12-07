@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 来源：验收时工单 08 的 UI 验收行「管理区 / Telegram 机器人 … 测试中 … / 1280 与 390」缺 390 截图，未勾选；用户要求补完再验收。截图服务与脚本可参考 `.atw/tasks/12-06-billing-p3-mcp-notify/screenshots/logs/08-shots-server.ts`、`08-shots.mjs`（假服务器有 `slow` 模式让「测试连接」停在进行中）。
 
