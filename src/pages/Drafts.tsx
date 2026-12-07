@@ -94,7 +94,7 @@ export function Drafts() {
 }
 
 function DraftRow({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: Category[] }) {
-  return d.kind === 'transaction' ? <TxDraft d={d} accounts={accounts} cats={cats} /> : d.kind === 'subscription' ? <SubDraft d={d} /> : <ProposalDraft d={d} cats={cats} />;
+  return d.kind === 'transaction' ? <TxDraft d={d} accounts={accounts} cats={cats} /> : d.kind === 'subscription' ? <SubDraft d={d} /> : <ProposalDraft d={d} accounts={accounts} cats={cats} />;
 }
 
 function UnmappedBanner({ items, accounts }: { items: { platform: string; raw: string; count: number }[]; accounts: Account[] }) {
@@ -285,21 +285,27 @@ function SubDraft({ d }: { d: Draft }) {
   );
 }
 
-const FIELD_LABEL: Record<string, string> = { date: t.ui.tx.date, amount: t.ui.quickAdd.amount, merchantName: t.ui.tx.merchant, categoryId: t.ui.tx.category, accountId: t.ui.tx.account, note: t.ui.tx.note };
-function ProposalDraft({ d, cats }: { d: Draft; cats: Category[] }) {
+const FIELD_LABEL: Record<string, string> = {
+  date: t.ui.tx.date, amount: t.ui.quickAdd.amount, merchantName: t.ui.tx.merchant, categoryId: t.ui.tx.category, accountId: t.ui.tx.account, note: t.ui.tx.note,
+  name: t.ui.subForm.name, cycleUnit: t.ui.subForm.unit, cycleEvery: t.ui.subForm.every, startDate: t.ui.subForm.start, trialEnd: t.ui.subForm.trialEnd,
+};
+function ProposalDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: Category[] }) {
   const p = d.payload;
   const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, {}));
   const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/discard`));
   const refresh = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/refresh`));
   const show = (k: string, v: unknown) => {
     if (v == null || v === '') return '—';
-    if (k === 'amount') return formatMoney(Number(v));
+    // 金额按原记录的币种显示（订阅取订阅币种）
+    if (k === 'amount') return formatMoney(Number(v), d.targetSubscription?.currency ?? d.target?.currency);
+    if (k === 'accountId') return accounts.find((a) => a.id === v)?.name ?? String(v);
+    if (k === 'cycleUnit') return t.cycleUnit[String(v)] ?? String(v);
     if (k === 'categoryId') {
       const c = cats.find((x) => x.id === v);
       const parent = c?.parentId ? cats.find((x) => x.id === c.parentId) : null;
       return c ? (parent ? `${parent.name} / ${c.name}` : c.name) : String(v);
     }
-    if (k === 'date') return md(String(v));
+    if (k === 'date' || k === 'startDate' || k === 'trialEnd') return md(String(v));
     return String(v);
   };
   const keys = Object.keys(p.after ?? p.before ?? {});
@@ -308,7 +314,8 @@ function ProposalDraft({ d, cats }: { d: Draft; cats: Category[] }) {
       <div className="min-w-0">
         <Head d={{ ...d, payload: { ...p, date: '' } }} />
         <p className="text-[13px] font-medium text-accent-text">{d.kind === 'modify' ? dr.proposalModify : dr.proposalDelete}</p>
-        <p className="truncate text-[17px] font-semibold">{d.target ? `${d.target.merchantName} · ${mdw(d.target.date)} · ${formatMoney(d.target.amount, d.target.currency)}` : dr.targetGone}</p>
+        <p className="truncate text-[17px] font-semibold">{d.targetSubscription ? `${d.targetSubscription.name} · ${t.cycleLabel(d.targetSubscription.cycleEvery, d.targetSubscription.cycleUnit)} · ${formatMoney(d.targetSubscription.amount, d.targetSubscription.currency)}`
+          : d.target ? `${d.target.merchantName} · ${mdw(d.target.date)} · ${formatMoney(d.target.amount, d.target.currency)}` : dr.targetGone}</p>
         {d.flags.conflict && <p className="mt-2 flex items-start gap-1.5 rounded-inner bg-warn-soft px-3 py-2 text-[14px] font-medium text-warn-text"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />{d.blockers[0]?.message}</p>}
         <table className="mt-3 w-full max-w-[560px] text-[14px]">
           <thead><tr className="text-left text-text-2"><th className="py-1 pr-3 font-medium" /><th className="py-1 pr-3 font-medium">{dr.before}</th>{d.kind === 'modify' && <th className="py-1 font-medium">{dr.after}</th>}</tr></thead>

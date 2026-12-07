@@ -170,6 +170,10 @@ export const zhCN = {
     aiMerchantRequired: '请填写商户名称 merchantName',
     amountPrecision: (cur: string, digits: number) => (digits ? `${cur}金额最多 ${digits} 位小数` : `${cur}金额要是整数`),
     badTime: 'time 要写成 HH:MM，例如 09:30',
+    aiTargetNotFound: (what: string, tool: string) => `${what}不存在：targetId 要填 ${tool} 返回的${what} id`,
+    aiSubscriptionNoDelete: '订阅不能经 AI 删除：可以用 propose_modify 提议修改；要停掉订阅，请让用户在网页上设为不续费或退订',
+    aiChangesEmpty: 'changes 至少要写一项要改的内容',
+    aiChangesSame: '提议的内容与原记录相同，没有要改的地方',
   },
 
   result: {
@@ -208,6 +212,7 @@ export const zhCN = {
     proposalRefreshed: '已按原记录的最新内容更新对比，请重新确认',
     proposalDeleted: (who: string, date: string) => `已按提议删除：${who} ${date}`,
     proposalModified: (who: string, date: string, v: number) => `已按提议修改：${who} ${date}（第 ${v} 版）`,
+    proposalModifiedSubscription: (name: string, v: number) => `已按提议修改订阅：${name}（第 ${v} 版）`,
     subscriptionAdded: (name: string) => `已添加订阅：${name}`,
     subscriptionConfirmed: (name: string, next: string) => `已添加订阅：${name}，下次扣费 ${next}`,
     subscriptionUpdated: (name: string) => `已保存订阅：${name}`,

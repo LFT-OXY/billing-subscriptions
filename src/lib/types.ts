@@ -48,9 +48,11 @@ export interface Draft {
   payload: {
     kind: Tx['kind']; date: string; time: string | null; amount: number; currency: Currency; accountId: string | null; toAccountId?: string | null; merchantId: string | null; merchantName: string;
     categoryId: string | null; note: string; platform?: string | null; payMethodRaw?: string | null; counterpartRaw?: string | null;
-    targetId?: string; targetVersion?: number; before?: Record<string, unknown>; after?: Record<string, unknown>; reason?: string; name?: string; cycle?: { unit: string; every: number }; startDate?: string;
+    targetType?: 'transaction' | 'subscription'; targetId?: string; targetVersion?: number; before?: Record<string, unknown>; after?: Record<string, unknown>; reason?: string; name?: string; cycle?: { unit: string; every: number }; startDate?: string;
   };
   title: string; sourceLabel: string; blockers: Blocker[]; accountName: string | null; toAccountName: string | null; categoryLabel: string | null; target: Tx | null;
+  /** 订阅修改提议的目标订阅（交易提议时为 null） */
+  targetSubscription: { id: string; name: string; amount: number; currency: Currency; cycleUnit: string; cycleEvery: number; version: number } | null;
   refundTarget: { id: string; date: string; merchantName: string; amount: number } | null;
   duplicateOf: { id: string; date: string; merchantName: string; amount: number; currency: Currency; source: string; sourceLabel: string } | null;
 }

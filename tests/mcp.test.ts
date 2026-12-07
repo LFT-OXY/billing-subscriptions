@@ -105,7 +105,7 @@ async function callTool(token: string, name: string, args: Record<string, unknow
   return JSON.parse(text);
 }
 const QUERY_TOOLS = ['get_fx_rate', 'list_accounts', 'list_ai_drafts', 'list_categories', 'list_merchants', 'list_subscriptions', 'list_transactions'];
-const SUBMIT_TOOLS = ['submit_subscription_draft', 'submit_transaction_drafts'];
+const SUBMIT_TOOLS = ['propose_delete', 'propose_modify', 'submit_subscription_draft', 'submit_transaction_drafts'];
 
 describe('MCP 令牌接口', () => {
   it('创建返回一次性明文；列表只有名称、档位、创建时间、最后使用时间；库里只有哈希', async () => {
@@ -720,5 +720,201 @@ describe('AI 提交草稿', () => {
     expect(ds[0].batchId).toEqual(expect.any(String));
     expect(ds[1].batchId).toBe(ds[0].batchId);
     expect(ds[0]).toMatchObject({ tokenName: 'Claude Code', sourceNote: '截图' });
+  });
+});
+
+describe('AI 修改 / 删除提议', () => {
+  const KEY = 'proposal-key-01';
+  async function setup() {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const card = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
+    const cash = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const cats = (await a.get('/api/categories')).data.items as { id: string; kind: string; parentId: string | null }[];
+    const [food, other] = cats.filter((c) => c.kind === 'expense' && c.parentId).map((c) => c.id);
+    const tx = (await a.post('/api/transactions', { kind: 'expense', amount: 3200, accountId: card.id, date: '2026-12-03', merchantName: '咖啡店', categoryId: food })).data.data;
+    const sub = (await a.post('/api/subscriptions', { name: 'Netflix', amount: 6800, currency: 'CNY', accountId: card.id, cycle: { unit: 'month', every: 1 }, startDate: '2026-12-10', categoryId: other })).data.data;
+    const { token } = await newToken(a, 'Claude Code', 'submit');
+    return { admin, a, card, cash, food, other, tx, sub, token };
+  }
+  const pending = async (c: Client) => (await c.get('/api/drafts')).data.items as any[];
+
+  it('提议修改交易：进草稿箱，带前后对比、令牌名、来源说明与批次；账本不变；网页确认后按提议修改', async () => {
+    const { a, cash, other, tx, token } = await setup();
+    const r = await callTool(token, 'propose_modify', {
+      idempotencyKey: KEY, sourceNote: '招行 12 月账单截图', targetType: 'transaction', targetId: tx.id,
+      changes: { amount: 35, accountId: cash.id, categoryId: other, note: '和同事' }, reason: '账单上是 35 元',
+    });
+    expect(typeof r.batchId).toBe('string');
+    expect(r.draftIds).toHaveLength(1);
+    expect(await pending(a)).toHaveLength(1);
+    const [d] = await pending(a);
+    expect(d).toMatchObject({ id: r.draftIds[0], kind: 'modify', source: 'ai', batchId: r.batchId, tokenName: 'Claude Code', sourceNote: '招行 12 月账单截图', status: 'pending' });
+    expect(d.payload).toMatchObject({
+      targetId: tx.id, targetType: 'transaction', reason: '账单上是 35 元',
+      before: { amount: 3200, accountId: tx.accountId, categoryId: tx.categoryId, note: '' },
+      after: { amount: 3500, accountId: cash.id, categoryId: other, note: '和同事' },
+    });
+    expect(d.target).toMatchObject({ id: tx.id, merchantName: '咖啡店' });
+    expect(d.title).toContain('咖啡店');
+    // 不直接改账本
+    expect((await a.get(`/api/transactions/${tx.id}`)).data).toMatchObject({ amount: 3200, version: 1 });
+
+    const ok = await a.post(`/api/drafts/${d.id}/confirm`, {});
+    expect(ok.status).toBe(200);
+    expect(ok.data.ok).toBe(true);
+    expect((await a.get(`/api/transactions/${tx.id}`)).data).toMatchObject({ amount: 3500, accountId: cash.id, categoryId: other, note: '和同事', version: 2 });
+    const st = (await callTool(token, 'list_ai_drafts')).items;
+    expect(st).toEqual([expect.objectContaining({ id: d.id, kind: 'modify', status: 'confirmed', resultId: tx.id, batchId: r.batchId })]);
+  });
+
+  it('提议删除交易：进草稿箱显示原内容；账本不变；网页确认后删除', async () => {
+    const { a, tx, token } = await setup();
+    const r = await callTool(token, 'propose_delete', { idempotencyKey: KEY, sourceNote: '对账发现重复', targetType: 'transaction', targetId: tx.id, reason: '同一笔记了两次' });
+    expect(await pending(a)).toHaveLength(1);
+    const [d] = await pending(a);
+    expect(d).toMatchObject({ id: r.draftIds[0], kind: 'delete', source: 'ai', batchId: r.batchId, tokenName: 'Claude Code', sourceNote: '对账发现重复' });
+    expect(d.payload).toMatchObject({ targetId: tx.id, reason: '同一笔记了两次', before: { amount: 3200, merchantName: '咖啡店', date: '2026-12-03' } });
+    expect((await a.get(`/api/transactions/${tx.id}`)).status).toBe(200);
+    expect((await a.post(`/api/drafts/${d.id}/confirm`, {})).data.ok).toBe(true);
+    expect((await a.get(`/api/transactions/${tx.id}`)).status).toBe(404);
+  });
+
+  it('目标不存在、属于别的账本、订阅不能删、修改内容非法时返回可读错误且不产生草稿', async () => {
+    const { admin, a, sub, tx, token } = await setup();
+    const b = await userVia(admin, 'bob');
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const bobCat = (await b.get('/api/categories')).data.items.find((c: { kind: string; parentId: string | null }) => c.kind === 'expense' && c.parentId).id;
+    const bobTx = (await b.post('/api/transactions', { kind: 'expense', amount: 100, accountId: bobAcc.id, date: '2026-12-03', merchantName: '书店', categoryId: bobCat })).data.data;
+    const bobSub = (await b.post('/api/subscriptions', { name: 'Spotify', amount: 1500, currency: 'CNY', accountId: bobAcc.id, cycle: { unit: 'month', every: 1 }, startDate: '2026-12-10' })).data.data;
+    const base = { idempotencyKey: KEY, sourceNote: '截图' };
+    const modify = (x: Record<string, unknown>) => callToolError(token, 'propose_modify', { ...base, targetType: 'transaction', targetId: tx.id, changes: { note: '午饭' }, ...x });
+    const del = (x: Record<string, unknown>) => callToolError(token, 'propose_delete', { ...base, targetType: 'transaction', targetId: tx.id, ...x });
+
+    expect(await modify({ targetId: 'nope' })).toMatch(/交易不存在.*targetId/);
+    expect(await modify({ targetId: bobTx.id })).toMatch(/交易不存在/);
+    expect(await modify({ targetType: 'subscription', targetId: bobSub.id, changes: { name: 'x' } })).toMatch(/订阅不存在.*targetId/);
+    expect(await del({ targetId: bobTx.id })).toMatch(/交易不存在/);
+    expect(await del({ targetId: 'nope' })).toMatch(/交易不存在/);
+    // 订阅不能经 AI 删除，提示改为提议修改或请用户在网页处理
+    const subDel = await del({ targetType: 'subscription', targetId: sub.id });
+    expect(subDel).toContain('订阅不能经 AI 删除');
+    expect(subDel).toContain('propose_modify');
+    expect(await del({ targetType: 'account' })).toContain('targetType');
+    expect(await del({ targetId: undefined })).toContain('targetId');
+
+    expect(await modify({ changes: {} })).toContain('changes');
+    expect(await modify({ changes: undefined })).toContain('changes');
+    expect(await modify({ changes: 'note' })).toContain('changes');
+    expect(await modify({ changes: { time: '09:00' } })).toMatch(/changes\.time/);
+    expect(await modify({ changes: { amount: '35' } })).toMatch(/changes\.amount.*数字/);
+    expect(await modify({ changes: { amount: -1 } })).toContain('金额');
+    expect(await modify({ changes: { amount: 1.234 } })).toContain('金额');
+    expect(await modify({ changes: { date: '2026-02-30' } })).toContain('YYYY-MM-DD');
+    expect(await modify({ changes: { accountId: bobAcc.id } })).toContain('账户');
+    expect(await modify({ changes: { categoryId: 'nope' } })).toMatch(/[一-龥]/);
+    expect(await modify({ changes: { merchantName: '  ' } })).toContain('merchantName');
+    expect(await modify({ changes: { amount: 32 } })).toContain('相同');
+    const old = (await a.post('/api/accounts', { name: '旧储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0 })).data.data;
+    expect((await a.post(`/api/accounts/${old.id}/archive`)).status).toBe(200);
+    expect(await modify({ changes: { accountId: old.id } })).toMatch(/旧储蓄卡.*已归档/);
+    // 订阅可提议修改的字段另有一套
+    expect(await modify({ targetType: 'subscription', targetId: sub.id, changes: { merchantName: 'x' } })).toMatch(/changes\.merchantName/);
+    expect(await modify({ targetType: 'subscription', targetId: sub.id, changes: { cycleUnit: 'fortnight' } })).toContain('cycleUnit');
+    expect(await modify({ targetType: 'subscription', targetId: sub.id, changes: { name: ' ' } })).toMatch(/[一-龥]/);
+    expect(await pending(a)).toEqual([]);
+  });
+
+  it('遵守幂等键与来源说明：同键同内容返回首次结果，同键不同内容报错，与提交工具共用同一套键', async () => {
+    const { a, card, tx, token } = await setup();
+    const args = { idempotencyKey: KEY, sourceNote: '截图', targetType: 'transaction', targetId: tx.id, changes: { note: '午饭' } };
+    const first = await callTool(token, 'propose_modify', args);
+    expect(await callTool(token, 'propose_modify', args)).toEqual(first);
+    expect(await pending(a)).toHaveLength(1);
+    expect(await callToolError(token, 'propose_modify', { ...args, changes: { note: '晚饭' } })).toContain('幂等键已用于不同内容');
+    expect(await callToolError(token, 'propose_delete', { idempotencyKey: KEY, sourceNote: '截图', targetType: 'transaction', targetId: tx.id })).toContain('幂等键已用于不同内容');
+    expect(await callToolError(token, 'submit_transaction_drafts', { idempotencyKey: KEY, sourceNote: '截图', items: [{ kind: 'expense', date: '2026-12-04', amount: 1, accountId: card.id, merchantName: 'x' }] })).toContain('幂等键已用于不同内容');
+    const del = { idempotencyKey: 'delete-key-01', sourceNote: '重复', targetType: 'transaction', targetId: tx.id };
+    const d1 = await callTool(token, 'propose_delete', del);
+    expect(await callTool(token, 'propose_delete', del)).toEqual(d1);
+    expect(await pending(a)).toHaveLength(2);
+    for (const idempotencyKey of [undefined, 'short-7']) expect(await callToolError(token, 'propose_delete', { ...del, idempotencyKey })).toContain('幂等键');
+    expect(await callToolError(token, 'propose_modify', { ...args, idempotencyKey: 'another-key', sourceNote: undefined })).toContain('来源说明');
+    expect(await callToolError(token, 'propose_delete', { ...del, idempotencyKey: 'another-key', sourceNote: '字'.repeat(201) })).toContain('200');
+    expect(await pending(a)).toHaveLength(2);
+  });
+
+  it('AI 提议的交易在提议后被改过：确认被拒并标为冲突，重新生成对比后可确认', async () => {
+    const { a, tx, token } = await setup();
+    await callTool(token, 'propose_modify', { idempotencyKey: KEY, sourceNote: '截图', targetType: 'transaction', targetId: tx.id, changes: { amount: 35, note: '午饭' } });
+    // 用户在网页上先改了原交易
+    expect((await a.put(`/api/transactions/${tx.id}`, { changes: { note: '自己改的' }, version: 1 })).data.ok).toBe(true);
+    expect(await pending(a)).toHaveLength(1);
+    const [d] = await pending(a);
+    const no = await a.post(`/api/drafts/${d.id}/confirm`, {});
+    expect(no.status).toBe(409);
+    expect(no.data.ok).toBe(false);
+    expect(no.data.message).toContain('第 1 版 → 第 2 版');
+    const [flagged] = await pending(a);
+    expect(flagged.flags.conflict).toEqual({ currentVersion: 2 });
+    expect(flagged.blockers.map((x: { code: string }) => x.code)).toContain('conflict');
+    expect((await a.get(`/api/transactions/${tx.id}`)).data).toMatchObject({ amount: 3200, note: '自己改的', version: 2 });
+
+    expect((await a.post(`/api/drafts/${d.id}/refresh`)).data.ok).toBe(true);
+    const [fresh] = await pending(a);
+    expect(fresh.flags.conflict).toBeUndefined();
+    expect(fresh.payload).toMatchObject({ targetVersion: 2, before: { amount: 3200, note: '自己改的' }, after: { amount: 3500, note: '午饭' } });
+    expect((await a.post(`/api/drafts/${d.id}/confirm`, {})).data.ok).toBe(true);
+    expect((await a.get(`/api/transactions/${tx.id}`)).data).toMatchObject({ amount: 3500, note: '午饭', version: 3 });
+  });
+
+  it('AI 提议的删除在原交易被改过后确认被拒并标冲突；原交易已被删除时只能丢弃', async () => {
+    const { a, tx, token } = await setup();
+    await callTool(token, 'propose_delete', { idempotencyKey: KEY, sourceNote: '重复', targetType: 'transaction', targetId: tx.id });
+    expect((await a.put(`/api/transactions/${tx.id}`, { changes: { note: '改过' }, version: 1 })).data.ok).toBe(true);
+    expect(await pending(a)).toHaveLength(1);
+    const [d] = await pending(a);
+    expect((await a.post(`/api/drafts/${d.id}/confirm`, {})).status).toBe(409);
+    expect((await a.get(`/api/transactions/${tx.id}`)).status).toBe(200);
+    expect((await a.del(`/api/transactions/${tx.id}?version=2`)).status).toBe(200);
+    const gone = await a.post(`/api/drafts/${d.id}/confirm`, {});
+    expect(gone.status).toBe(409);
+    expect((await pending(a))[0].flags.conflict).toEqual({ deleted: true });
+  });
+
+  it('提议修改订阅：前后对比、确认后按 P1 修改订阅；订阅在提议后被改过时确认被拒、标冲突，重新生成对比后可确认', async () => {
+    const { a, cash, sub, token } = await setup();
+    const r = await callTool(token, 'propose_modify', {
+      idempotencyKey: KEY, sourceNote: 'Netflix 涨价邮件', targetType: 'subscription', targetId: sub.id,
+      changes: { amount: 78, accountId: cash.id, cycleUnit: 'year', cycleEvery: 1, name: 'Netflix 高级' }, reason: '12 月起涨价',
+    });
+    expect(await pending(a)).toHaveLength(1);
+    const [d] = await pending(a);
+    expect(d).toMatchObject({ id: r.draftIds[0], kind: 'modify', source: 'ai', batchId: r.batchId, tokenName: 'Claude Code', sourceNote: 'Netflix 涨价邮件' });
+    expect(d.payload).toMatchObject({
+      targetType: 'subscription', targetId: sub.id, targetVersion: 1,
+      before: { amount: 6800, accountId: sub.accountId, cycleUnit: 'month', cycleEvery: 1, name: 'Netflix' },
+      after: { amount: 7800, accountId: cash.id, cycleUnit: 'year', cycleEvery: 1, name: 'Netflix 高级' },
+    });
+    expect(d.targetSubscription).toMatchObject({ id: sub.id, name: 'Netflix', amount: 6800, currency: 'CNY' });
+    expect(d.title).toContain('Netflix');
+    expect((await a.get(`/api/subscriptions/${sub.id}`)).data).toMatchObject({ amount: 6800, version: 1 });
+
+    // 用户在网页上先改了订阅
+    expect((await a.put(`/api/subscriptions/${sub.id}`, { changes: { note: '家庭共享' }, version: 1 })).data.ok).toBe(true);
+    const no = await a.post(`/api/drafts/${d.id}/confirm`, {});
+    expect(no.status).toBe(409);
+    expect(no.data.message).toContain('第 1 版 → 第 2 版');
+    expect((await pending(a))[0].flags.conflict).toEqual({ currentVersion: 2 });
+    expect((await a.post(`/api/drafts/${d.id}/refresh`)).data.ok).toBe(true);
+    const [fresh] = await pending(a);
+    expect(fresh.flags.conflict).toBeUndefined();
+    expect(fresh.payload.targetVersion).toBe(2);
+
+    const ok = await a.post(`/api/drafts/${d.id}/confirm`, {});
+    expect(ok.data.ok).toBe(true);
+    const subs = (await a.get('/api/subscriptions')).data.items as any[];
+    expect(subs.find((s) => s.id === sub.id)).toMatchObject({ name: 'Netflix 高级', amount: 7800, accountId: cash.id, cycleUnit: 'year', cycleEvery: 1, note: '家庭共享', version: 3 });
+    expect((await callTool(token, 'list_ai_drafts')).items[0]).toMatchObject({ id: d.id, status: 'confirmed', resultId: sub.id });
   });
 });

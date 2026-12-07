@@ -8,7 +8,7 @@ import type { DB } from '../db/index.ts';
 import { logger } from '../logger.ts';
 import { findApiToken, touchApiToken, type ApiTokenInfo } from '../services/api-tokens.ts';
 import { RuleError } from '../services/errors.ts';
-import { AI_SUBMIT_MAX, IDEMPOTENCY_KEY_MAX, IDEMPOTENCY_KEY_MIN, SOURCE_NOTE_MAX, type AiSubmitMeta, type LedgerService } from '../services/ledger.ts';
+import { AI_SUBMIT_MAX, IDEMPOTENCY_KEY_MAX, IDEMPOTENCY_KEY_MIN, SOURCE_NOTE_MAX, type AiProposal, type AiSubmitMeta, type LedgerService } from '../services/ledger.ts';
 import { msg } from '../services/messages.ts';
 
 export const MCP_RATE_PER_MINUTE = 60;
@@ -37,7 +37,7 @@ const lenient = <T extends z.ZodType>(schema: T, description: string) => schema.
 /** 必填参数：缺失或类型不对都换成 null，由 badParam 按必填给出中文错误；发给客户端的 JSON Schema 里标为 required */
 const required = <T extends z.ZodType>(schema: T, description: string) => schema.catch(null as never).meta({ description, default: undefined });
 const PARAM_TYPE = {
-  string: '字符串', date: 'YYYY-MM-DD 格式的日期字符串', number: '数字', boolean: 'true 或 false', items: '由对象组成的数组',
+  string: '字符串', date: 'YYYY-MM-DD 格式的日期字符串', number: '数字', boolean: 'true 或 false', items: '由对象组成的数组', object: '对象',
   idempotencyKey: `${IDEMPOTENCY_KEY_MIN}–${IDEMPOTENCY_KEY_MAX} 个字符的幂等键字符串`, sourceNote: `不超过 ${SOURCE_NOTE_MAX} 字符的来源说明字符串`,
 };
 /**
@@ -74,6 +74,22 @@ const SUB_DRAFT_PARAMS = {
   ...SUBMIT_META, name: 'string', amount: 'number', currency: 'string', accountId: 'string', cycleUnit: 'string', cycleEvery: 'number', startDate: 'date', trialEnd: 'date', categoryId: 'string', note: 'string',
 } as const;
 const SUB_DRAFT_REQUIRED = ['idempotencyKey', 'sourceNote', 'name', 'amount', 'accountId', 'cycleUnit', 'startDate'] as const;
+const PROPOSAL_PARAMS = { ...SUBMIT_META, targetType: 'string', targetId: 'string', changes: 'object', reason: 'string' } as const;
+const PROPOSAL_TARGETS = ['transaction', 'subscription'] as const;
+const badTarget = (v: unknown) => (PROPOSAL_TARGETS.includes(v as (typeof PROPOSAL_TARGETS)[number]) ? null : fail(msg.mcp.badEnum('targetType', PROPOSAL_TARGETS)));
+const TX_CHANGE_PARAMS = { date: 'date', amount: 'number', merchantName: 'string', categoryId: 'string', accountId: 'string', note: 'string' } as const;
+const SUB_CHANGE_PARAMS = {
+  name: 'string', amount: 'number', accountId: 'string', cycleUnit: 'string', cycleEvery: 'number', startDate: 'date', trialEnd: 'date', categoryId: 'string', note: 'string',
+} as const;
+const JS_TYPE = { string: 'string', date: 'string', number: 'number' } as const;
+/** changes 里的字段：宽松 schema 管不到对象内部，这里按目标类型检查字段名与值类型，报错带 changes. 前缀 */
+function badFields(changes: Record<string, unknown>, types: Record<string, keyof typeof JS_TYPE>): CallToolResult | null {
+  for (const [k, v] of Object.entries(changes)) {
+    if (!Object.hasOwn(types, k)) return fail(msg.mcp.unknownParam(`changes.${k}`, Object.keys(types)));
+    if (typeof v !== JS_TYPE[types[k]]) return fail(msg.mcp.badParamType(`changes.${k}`, PARAM_TYPE[types[k]]));
+  }
+  return null;
+}
 const IDEMPOTENCY_DESC = `幂等键，${IDEMPOTENCY_KEY_MIN}–${IDEMPOTENCY_KEY_MAX} 个字符，账本内唯一。网络出错重试时用同一个键和同样的内容，会返回第一次的结果而不会重复提交；新的提交要换新键`;
 const SOURCE_NOTE_DESC = `来源说明，不超过 ${SOURCE_NOTE_MAX} 字符，例如「招行信用卡 12 月账单截图」；草稿箱显示为「AI · 令牌名 · 来源说明」`;
 
@@ -255,6 +271,46 @@ function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName
     if (bad) return bad;
     const { idempotencyKey, sourceNote, ...sub } = args;
     return attempt(() => ledger.submitAiSubscriptionDraft({ idempotencyKey, sourceNote, tokenName }, sub as Parameters<LedgerService['submitAiSubscriptionDraft']>[1]).data);
+  });
+
+  server.registerTool('propose_modify', {
+    description: '对已有交易或订阅提议修改：提议进草稿箱，用户在网页上看前后对比后单独确认才生效（AI 不能确认提议）。'
+      + 'changes 只写要改的字段。交易可改：date、amount、merchantName、categoryId、accountId、note；订阅可改：name、amount、accountId、cycleUnit、cycleEvery、startDate、trialEnd、categoryId、note。'
+      + 'amount 为原记录币种的主单位金额。原记录在提议后被用户改过时，确认会被拒绝并标为冲突。返回 batchId 与草稿 id。',
+    inputSchema: z.looseObject({
+      idempotencyKey: required(z.string(), IDEMPOTENCY_DESC),
+      sourceNote: required(z.string(), SOURCE_NOTE_DESC),
+      targetType: required(z.string(), '目标类型：transaction 交易、subscription 订阅'),
+      targetId: required(z.string(), '目标记录 id（list_transactions 或 list_subscriptions）'),
+      changes: required(z.record(z.string(), z.unknown()), '要改的字段与新值，例如 {"amount": 35, "note": "午饭"}'),
+      reason: lenient(z.string(), '修改理由，显示在草稿箱里'),
+    }),
+  }, (args) => {
+    const bad = badParam(args, PROPOSAL_PARAMS, ['idempotencyKey', 'sourceNote', 'targetType', 'targetId', 'changes']) ?? badTarget(args.targetType);
+    if (bad) return bad;
+    const changes = args.changes as Record<string, unknown>;
+    const fieldBad = badFields(changes, args.targetType === 'subscription' ? SUB_CHANGE_PARAMS : TX_CHANGE_PARAMS);
+    if (fieldBad) return fieldBad;
+    const { idempotencyKey, sourceNote, ...x } = args;
+    return attempt(() => ledger.proposeAiModify({ idempotencyKey, sourceNote, tokenName }, x as AiProposal).data);
+  });
+
+  server.registerTool('propose_delete', {
+    description: '提议删除一条已有交易（例如重复记录）：提议进草稿箱，用户在网页上确认才删除（AI 不能确认提议）。'
+      + '订阅不能经 AI 删除，可改用 propose_modify。原交易在提议后被用户改过时，确认会被拒绝并标为冲突。返回 batchId 与草稿 id。',
+    inputSchema: z.looseObject({
+      idempotencyKey: required(z.string(), IDEMPOTENCY_DESC),
+      sourceNote: required(z.string(), SOURCE_NOTE_DESC),
+      targetType: required(z.string(), '目标类型：只能是 transaction（交易）'),
+      targetId: required(z.string(), '交易 id（list_transactions）'),
+      reason: lenient(z.string(), '删除理由，显示在草稿箱里'),
+    }),
+  }, (args) => {
+    const { changes: _, ...params } = PROPOSAL_PARAMS;
+    const bad = badParam(args, params, ['idempotencyKey', 'sourceNote', 'targetType', 'targetId']) ?? badTarget(args.targetType);
+    if (bad) return bad;
+    const { idempotencyKey, sourceNote, ...x } = args;
+    return attempt(() => ledger.proposeAiDelete({ idempotencyKey, sourceNote, tokenName }, x as AiProposal).data);
   });
 }
 

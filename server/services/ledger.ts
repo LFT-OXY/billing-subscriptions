@@ -68,7 +68,7 @@ export interface TxPayload {
   original?: { amount: number; currency: Currency } | null;
 }
 /** 草稿负载的统一视图：交易字段，加上提议（targetId/before/after）与订阅草稿（name）字段 */
-type DraftPayload = TxPayload & { targetId?: string; targetVersion?: number; before?: Record<string, unknown>; after?: Record<string, unknown>; reason?: string; name?: string };
+type DraftPayload = TxPayload & { targetType?: ProposalTarget; targetId?: string; targetVersion?: number; before?: Record<string, unknown>; after?: Record<string, unknown>; reason?: string; name?: string };
 export interface SubscriptionInput {
   name: string;
   icon?: string;
@@ -114,6 +114,10 @@ export interface AiSubItem {
 /** 同一次 AI 调用：幂等键与来源说明原样传入，在这里校验；tokenName 是令牌当前名称，存为快照 */
 export interface AiSubmitMeta { idempotencyKey: unknown; sourceNote: unknown; tokenName: string }
 export interface AiSubmitResult { batchId: string; draftIds: string[]; message: string }
+/** AI 提议修改或删除的目标；targetType 缺省（P1 旧提议）视为交易 */
+export type ProposalTarget = 'transaction' | 'subscription';
+export interface AiProposal { targetType: ProposalTarget; targetId: string; changes?: Record<string, unknown>; reason?: string }
+type ProposalPayload = { targetType?: ProposalTarget; targetId: string; targetVersion: number; before: Record<string, unknown>; after?: Record<string, unknown>; reason?: string };
 export const AI_SUBMIT_MAX = 50;
 export const IDEMPOTENCY_KEY_MIN = 8;
 export const IDEMPOTENCY_KEY_MAX = 128;
@@ -156,6 +160,8 @@ export interface MergeRecordView {
 }
 
 const PICK_KEYS = ['date', 'amount', 'merchantName', 'categoryId', 'accountId', 'note'] as const;
+/** 订阅修改提议可改的字段（与订阅表列同名，前后对比按列取值） */
+const SUB_PICK_KEYS = ['name', 'amount', 'accountId', 'cycleUnit', 'cycleEvery', 'startDate', 'trialEnd', 'categoryId', 'note'] as const;
 const EDITABLE_TX = ['date', 'time', 'amount', 'merchantName', 'categoryId', 'note', 'accountId', 'toAccountId', 'toAmount', 'originalAmount', 'originalCurrency'] as const;
 const HORIZON_DAYS = 90;
 /** 批量写入、删除汇率的单次上限 */
@@ -1314,6 +1320,7 @@ export class LedgerService {
     const p = d.payload as Record<string, unknown>;
     if (d.kind === 'subscription') return t.draftTitle.subscription(p.name as string);
     if (d.kind === 'modify' || d.kind === 'delete') {
+      if (p.targetType === 'subscription') return t.draftTitle[d.kind](this.sub(p.targetId as string)?.name ?? t.draftTitle.deletedRecord);
       const target = txs?.get(p.targetId as string) ?? this.getTransaction(p.targetId as string);
       return t.draftTitle[d.kind](target ? target.merchantName : t.draftTitle.deletedRecord);
     }
@@ -1339,8 +1346,11 @@ export class LedgerService {
       const inBatch = all.filter((d) => d.batchId === id);
       batchStats.set(id, { batchPending: inBatch.length, batchClean: inBatch.filter((d) => d.kind === 'transaction' && !this.draftBlockers(d).length).length });
     }
-    const targetIds = ds.map((d) => (d.payload as { targetId?: string }).targetId).filter((x): x is string => !!x);
+    const proposals = ds.map((d) => d.payload as { targetType?: ProposalTarget; targetId?: string }).filter((p) => !!p.targetId);
+    const targetIds = proposals.filter((p) => p.targetType !== 'subscription').map((p) => p.targetId!);
+    const subIds = proposals.filter((p) => p.targetType === 'subscription').map((p) => p.targetId!);
     const targets = new Map((targetIds.length ? this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), inArray(transactions.id, targetIds))).all() : []).map((x) => [x.id, x]));
+    const targetSubs = new Map((subIds.length ? this.db.select().from(subscriptions).where(and(eq(subscriptions.ledgerId, this.ledgerId), inArray(subscriptions.id, subIds))).all() : []).map((x) => [x.id, x]));
     return ds.map((d) => {
       const p = d.payload as unknown as DraftPayload;
       const refundTarget = (d.flags as DraftFlags).refundCandidate ? this.getTransaction((d.flags as DraftFlags).refundCandidate!) : undefined;
@@ -1349,7 +1359,9 @@ export class LedgerService {
         ...d, payload: p, flags: d.flags as DraftFlags, title: this.draftTitle(d, targets), sourceLabel: t.source[d.source], blockers: this.draftBlockers(d),
         ...(d.batchId ? batchStats.get(d.batchId)! : { batchPending: 0, batchClean: 0 }),
         accountName: p.accountId ? (accs.get(p.accountId)?.name ?? null) : null, toAccountName: p.toAccountId ? (accs.get(p.toAccountId)?.name ?? null) : null,
-        categoryLabel: p.categoryId ? this.categoryPath(p.categoryId, cats) : null, target: p.targetId ? (targets.get(p.targetId) ?? null) : null,
+        categoryLabel: p.categoryId ? this.categoryPath(p.categoryId, cats) : null,
+        target: p.targetId && p.targetType !== 'subscription' ? (targets.get(p.targetId) ?? null) : null,
+        targetSubscription: p.targetId && p.targetType === 'subscription' ? this.subTargetView(targetSubs.get(p.targetId)) : null,
         refundTarget: refundTarget ? { id: refundTarget.id, date: refundTarget.date, merchantName: refundTarget.merchantName, amount: refundTarget.amount } : null,
         duplicateOf: dup ? { id: dup.id, date: dup.date, merchantName: dup.merchantName, amount: dup.amount, currency: dup.currency, source: dup.source, sourceLabel: t.source[dup.source] } : null,
       };
@@ -1725,6 +1737,68 @@ export class LedgerService {
       createdAt: d.createdAt, resolvedAt: d.resolvedAt, resultId: d.resultId,
     }));
   }
+  /** AI 提议修改交易或订阅：只进草稿箱，遵守幂等键、来源说明、令牌名称快照与批次；确认走 P1 的提议确认 */
+  proposeAiModify(meta: AiSubmitMeta, x: AiProposal): Result<AiSubmitResult> {
+    return this.aiSubmission(meta, { kind: 'modify', ...x }, (batchId, cols) => {
+      const changes = x.changes ?? {};
+      if (!Object.keys(changes).length) rule(t.rule.aiChangesEmpty, 'changes');
+      const { target, after } = x.targetType === 'subscription' ? this.aiSubChanges(x.targetId, changes) : this.aiTxChanges(x.targetId, changes);
+      const before = Object.fromEntries(Object.keys(after).map((k) => [k, (target as Record<string, unknown>)[k]]));
+      if (Object.keys(after).every((k) => (before[k] ?? null) === (after[k] ?? null))) rule(t.rule.aiChangesSame, 'changes');
+      return [this.insertProposal('modify', { targetType: x.targetType, targetId: target.id, targetVersion: target.version, before, after, reason: x.reason?.trim() ?? '' }, batchId, cols(true))];
+    });
+  }
+  /** AI 提议删除：只收交易；订阅不能经 AI 删除（P1 没有删除订阅，只有不续费与退订） */
+  proposeAiDelete(meta: AiSubmitMeta, x: AiProposal): Result<AiSubmitResult> {
+    return this.aiSubmission(meta, { kind: 'delete', ...x }, (batchId, cols) => {
+      if (x.targetType === 'subscription') rule(t.rule.aiSubscriptionNoDelete, 'targetType');
+      const tx = this.getTransaction(x.targetId) ?? notFound(t.rule.aiTargetNotFound('交易', 'list_transactions'));
+      const before = Object.fromEntries(PICK_KEYS.map((k) => [k, tx[k]]));
+      return [this.insertProposal('delete', { targetType: 'transaction', targetId: tx.id, targetVersion: tx.version, before, reason: x.reason?.trim() ?? '' }, batchId, cols(true))];
+    });
+  }
+  private insertProposal(kind: 'modify' | 'delete', payload: ProposalPayload, batchId: string, cols: AiDraftColumns) {
+    return this.db.insert(drafts).values({ id: randomUUID(), ledgerId: this.ledgerId, kind, source: 'ai', batchId, status: 'pending', flags: {}, payload, ...cols }).returning().get().id;
+  }
+  /** AI 账户引用：存在、属于本账本、未归档 */
+  private aiAccount(id: unknown, param: string) {
+    const acc = this.account(id as string) ?? rule(t.rule.aiAccountNotFound(param), param);
+    if (acc.archived) rule(t.rule.accountArchived(acc.name), param);
+    return acc;
+  }
+  /** 交易修改提议的新内容（字段类型已由 MCP 层检查）：金额按原交易币种的主单位换成最小单位 */
+  private aiTxChanges(targetId: string, changes: Record<string, unknown>) {
+    const tx = this.getTransaction(targetId) ?? notFound(t.rule.aiTargetNotFound('交易', 'list_transactions'));
+    const after: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(changes)) {
+      if (v === undefined) continue;
+      if (k === 'date') after.date = isIsoDate(v) ? v : rule(t.server.mcp.badDate, 'date');
+      else if (k === 'amount') after.amount = this.aiAmount(v, tx.currency);
+      else if (k === 'accountId') after.accountId = this.aiAccount(v, 'changes.accountId').id;
+      else if (k === 'categoryId') {
+        if (v !== tx.categoryId) this.assertCategoryFor(v as string, tx.kind);
+        after.categoryId = v;
+      } else if (k === 'merchantName') after.merchantName = String(v).trim() || rule(t.rule.aiMerchantRequired, 'merchantName');
+      else if (k === 'note') after.note = String(v).trim();
+    }
+    return { target: tx, after };
+  }
+  /** 订阅修改提议的新内容：与网页编辑订阅同一套校验（validateSub） */
+  private aiSubChanges(targetId: string, changes: Record<string, unknown>) {
+    const s = this.sub(targetId) ?? notFound(t.rule.aiTargetNotFound('订阅', 'list_subscriptions'));
+    const after: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(changes)) {
+      if (v === undefined) continue;
+      if (k === 'amount') after.amount = this.aiAmount(v, s.currency);
+      else if (k === 'accountId') after.accountId = this.aiAccount(v, 'changes.accountId').id;
+      else if (k === 'cycleUnit') after.cycleUnit = CYCLE_UNITS.includes(v as Cycle['unit']) ? v : rule(t.server.mcp.badEnum('cycleUnit', CYCLE_UNITS), 'cycleUnit');
+      else if (k === 'startDate' || k === 'trialEnd') after[k] = isIsoDate(v) ? v : rule(t.server.mcp.badDate, k);
+      else if (k === 'name' || k === 'note') after[k] = String(v).trim();
+      else if ((SUB_PICK_KEYS as readonly string[]).includes(k)) after[k] = v;
+    }
+    this.validateSub(this.subChanges(after, s), true, s);
+    return { target: s, after };
+  }
   proposeModify(source: 'ai' | 'manual', targetId: string, changes: Partial<Record<(typeof PICK_KEYS)[number], unknown>>, reason: string): Result<{ id: string }> {
     const tx = this.getTransaction(targetId) ?? notFound(t.rule.txNotFound);
     const after: Record<string, unknown> = {};
@@ -1744,18 +1818,19 @@ export class LedgerService {
     return this.atomic(() => {
       const d = this.pending(id);
       if (d.kind !== 'modify' && d.kind !== 'delete') rule(t.rule.notProposal);
-      const p = d.payload as { targetId: string; targetVersion: number; before: Record<string, unknown> };
-      const tx = this.getTransaction(p.targetId) ?? rule(t.rule.proposalTargetGoneRefresh);
-      const before = Object.fromEntries(Object.keys(p.before).map((k) => [k, tx[k as keyof TxRow]]));
+      const p = d.payload as ProposalPayload;
+      const target = this.proposalTarget(p) ?? rule(t.rule.proposalTargetGoneRefresh);
+      const before = Object.fromEntries(Object.keys(p.before).map((k) => [k, (target as Record<string, unknown>)[k]]));
       const f = { ...(d.flags as DraftFlags) };
       delete f.conflict;
-      this.db.update(drafts).set({ payload: { ...p, targetVersion: tx.version, before }, flags: f as Record<string, unknown> }).where(eq(drafts.id, d.id)).run();
+      this.db.update(drafts).set({ payload: { ...p, targetVersion: target.version, before }, flags: f as Record<string, unknown> }).where(eq(drafts.id, d.id)).run();
       return { ok: true, message: t.result.proposalRefreshed };
     });
   }
   /** 修改 / 删除提议：目标记录版本与提议时不同 → 拒绝并标冲突 */
   private confirmProposal(d: DraftRow): Result<{ id?: string }> {
-    const p = d.payload as { targetId: string; targetVersion: number; after?: Partial<TxRow> };
+    const p = d.payload as ProposalPayload;
+    if (p.targetType === 'subscription') return this.confirmSubProposal(d, p);
     const tx = this.getTransaction(p.targetId);
     const flags = d.flags as DraftFlags;
     if (!tx) {
@@ -1775,6 +1850,35 @@ export class LedgerService {
     // 与直接修改同一套校验与写入（含重新核对）；不合法时抛错，整个确认回滚，提议留在草稿箱
     const row = this.editTransaction(tx.id, after, tx.version).data!;
     return { ok: true, message: t.result.proposalModified(row.merchantName, t.date.md(row.date), row.version) };
+  }
+  /** 订阅修改提议：冲突规则与交易相同；确认走 updateSubscription（带提议时的版本号）。订阅没有删除提议 */
+  private confirmSubProposal(d: DraftRow, p: ProposalPayload): Result<{ id?: string }> {
+    if (d.kind === 'delete') rule(t.rule.aiSubscriptionNoDelete);
+    const s = this.sub(p.targetId);
+    const flags = d.flags as DraftFlags;
+    if (!s) {
+      this.db.update(drafts).set({ flags: { ...flags, conflict: { deleted: true } } }).where(eq(drafts.id, d.id)).run();
+      return { ok: false, message: t.rule.proposalTargetGone };
+    }
+    if (s.version !== p.targetVersion) {
+      this.db.update(drafts).set({ flags: { ...flags, conflict: { currentVersion: s.version } } }).where(eq(drafts.id, d.id)).run();
+      return { ok: false, message: t.rule.proposalConflict(p.targetVersion, s.version) };
+    }
+    this.resolveDraft(d.id, 'confirmed', s.id);
+    const row = this.updateSubscription(s.id, this.subChanges(p.after ?? {}, s), s.version).data!;
+    return { ok: true, message: t.result.proposalModifiedSubscription(row.name, row.version) };
+  }
+  private proposalTarget(p: ProposalPayload): { version: number } | undefined {
+    return p.targetType === 'subscription' ? this.sub(p.targetId) : this.getTransaction(p.targetId);
+  }
+  /** 提议里按列存的订阅字段 → updateSubscription 的入参（周期单位与间隔合成 cycle，缺的一半取当前值） */
+  private subChanges(after: Record<string, unknown>, s: SubRow): Partial<SubscriptionInput> {
+    const { cycleUnit, cycleEvery, ...rest } = after;
+    const cycle = cycleUnit !== undefined || cycleEvery !== undefined ? { cycle: { unit: (cycleUnit ?? s.cycleUnit) as Cycle['unit'], every: (cycleEvery ?? s.cycleEvery) as number } } : {};
+    return { ...(Object.fromEntries(Object.entries(rest).filter(([k]) => (SUB_PICK_KEYS as readonly string[]).includes(k))) as Partial<SubscriptionInput>), ...cycle };
+  }
+  private subTargetView(s: SubRow | undefined) {
+    return s ? { id: s.id, name: s.name, amount: s.amount, currency: s.currency, cycleUnit: s.cycleUnit, cycleEvery: s.cycleEvery, version: s.version } : null;
   }
 
   // ───────────────────────── 订阅 ─────────────────────────
