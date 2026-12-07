@@ -2,7 +2,7 @@
 
 **What to build:** 账户变成「来源」：只有名称、类型、币种、卡号后四位和归档。任何地方都不再出现余额、期初、余额校准、还款日；已有数据库自动迁移。
 
-**Impl:** ready
+**Impl:** done
 
 **Blocked by:** None — can start immediately
 
