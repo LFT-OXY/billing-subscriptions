@@ -2,7 +2,7 @@
 
 **What to build:** 全站不再出现浏览器原生的日期框、下拉框、复选框、单选框和 `title` 悬停提示；补齐组件库里缺的控件，并把原型里出现的共用件（切换小标签、可删条件标签、来源分组勾选列表）做成共用组件，供后续工单直接用。
 
-**Impl:** ready
+**Impl:** done
 
 **Blocked by:** None — can start immediately
 

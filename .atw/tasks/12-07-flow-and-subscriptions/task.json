@@ -22,5 +22,8 @@
   "parent": null,
   "relatedFiles": [],
   "notes": "",
-  "meta": {}
+  "meta": {
+    "implementation_base_sha": "61c6040ada042fab92b7a6c97fd810c12b385352",
+    "whole_task_base_sha": "61c6040ada042fab92b7a6c97fd810c12b385352"
+  }
 }
