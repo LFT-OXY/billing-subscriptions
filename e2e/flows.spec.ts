@@ -1167,7 +1167,7 @@ test('草稿箱：AI 经 MCP 提交的一批草稿显示「AI · 令牌名 · �
   await expect(head1).toContainText('AI · 识别助手');
   await expect(head1).toContainText('招行信用卡账单截图');
   await expect(head1).toContainText('这一批 3 条');
-  await expect(page.locator('li').filter({ hasText: 'AI 面包房' }).last()).toContainText('AI · 识别助手· 招行信用卡账单截图');
+  await expect(page.locator('li').filter({ hasText: 'AI 面包房' }).last()).toContainText('AI · 识别助手 · 招行信用卡账单截图');
 
   await head1.getByRole('button', { name: '确认这批 2 条没问题的' }).click();
   await expect(page.getByText('AI 面包房')).toHaveCount(0);
@@ -1177,7 +1177,25 @@ test('草稿箱：AI 经 MCP 提交的一批草稿显示「AI · 令牌名 · �
   await expect(head1).toHaveCount(0);
 
   const head2 = page.locator(`[data-ai-batch="${two.batchId}"]`);
+  // 丢弃整批要二次确认，确认框写明条数；取消后什么都不变
   await head2.getByRole('button', { name: '丢弃这批' }).click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText('2 条');
+  await confirm.getByRole('button', { name: '取消' }).click();
+  await expect(page.getByText('AI 书店')).toBeVisible();
+  // 手机上批次行按钮的点击区不小于 44px：按钮中心上下 21px 处点到的仍是它
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const name of ['丢弃这批', /^确认这批/]) {
+    const btn = head2.getByRole('button', { name });
+    // 滚到视口中间，避开手机底部标签栏与底衬
+    await btn.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const b = (await btn.boundingBox())!;
+    const [cx, cy] = [b.x + b.width / 2, b.y + b.height / 2];
+    expect(await btn.evaluate((el, pts) => pts.map(([x, y]) => document.elementFromPoint(x, y)?.closest('button') === el), [[cx, cy - 21], [cx, cy + 21]])).toEqual([true, true]);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await head2.getByRole('button', { name: '丢弃这批' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: /丢弃/ }).click();
   await expect(page.getByText('AI 书店')).toHaveCount(0);
   await expect(page.getByText('AI 花店')).toHaveCount(0);
   await page.goto('/transactions');

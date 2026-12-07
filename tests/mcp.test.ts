@@ -583,6 +583,11 @@ describe('AI 提交草稿', () => {
     expect(await call([item(card.id, { merchant: '错名' })])).toMatch(/第 1 条.*merchant/);
     expect(await call([item(card.id, { kind: 'transfer' })])).toMatch(/第 1 条.*转入账户/);
     expect(await call([item(card.id, { categoryId: 'nope' })])).toMatch(/第 1 条/);
+    // 转入账户已归档：与网页记转账同一规则，提交时就拒绝
+    const old = (await a.post('/api/accounts', { name: '旧储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0 })).data.data;
+    expect((await a.post(`/api/accounts/${old.id}/archive`)).status).toBe(200);
+    expect(await call([item(card.id), item(card.id, { kind: 'transfer', toAccountId: old.id })])).toMatch(/第 2 条.*旧储蓄卡.*已归档/);
+    expect(await call([item(old.id)])).toMatch(/第 1 条.*旧储蓄卡.*已归档/);
     expect(await pending(a)).toEqual([]);
   });
 
@@ -683,11 +688,17 @@ describe('AI 提交草稿', () => {
     const cat = (await a.get('/api/categories')).data.items.find((c: { kind: string; parentId: string | null }) => c.kind === 'expense' && c.parentId).id;
     const b1 = await callTool(token, 'submit_transaction_drafts', { idempotencyKey: 'batch-one-01', sourceNote: '一批', items: [item(card.id, { categoryId: cat }), item(card.id, { merchantName: '咖啡店', categoryId: cat, amount: 30 }), item(card.id, { merchantName: '未知店' })] });
     const b2 = await callTool(token, 'submit_transaction_drafts', { idempotencyKey: 'batch-two-02', sourceNote: '二批', items: [item(card.id, { merchantName: '书店', categoryId: cat }), item(card.id, { merchantName: '花店', categoryId: cat })] });
+    // 筛选后只看得到一部分时，草稿仍带整批的待处理与可直接确认条数，界面按整批显示
+    const problems = (await a.get('/api/drafts?filter=problems')).data.items as any[];
+    expect(problems.map((d) => d.id)).toEqual([b1.draftIds[2]]);
+    expect(problems[0]).toMatchObject({ batchPending: 3, batchClean: 2 });
+    expect((await pending(a)).find((d) => d.id === b2.draftIds[0])).toMatchObject({ batchPending: 2, batchClean: 2 });
     const ok = await a.post(`/api/drafts/batches/${b1.batchId}/confirm`);
     expect(ok.status).toBe(200);
     expect(ok.data).toMatchObject({ ok: true, data: { confirmed: 2, left: 1 } });
     expect((await a.get('/api/transactions')).data.items).toHaveLength(2);
     expect((await pending(a)).map((d) => d.id).sort()).toEqual([b1.draftIds[2], ...b2.draftIds].sort());
+    expect((await pending(a)).find((d) => d.id === b1.draftIds[2])).toMatchObject({ batchPending: 1, batchClean: 0 });
 
     const gone = await a.post(`/api/drafts/batches/${b2.batchId}/discard`);
     expect(gone.status).toBe(200);

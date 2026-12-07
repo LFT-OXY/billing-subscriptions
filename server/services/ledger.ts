@@ -1331,7 +1331,14 @@ export class LedgerService {
   listDrafts(filter: DraftFilter = 'all') {
     const cats = this.categoryMap();
     const accs = this.accountMap();
-    const ds = this.pendingDrafts().filter((d) => this.matchesFilter(d, filter));
+    const all = this.pendingDrafts();
+    const ds = all.filter((d) => this.matchesFilter(d, filter));
+    // 批次按整批算（不受筛选影响）：批次行显示的条数与整批确认、丢弃实际处理的范围一致
+    const batchStats = new Map<string, { batchPending: number; batchClean: number }>();
+    for (const id of new Set(ds.map((d) => d.batchId).filter((x): x is string => !!x))) {
+      const inBatch = all.filter((d) => d.batchId === id);
+      batchStats.set(id, { batchPending: inBatch.length, batchClean: inBatch.filter((d) => d.kind === 'transaction' && !this.draftBlockers(d).length).length });
+    }
     const targetIds = ds.map((d) => (d.payload as { targetId?: string }).targetId).filter((x): x is string => !!x);
     const targets = new Map((targetIds.length ? this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), inArray(transactions.id, targetIds))).all() : []).map((x) => [x.id, x]));
     return ds.map((d) => {
@@ -1340,6 +1347,7 @@ export class LedgerService {
       const dup = (d.flags as DraftFlags).suspectedDuplicateOf ? this.getTransaction((d.flags as DraftFlags).suspectedDuplicateOf!) : undefined;
       return {
         ...d, payload: p, flags: d.flags as DraftFlags, title: this.draftTitle(d, targets), sourceLabel: t.source[d.source], blockers: this.draftBlockers(d),
+        ...(d.batchId ? batchStats.get(d.batchId)! : { batchPending: 0, batchClean: 0 }),
         accountName: p.accountId ? (accs.get(p.accountId)?.name ?? null) : null, toAccountName: p.toAccountId ? (accs.get(p.toAccountId)?.name ?? null) : null,
         categoryLabel: p.categoryId ? this.categoryPath(p.categoryId, cats) : null, target: p.targetId ? (targets.get(p.targetId) ?? null) : null,
         refundTarget: refundTarget ? { id: refundTarget.id, date: refundTarget.date, merchantName: refundTarget.merchantName, amount: refundTarget.amount } : null,
@@ -1660,6 +1668,7 @@ export class LedgerService {
       if (!x.toAccountId) rule(t.rule.aiToAccountRequired, 'toAccountId');
       const to = this.account(x.toAccountId) ?? rule(t.rule.aiAccountNotFound('toAccountId'), 'toAccountId');
       if (to.id === acc.id) rule(t.rule.sameAccount, 'toAccountId');
+      if (to.archived) rule(t.rule.accountArchived(to.name), 'toAccountId');
       toAccountId = to.id;
     } else if (!x.merchantName?.trim()) rule(t.rule.aiMerchantRequired, 'merchantName');
     this.assertCategoryExists(x.categoryId);

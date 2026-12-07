@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, ArrowRight, Bot, Check, CheckCircle2, Copy, CreditCard, Download, FileText, RefreshCw, RotateCcw } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Card, CategoryOptions, ErrorState, Money, PageHeader, Segmented, Select, SkeletonRows, SubIcon, md, mdw } from '@/components/common';
+import { Card, CategoryOptions, ConfirmDialog, ErrorState, Money, PageHeader, Segmented, Select, SkeletonRows, SubIcon, md, mdw } from '@/components/common';
 import { api, ApiError, type Result } from '@/lib/api';
 import { flyToTransactions } from '@/lib/fly';
 import { formatMoney, t } from '@/lib/i18n';
@@ -14,6 +14,22 @@ import type { Account, Category, Draft } from '@/lib/types';
 const dr = t.ui.drafts;
 type Filter = 'all' | 'problems' | 'import' | 'ai';
 const SRC_ICON = { alipay: FileText, wechat: FileText, ai: Bot, manual: FileText } as const;
+/** 手机上把 32px 高的小按钮点击区扩到 44px，视觉大小不变；伪元素按内边距盒定位（按钮有 1px 边框），所以上下各扩 7px */
+const TAP = "relative max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-[7px] max-md:after:content-['']";
+const EXIT = { opacity: 0, height: 0, transition: { duration: 0.24, ease: EASE_OUT } };
+/** 同一批（整批 2 条以上）的 AI 草稿聚成一组，放在这一批第一条出现的位置；其余草稿各占一行 */
+function groupByBatch(items: Draft[]) {
+  const out: (Draft | { batchId: string; items: Draft[] })[] = [];
+  const seen = new Set<string>();
+  for (const d of items) {
+    if (d.source !== 'ai' || !d.batchId || d.batchPending < 2) out.push(d);
+    else if (!seen.has(d.batchId)) {
+      seen.add(d.batchId);
+      out.push({ batchId: d.batchId, items: items.filter((x) => x.batchId === d.batchId) });
+    }
+  }
+  return out;
+}
 
 export function Drafts() {
   const [params, setParams] = useSearchParams();
@@ -48,22 +64,37 @@ export function Drafts() {
         <Card className="px-5 py-1">
           <ul ref={listRef}>
             <AnimatePresence initial={false}>
-              {q.data.items.map((d, i, all) => [
-                // AI 同一次提交的草稿排在一起：在这一批第一条前放批次行，可整批确认或丢弃
-                d.source === 'ai' && d.batchId && all[i - 1]?.batchId !== d.batchId && all.filter((x) => x.batchId === d.batchId).length > 1
-                  && <motion.li key={`batch-${d.batchId}`} layout="position" exit={{ opacity: 0, height: 0, transition: { duration: 0.24, ease: EASE_OUT } }} className="overflow-hidden border-t border-sep first:border-t-0">
-                    <AiBatchHead d={d} items={all.filter((x) => x.batchId === d.batchId)} />
-                  </motion.li>,
-                <motion.li key={d.id} layout="position" exit={{ opacity: 0, height: 0, transition: { duration: 0.24, ease: EASE_OUT } }} className="overflow-hidden border-t border-sep first:border-t-0">
-                  {d.kind === 'transaction' ? <TxDraft d={d} accounts={accs} cats={cats.data?.items ?? []} /> : d.kind === 'subscription' ? <SubDraft d={d} /> : <ProposalDraft d={d} cats={cats.data?.items ?? []} />}
-                </motion.li>,
-              ])}
+              {groupByBatch(q.data.items).map((g) => 'items' in g ? (
+                <motion.li key={`batch-${g.batchId}`} layout="position" exit={EXIT} className="-mx-3 overflow-hidden border-t border-sep py-3 first:border-t-0">
+                  {/* 同批草稿放在浅底分组里，批次行在组顶；负外边距放在 li 上，免得浅底被 li 的 overflow-hidden 裁掉 */}
+                  <div className="rounded-inner bg-fill/60 px-3">
+                    <AiBatchHead d={g.items[0]} />
+                    <ul>
+                      <AnimatePresence initial={false}>
+                        {g.items.map((d) => (
+                          <motion.li key={d.id} layout="position" exit={EXIT} className="overflow-hidden border-t border-sep">
+                            <DraftRow d={d} accounts={accs} cats={cats.data?.items ?? []} />
+                          </motion.li>
+                        ))}
+                      </AnimatePresence>
+                    </ul>
+                  </div>
+                </motion.li>
+              ) : (
+                <motion.li key={g.id} layout="position" exit={EXIT} className="overflow-hidden border-t border-sep first:border-t-0">
+                  <DraftRow d={g} accounts={accs} cats={cats.data?.items ?? []} />
+                </motion.li>
+              ))}
             </AnimatePresence>
           </ul>
         </Card>
       )}
     </>
   );
+}
+
+function DraftRow({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: Category[] }) {
+  return d.kind === 'transaction' ? <TxDraft d={d} accounts={accounts} cats={cats} /> : d.kind === 'subscription' ? <SubDraft d={d} /> : <ProposalDraft d={d} cats={cats} />;
 }
 
 function UnmappedBanner({ items, accounts }: { items: { platform: string; raw: string; count: number }[]; accounts: Account[] }) {
@@ -97,14 +128,17 @@ function CategorySelect({ value, onChange, cats, kind, invalid }: { value: strin
   );
 }
 
-/** 来源标签：AI 草稿显示「AI · 令牌名」，后面跟来源说明 */
-function SourceTag({ d }: { d: Draft }) {
+/** 分隔点两侧用不换行空格，换行时「·」不会落到下一行开头 */
+const SEP = '\u00a0·\u00a0';
+/** 来源标签：AI 草稿显示「AI · 令牌名 · 来源说明」；extra 接在后面（批次条数） */
+function SourceTag({ d, extra }: { d: Draft; extra?: React.ReactNode }) {
   const Icon = SRC_ICON[d.source];
   return (
-    <>
-      <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-fill px-2 font-medium text-[color-mix(in_srgb,var(--text)_72%,var(--text-2))]"><Icon className="size-3.5" aria-hidden />{d.tokenName ? dr.aiSource(d.tokenName) : d.sourceLabel}</span>
-      {d.sourceNote && <span className="min-w-0 break-words">· {d.sourceNote}</span>}
-    </>
+    <span className="min-w-0 break-words leading-6">
+      <span className="inline-flex h-6 items-center gap-1 rounded-md bg-fill px-2 align-top font-medium text-[color-mix(in_srgb,var(--text)_72%,var(--text-2))]"><Icon className="size-3.5" aria-hidden />{d.tokenName ? dr.aiSource(d.tokenName) : d.sourceLabel}</span>
+      {d.sourceNote && <>{SEP}{d.sourceNote}</>}
+      {extra && <>{SEP}{extra}</>}
+    </span>
   );
 }
 function Head({ d }: { d: Draft }) {
@@ -116,20 +150,22 @@ function Head({ d }: { d: Draft }) {
     </div>
   );
 }
-function AiBatchHead({ d, items }: { d: Draft; items: Draft[] }) {
-  const clean = items.filter((x) => x.kind === 'transaction' && !x.blockers.length).length;
+/** 批次行：条数与按钮都按整批待处理的草稿算（服务端给出，不受当前筛选影响），与整批操作的实际范围一致 */
+function AiBatchHead({ d }: { d: Draft }) {
+  const [asking, setAsking] = useState(false);
   const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/batches/${d.batchId}/confirm`));
-  const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/batches/${d.batchId}/discard`));
+  const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/batches/${d.batchId}/discard`), { onDone: () => setAsking(false) });
   return (
     <div data-ai-batch={d.batchId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-text-2">
-        <SourceTag d={d} />
-        <span className="num shrink-0 font-medium text-text">· {dr.batchCount(items.length)}</span>
-      </div>
+      <p className="min-w-0 text-[13px] text-text-2">
+        <SourceTag d={d} extra={<span className="num font-medium text-text">{dr.batchCount(d.batchPending)}</span>} />
+      </p>
       <div className="flex gap-2">
-        <Button variant="secondary" size="sm" disabled={discard.isPending} onClick={() => discard.mutate(undefined)}>{dr.discardBatch}</Button>
-        <Button size="sm" disabled={!clean || confirm.isPending} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirmBatch(clean)}</Button>
+        <Button variant="destructive" size="sm" className={TAP} disabled={discard.isPending} onClick={() => setAsking(true)}>{dr.discardBatch}</Button>
+        <Button variant="secondary" size="sm" className={TAP} disabled={!d.batchClean || confirm.isPending} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirmBatch(d.batchClean)}</Button>
       </div>
+      <ConfirmDialog open={asking} onOpenChange={setAsking} title={dr.discardBatchTitle(d.batchPending)} body={dr.discardBatchBody} confirmLabel={dr.discardBatchConfirm(d.batchPending)}
+        busy={discard.isPending} onConfirm={() => discard.mutate(undefined)} />
     </div>
   );
 }
@@ -208,14 +244,14 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
       <div className="flex flex-wrap items-start gap-2 sm:flex-col sm:items-stretch">
         {unresolvedDup ? (
           <>
-            <Button variant="secondary" size="sm" onClick={() => dup.mutate('keep')}>{dr.keepBoth}</Button>
-            <Button variant="destructive" size="sm" onClick={() => dup.mutate('discard')}>{dr.discardThis}</Button>
-            <Button size="sm" disabled={confirm.isPending || !!categoryError} onClick={confirmTx}><Check aria-hidden />{dr.confirm}</Button>
+            <Button variant="secondary" size="sm" className={TAP} onClick={() => dup.mutate('keep')}>{dr.keepBoth}</Button>
+            <Button variant="destructive" size="sm" className={TAP} onClick={() => dup.mutate('discard')}>{dr.discardThis}</Button>
+            <Button size="sm" className={TAP} disabled={confirm.isPending || !!categoryError} onClick={confirmTx}><Check aria-hidden />{dr.confirm}</Button>
           </>
         ) : (
           <>
-            <Button size="sm" disabled={confirm.isPending || !!categoryError} onClick={confirmTx}><Check aria-hidden />{dr.confirm}</Button>
-            <Button variant="secondary" size="sm" onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
+            <Button size="sm" className={TAP} disabled={confirm.isPending || !!categoryError} onClick={confirmTx}><Check aria-hidden />{dr.confirm}</Button>
+            <Button variant="secondary" size="sm" className={TAP} onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
           </>
         )}
       </div>
@@ -242,8 +278,8 @@ function SubDraft({ d }: { d: Draft }) {
         {p.note && <p className="mt-2 text-[14px] text-text-2">{p.note}</p>}
       </div>
       <div className="flex gap-2 sm:w-[160px] sm:flex-col">
-        <Button size="sm" onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirmSub}</Button>
-        <Button variant="secondary" size="sm" onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
+        <Button size="sm" className={TAP} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirmSub}</Button>
+        <Button variant="secondary" size="sm" className={TAP} onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
       </div>
     </div>
   );
@@ -289,9 +325,9 @@ function ProposalDraft({ d, cats }: { d: Draft; cats: Category[] }) {
         {p.reason && <p className="mt-2 text-[14px] text-text-2">{dr.reason}：{p.reason}</p>}
       </div>
       <div className="flex flex-wrap gap-2 sm:w-[200px] sm:flex-col">
-        <Button variant="secondary" size="sm" onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
-        {d.flags.conflict && !d.flags.conflict.deleted && <Button variant="secondary" size="sm" onClick={() => refresh.mutate(undefined)}><RefreshCw aria-hidden />{dr.refresh}</Button>}
-        {!d.flags.conflict && <Button size="sm" onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirm}</Button>}
+        <Button variant="secondary" size="sm" className={TAP} onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
+        {d.flags.conflict && !d.flags.conflict.deleted && <Button variant="secondary" size="sm" className={TAP} onClick={() => refresh.mutate(undefined)}><RefreshCw aria-hidden />{dr.refresh}</Button>}
+        {!d.flags.conflict && <Button size="sm" className={TAP} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirm}</Button>}
       </div>
     </div>
   );

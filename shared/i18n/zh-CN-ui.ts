@@ -62,6 +62,8 @@ export const ui = {
     pickCategory: '选择分类…', needsManual: '需人工处理',
     aiSource: (token: string) => `AI · ${token}`, batchCount: (n: number) => `这一批 ${n} 条`,
     confirmBatch: (n: number) => `确认这批 ${n} 条没问题的`, discardBatch: '丢弃这批',
+    discardBatchTitle: (n: number) => `丢弃这批 ${n} 条草稿？`, discardBatchBody: '这一批还没处理的草稿全部丢弃（包括当前筛选下看不到的），不会入账，丢弃后不能恢复。',
+    discardBatchConfirm: (n: number) => `丢弃 ${n} 条`,
   },
   tx: {
     title: '交易', lead: '所有已入账的记录', keyword: '关键词', keywordPh: '商户或备注', date: '日期', from: '开始', to: '结束', account: '账户', category: '分类', merchant: '商户', amount: '金额（元）', min: '最低', max: '最高',

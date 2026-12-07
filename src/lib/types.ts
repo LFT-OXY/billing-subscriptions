@@ -42,6 +42,8 @@ export interface Draft {
   id: string; kind: 'transaction' | 'subscription' | 'modify' | 'delete'; source: 'alipay' | 'wechat' | 'ai' | 'manual'; batchId: string | null; createdAt: string;
   /** AI 草稿：提交时的令牌名称快照与来源说明 */
   tokenName: string | null; sourceNote: string | null;
+  /** 所在批次（整批，不受筛选影响）还没处理的条数与其中可直接确认的条数；没有批次时为 0 */
+  batchPending: number; batchClean: number;
   flags: { unmappedPayMethod?: string; unmappedCounterpart?: string; suspectedDuplicateOf?: string; duplicateResolved?: boolean; unknownMerchant?: string; refundCandidate?: string; refundUnlinked?: boolean; conflict?: { currentVersion?: number; deleted?: boolean }; needsManual?: string };
   payload: {
     kind: Tx['kind']; date: string; time: string | null; amount: number; currency: Currency; accountId: string | null; toAccountId?: string | null; merchantId: string | null; merchantName: string;
