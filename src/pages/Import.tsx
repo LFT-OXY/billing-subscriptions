@@ -20,7 +20,7 @@ export function Import() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<{ message: string; draftCount: number } | null>(null);
   const [drag, setDrag] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const qc = useQueryClient();
@@ -48,9 +48,9 @@ export function Import() {
     if (!file) return;
     setBusy(true);
     try {
-      const r = await api.post<Result>('/api/imports', form(file));
+      const r = await api.post<Result<{ draftCount: number }>>('/api/imports', form(file));
       toast(r.message, 'success');
-      setDone(r.message);
+      setDone({ message: r.message, draftCount: r.data?.draftCount ?? 0 });
       await qc.invalidateQueries({ queryKey: ['ledger'] });
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), 'warning');
@@ -96,22 +96,22 @@ export function Import() {
               <p className="flex items-center gap-2 text-[15px]"><FileSpreadsheet className="size-5 text-accent-text" aria-hidden /><span className="min-w-0 truncate font-medium">{file?.name}</span></p>
               <p className="text-[14px] text-text-2">{im.detected(preview.platformLabel, preview.formatLabel)}</p>
               <dl className="num grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {[[im.toDrafts, preview.toDrafts, 'text-accent-text'], [im.closed, preview.skippedClosed, ''], [im.nonConsumption, preview.skippedNonConsumption, ''], [im.dup, preview.skippedDuplicate, ''], [im.manual, preview.needsManual, preview.needsManual ? 'text-warn-text' : '']].map(([label, n, cls]) => (
+                {[[im.toDrafts, preview.toDrafts, 'text-accent-text'], [im.closed, preview.skippedClosed, ''], [im.nonConsumption, preview.skippedNonConsumption, ''], [im.dup, preview.skippedDuplicate, ''], [im.malformedCount, preview.skippedMalformed, preview.skippedMalformed ? 'text-warn-text' : ''], [im.manual, preview.needsManual, preview.needsManual ? 'text-warn-text' : '']].map(([label, n, cls]) => (
                   <div key={label as string} className="rounded-inner bg-inset px-4 py-3"><dt className="text-[13px] text-text-2">{label}</dt><dd className={cn('text-[26px] font-bold', cls as string)}>{n}</dd></div>
                 ))}
               </dl>
               {(preview.skippedNonConsumption > 0 || preview.toDrafts === 0) && (
                 <p className="text-[14px] text-text-2">{preview.toDrafts === 0 && <span className="font-medium text-text">{im.allSkipped}</span>}{preview.skippedNonConsumption > 0 && im.nonConsumptionHint}</p>
               )}
-              {preview.skippedMalformed > 0 && <p className="num rounded-inner bg-warn-soft px-3 py-2 text-[14px] font-medium text-warn-text">{im.malformed(preview.skippedMalformed)}</p>}
               <p className="num text-[13px] text-text-2">{im.rows} {preview.rowCount}{preview.unmappedPayMethods.length ? ` · ${im.unmapped}：${preview.unmappedPayMethods.join('、')}` : ''}</p>
               <div className="flex flex-wrap gap-2">
                 <Button variant="secondary" onClick={reset}>{im.again}</Button>
-                <Button disabled={busy || preview.toDrafts === 0} onClick={submit}>{im.submit(preview.toDrafts)}</Button>
+                {/* 整份都是非消费流水时也能完成导入：不进草稿箱，只留下导入记录与跳过计数 */}
+                <Button disabled={busy || (preview.toDrafts === 0 && preview.skippedNonConsumption === 0)} onClick={submit}>{preview.toDrafts ? im.submit(preview.toDrafts) : im.submitNone}</Button>
               </div>
             </div>
           )}
-          {done && <AfterImport result={done} onAgain={reset} />}
+          {done && <AfterImport result={done.message} draftCount={done.draftCount} onAgain={reset} />}
         </Card>
         <Card>
           <CardTitle as="h2">{im.how}</CardTitle>
@@ -127,7 +127,7 @@ export function Import() {
   );
 }
 
-function AfterImport({ result, onAgain }: { result: string; onAgain: () => void }) {
+function AfterImport({ result, draftCount, onAgain }: { result: string; draftCount: number; onAgain: () => void }) {
   const drafts = useDrafts('all');
   const accounts = useAccounts();
   const map = useLedgerAction((x: { platform: string; raw: string; accountId: string }) => api.post<Result>('/api/pay-methods', x));
@@ -152,7 +152,7 @@ function AfterImport({ result, onAgain }: { result: string; onAgain: () => void 
       )}
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" onClick={onAgain}>{im.again}</Button>
-        <Link to="/drafts" className={buttonVariants()}>{im.goDrafts}<ArrowRight aria-hidden /></Link>
+        {draftCount > 0 && <Link to="/drafts" className={buttonVariants()}>{im.goDrafts}<ArrowRight aria-hidden /></Link>}
       </div>
     </div>
   );
@@ -168,15 +168,18 @@ function Batches() {
       {q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : q.isPending ? <SkeletonRows rows={3} /> : !q.data.items.length ? <EmptyState icon={FileText} title={im.batchesEmpty} className="py-6" /> : (
         <ul>
           {q.data.items.map((b) => (
-            <li key={b.id} className="flex flex-wrap items-center gap-3 border-t border-sep py-3 first:border-t-0">
-              <FileSpreadsheet className="size-5 shrink-0 text-text-2" aria-hidden />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[15px] font-medium">{b.fileName}</p>
-                <p className="num text-[13px] text-text-2">{b.platformLabel} · {b.formatLabel} · {dateTime(b.importedAt)}</p>
-                <p className="num text-[13px] text-text-2">{im.batchMeta(b.confirmed, b.pending)} · {im.skippedMeta(b.skippedClosed, b.skippedNonConsumption, b.skippedDuplicate)}</p>
+            // 手机上正文占满一行，状态与按钮另起一行；桌面同一行靠右
+            <li key={b.id} className="flex flex-col gap-2 border-t border-sep py-3 first:border-t-0 sm:flex-row sm:items-center sm:gap-3">
+              <div className="flex min-w-0 flex-1 gap-3">
+                <FileSpreadsheet className="mt-0.5 size-5 shrink-0 text-text-2" aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[15px] font-medium break-all sm:truncate">{b.fileName}</p>
+                  <p className="num text-[13px] text-text-2">{b.platformLabel} · {b.formatLabel} · {dateTime(b.importedAt)}</p>
+                  <p className="num text-[13px] text-text-2">{im.batchMeta(b.confirmed, b.pending)} · {im.skippedMeta(b.skippedClosed, b.skippedNonConsumption, b.skippedDuplicate, b.skippedMalformed)}</p>
+                </div>
               </div>
-              {b.status === 'undone' ? <StatusTag tone="neutral" label={im.undone} /> : (
-                <div className="flex flex-wrap items-center gap-1.5">
+              {b.status === 'undone' ? <span className="pl-8 sm:pl-0"><StatusTag tone="neutral" label={im.undone} /></span> : (
+                <div className="flex flex-wrap items-center gap-1.5 pl-8 sm:pl-0">
                   <StatusTag tone="success" label={im.active} status="matched" />
                   {b.hasFile && <a href={`/api/imports/${b.id}/file`} className={buttonVariants({ variant: 'secondary', size: 'sm' })}><Download aria-hidden />{im.download}</a>}
                   {b.hasFile && <Button size="sm" variant="secondary" onClick={() => act.mutate({ id: b.id, op: 'reparse' })}><RefreshCw aria-hidden />{im.reparse}</Button>}

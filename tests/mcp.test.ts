@@ -646,6 +646,12 @@ describe('AI 提交草稿', () => {
     // 只收支出、收入、退款：转账、余额调整逐条拒绝并说明原因
     expect(await call([item(card.id), item(card.id, { kind: 'transfer' })])).toMatch(/第 2 条.*不再记转账和余额调整.*expense.*income.*refund/);
     expect(await call([item(card.id, { kind: 'adjustment' })])).toMatch(/第 1 条.*不再记转账和余额调整/);
+    // 多条不合法：整次不提交，每一条坏的都报出序号和原因
+    const many = await call([item(card.id, { kind: 'transfer' }), item(card.id), item(card.id, { kind: 'adjustment' }), item(card.id, { amount: -3 })]);
+    expect(many).toMatch(/第 1 条.*不再记转账和余额调整/);
+    expect(many).toMatch(/第 3 条.*不再记转账和余额调整/);
+    expect(many).toMatch(/第 4 条.*金额/);
+    expect(many).not.toMatch(/第 2 条/);
     expect(await call([item(card.id, { toAccountId: card.id })])).toMatch(/第 1 条.*toAccountId/);
     expect(await call([item(card.id, { categoryId: 'nope' })])).toMatch(/第 1 条/);
     const old = (await a.post('/api/accounts', { name: '旧储蓄卡', type: 'debit', currency: 'CNY' })).data.data;

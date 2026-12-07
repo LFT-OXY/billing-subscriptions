@@ -179,12 +179,13 @@ describe('账单导入', () => {
       row({ amount: 500, counterparty: '一卡通', status: '交易关闭' }),
     ];
     expect(L.previewRows('alipay', rows)).toMatchObject({ rowCount: 8, toDrafts: 1, skippedClosed: 1, skippedNonConsumption: 6, skippedDuplicate: 0, needsManual: 0 });
-    const res = L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows });
-    expect(res.data).toMatchObject({ draftCount: 1, skippedClosed: 1, skippedNonConsumption: 6, skippedDuplicate: 0 });
-    expect(res.message).toBe('已导入「a.csv」：1 条进入草稿箱，跳过 1 笔交易关闭、6 笔非消费流水');
+    const res = L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows, skippedMalformed: 2 });
+    expect(res.data).toMatchObject({ draftCount: 1, skippedClosed: 1, skippedNonConsumption: 6, skippedDuplicate: 0, skippedMalformed: 2 });
+    expect(res.message).toBe('已导入「a.csv」：1 条进入草稿箱，跳过 1 笔交易关闭、6 笔非消费流水、2 行格式不对');
     const drafts = L.listDrafts('all');
     expect(drafts.map((d) => [d.payload.kind, d.payload.merchantName, d.payload.amount])).toEqual([['expense', '房东', 350000]]);
-    expect(L.listBatches()[0]).toMatchObject({ draftCount: 1, skippedClosed: 1, skippedNonConsumption: 6 });
+    // 导入记录里四个跳过计数并列可查（格式不对也记下）
+    expect(L.listBatches()[0]).toMatchObject({ draftCount: 1, skippedClosed: 1, skippedNonConsumption: 6, skippedDuplicate: 0, skippedMalformed: 2 });
     // 再导一次：非消费流水仍计为非消费，不算已导入过
     const again = L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows });
     expect(again.data).toMatchObject({ draftCount: 0, skippedClosed: 1, skippedNonConsumption: 6, skippedDuplicate: 1 });
@@ -199,8 +200,11 @@ describe('账单导入', () => {
     ];
     expect(L.previewRows('alipay', rows)).toMatchObject({ toDrafts: 0, skippedNonConsumption: 2 });
     const res = L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows });
-    expect(res.message).toBe('已导入「a.csv」：0 条进入草稿箱，跳过 2 笔非消费流水');
+    expect(res.message).toBe('已导入「a.csv」：没有要进草稿箱的流水，跳过 2 笔非消费流水');
     expect(L.listDrafts('all')).toEqual([]);
+    // 仍留下导入记录，计数可查
+    expect(L.listBatches()).toHaveLength(1);
+    expect(L.listBatches()[0]).toMatchObject({ fileName: 'a.csv', draftCount: 0, skippedNonConsumption: 2 });
   });
   it('未知交易状态只让该行标「需人工处理」，其余行正常导入；选定类型后可确认', () => {
     const env = createTestEnv();

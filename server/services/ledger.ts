@@ -1183,14 +1183,15 @@ export class LedgerService {
       const keep = !!input.batchId;
       const total = {
         draftCount: b.draftCount + counts.draftCount, skippedClosed: keep ? b.skippedClosed : counts.skippedClosed, skippedNonConsumption: keep ? b.skippedNonConsumption : counts.skippedNonConsumption,
-        skippedDuplicate: keep ? b.skippedDuplicate : counts.skippedDuplicate, needsManual: b.needsManual + counts.needsManual,
+        skippedDuplicate: keep ? b.skippedDuplicate : counts.skippedDuplicate, skippedMalformed: keep ? b.skippedMalformed : skippedMalformed, needsManual: b.needsManual + counts.needsManual,
       };
       this.db.update(importBatches).set(total).where(eq(importBatches.id, batchId)).run();
       const sk = [
         counts.skippedClosed && t.result.skippedClosed(counts.skippedClosed), counts.skippedNonConsumption && t.result.skippedNonConsumption(counts.skippedNonConsumption),
         counts.skippedDuplicate && t.result.skippedDuplicate(counts.skippedDuplicate), skippedMalformed && t.result.skippedMalformed(skippedMalformed),
       ].filter(Boolean).join('、');
-      return { ok: true, message: t.result.imported(input.fileName, counts.draftCount, sk), data: { batchId, ...counts, skippedMalformed } };
+      const message = counts.draftCount ? t.result.imported(input.fileName, counts.draftCount, sk) : t.result.importedNone(input.fileName, sk);
+      return { ok: true, message, data: { batchId, ...counts, skippedMalformed } };
     });
   }
   listBatches() {
@@ -1610,21 +1611,25 @@ export class LedgerService {
       merchantName: x.merchantName!.trim(), categoryId: x.categoryId ?? null, note: x.note?.trim() ?? '',
     };
   }
-  /** AI 提交交易草稿：一次 ≤50 条、共享一个批次；任意一条不合法则整次拒绝，错误指明第几条 */
+  /** AI 提交交易草稿：一次 ≤50 条、共享一个批次；任意一条不合法则整次拒绝，错误逐条列出第几条与原因 */
   submitAiTransactionDrafts(meta: AiSubmitMeta, items: AiTxItem[]): Result<AiSubmitResult> {
     if (!items.length) rule(t.rule.aiItemsEmpty, 'items');
     if (items.length > AI_SUBMIT_MAX) rule(t.rule.aiItemsTooMany(AI_SUBMIT_MAX, items.length), 'items');
     return this.aiSubmission(meta, { kind: 'transaction', items }, (batchId, cols) => {
+      // 逐条校验，坏的全部报出（序号与原因），有一条不合法就整次不提交
+      const bad: RuleError[] = [];
       const payloads = items.map((x, i) => {
         try {
           return this.aiTxPayload(x);
         } catch (err) {
-          if (err instanceof RuleError) throw new RuleError(t.rule.aiItem(i + 1, err.message), err.field, err.status === 404 ? 422 : err.status);
-          throw err;
+          if (!(err instanceof RuleError)) throw err;
+          bad.push(new RuleError(t.rule.aiItem(i + 1, err.message), err.field, err.status === 404 ? 422 : err.status));
+          return null;
         }
       });
+      if (bad.length) throw new RuleError(bad.map((e) => e.message).join('\n'), bad[0].field, bad[0].status);
       const ms = this.loadMerchants();
-      return payloads.map((p, i) => this.addTxDraft(p, 'ai', batchId, {}, ms, cols(i === 0)).id);
+      return payloads.map((p, i) => this.addTxDraft(p!, 'ai', batchId, {}, ms, cols(i === 0)).id);
     });
   }
   /** AI 提交订阅草稿：确认后按 P1 规则成为正式订阅 */

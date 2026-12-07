@@ -192,6 +192,7 @@ export const zhCN = {
     edited: (who: string, v: number) => `已修改：${who}（第 ${v} 版）`,
     deleted: (who: string, money: string) => `已删除：${who} ${money}`,
     imported: (file: string, n: number, skipped: string) => `已导入「${file}」：${n} 条进入草稿箱${skipped ? `，跳过 ${skipped}` : ''}`,
+    importedNone: (file: string, skipped: string) => `已导入「${file}」：没有要进草稿箱的流水${skipped ? `，跳过 ${skipped}` : ''}`,
     skippedClosed: (n: number) => `${n} 笔交易关闭`,
     skippedNonConsumption: (n: number) => `${n} 笔非消费流水`,
     skippedDuplicate: (n: number) => `${n} 笔已导入过`,

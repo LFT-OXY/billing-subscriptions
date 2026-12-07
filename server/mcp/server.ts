@@ -152,7 +152,7 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
   }));
 
   server.registerTool('list_transactions', {
-    description: '按条件分页查询交易，按日期从新到旧。条件可组合：日期范围（含两端）、来源（含转入该来源的转账）、分类（一级分类包含其下二级）、商户、关键词（匹配商户名、备注、对方）。'
+    description: '按条件分页查询交易，按日期从新到旧。条件可组合：日期范围（含两端）、来源、分类（一级分类包含其下二级）、商户、关键词（匹配商户名、备注、对方）。'
       + '金额为交易币种的金额字符串，amountCNY 为按交易日汇率折合的人民币。hasMore 为 true 时用 offset + limit 取下一页。',
     inputSchema: toolArgs({
       from: lenient(z.string(), '开始日期，YYYY-MM-DD'),
@@ -259,7 +259,7 @@ function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName
   });
   server.registerTool('submit_transaction_drafts', {
     description: `把识别出的交易作为草稿提交到草稿箱，一次 1–${AI_SUBMIT_MAX} 条，同一次提交的草稿归为一个批次，由用户在网页上确认后才入账。`
-      + '任意一条不合法则整次不提交，错误会指明第几条。返回 batchId 与各条草稿 id，可用 list_ai_drafts 查处理结果。',
+      + '任意一条不合法则整次不提交，错误逐条列出第几条与原因。返回 batchId 与各条草稿 id，可用 list_ai_drafts 查处理结果。',
     inputSchema: toolArgs({
       idempotencyKey: required(z.string(), IDEMPOTENCY_DESC),
       sourceNote: required(z.string(), SOURCE_NOTE_DESC),
@@ -269,10 +269,9 @@ function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName
     const bad = badParam(args, { ...SUBMIT_META, items: 'items' }, ['idempotencyKey', 'sourceNote', 'items']);
     if (bad) return bad;
     const items = args.items as Record<string, unknown>[];
-    for (const [i, x] of items.entries()) {
-      const itemBad = badParam(x, TX_ITEM_PARAMS, TX_ITEM_REQUIRED, (m) => msg.mcp.itemError(i + 1, m));
-      if (itemBad) return itemBad;
-    }
+    // 参数类型不对的条目全部报出，不只第一条
+    const itemErrors = items.map((x, i) => badParam(x, TX_ITEM_PARAMS, TX_ITEM_REQUIRED, (m) => msg.mcp.itemError(i + 1, m))).filter((r) => r !== null);
+    if (itemErrors.length) return fail(itemErrors.map((r) => (r.content[0] as { text: string }).text).join('\n'));
     const meta: AiSubmitMeta = { idempotencyKey: args.idempotencyKey, sourceNote: args.sourceNote, tokenName };
     return attempt(() => ledger.submitAiTransactionDrafts(meta, items).data);
   });

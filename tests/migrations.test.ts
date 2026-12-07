@@ -110,6 +110,8 @@ describe('迁移：交易只剩支出、收入、退款', () => {
     expect(columns).toEqual(expect.arrayContaining(['original_amount', 'original_currency', 'refund_of', 'kind', 'amount', 'account_id']));
     // 外键仍然完整：附件仍指向交易表，交易仍指向来源
     expect(db.$client.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    // 暂存附件用的临时表已删除
+    expect(db.$client.prepare(`SELECT name FROM sqlite_master WHERE name = '__tx_attachments'`).all()).toEqual([]);
 
     const L = new LedgerService(db, { ledgerId: 'L1', userId: 'u1', today: () => '2026-12-05' });
     const txs = L.listTransactions({});

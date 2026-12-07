@@ -94,7 +94,7 @@ export interface MergePreview {
 export interface CategoryRule { id: string; merchantId: string; merchantName: string; categoryId: string; categoryLabel: string; source: 'learned' | 'manual'; learnedOn: string }
 export interface MergeRecord { id: string; keepId: string; keepName: string; absorbed: string[]; txCount: number; aliasCount: number; ruleMoved: boolean; createdAt: string; undoneAt: string | null }
 export interface Batch {
-  id: string; platform: string; format: string; fileName: string; rowCount: number; draftCount: number; skippedClosed: number; skippedNonConsumption: number; skippedDuplicate: number; needsManual: number;
+  id: string; platform: string; format: string; fileName: string; rowCount: number; draftCount: number; skippedClosed: number; skippedNonConsumption: number; skippedDuplicate: number; skippedMalformed: number; needsManual: number;
   status: 'active' | 'undone'; importedAt: string; undoneAt: string | null; platformLabel: string; formatLabel: string; confirmed: number; pending: number; hasFile: boolean;
 }
 export interface Reminder { id: string; kind: string; title: string; link: string | null; tone: Tone; createdAt: string; readAt: string | null }

@@ -156,7 +156,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, c
     <div role="radiogroup" aria-label={label} className={cn('inline-flex rounded-[12px] bg-fill p-[3px]', className)}>
       {options.map((o) => (
         <button key={o.value} type="button" role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)}
-          className={cn('num flex-1 rounded-[9px] px-2.5 py-1.5 sm:px-3.5 text-[14px] font-semibold whitespace-nowrap transition-colors duration-150', value === o.value ? 'bg-card text-text shadow-[0_1px_3px_rgba(0,0,0,.12)]' : 'text-text-2 hover:text-text')}>
+          className={cn('num flex-1 rounded-[9px] px-2.5 py-1.5 sm:px-3.5 text-[14px] font-semibold whitespace-nowrap transition-colors duration-150', value === o.value ? 'bg-seg-on text-text shadow-[0_1px_3px_rgba(0,0,0,.12)]' : 'text-text-2 hover:text-text')}>
           {o.label}
         </button>
       ))}

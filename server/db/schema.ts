@@ -169,6 +169,7 @@ export const importBatches = sqliteTable('import_batches', {
   skippedClosed: integer('skipped_closed').notNull().default(0),
   skippedDuplicate: integer('skipped_duplicate').notNull().default(0),
   skippedNonConsumption: integer('skipped_non_consumption').notNull().default(0),
+  skippedMalformed: integer('skipped_malformed').notNull().default(0),
   needsManual: integer('needs_manual').notNull().default(0),
   status: text('status', { enum: ['active', 'undone'] }).notNull().default('active'),
   importedAt: text('imported_at').notNull().default(now),

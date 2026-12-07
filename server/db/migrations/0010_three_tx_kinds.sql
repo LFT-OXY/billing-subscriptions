@@ -4,7 +4,7 @@
 DELETE FROM `transactions` WHERE `kind` IN ('transfer', 'adjustment');--> statement-breakpoint
 DELETE FROM `attachments` WHERE `draft_id` IN (SELECT `id` FROM `drafts` WHERE `status` = 'pending' AND `kind` = 'transaction' AND json_extract(`payload`, '$.kind') IN ('transfer', 'adjustment'));--> statement-breakpoint
 UPDATE `drafts` SET `status` = 'discarded', `resolved_at` = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE `status` = 'pending' AND `kind` = 'transaction' AND json_extract(`payload`, '$.kind') IN ('transfer', 'adjustment');--> statement-breakpoint
-CREATE TABLE `__tx_attachments` AS SELECT * FROM `attachments` WHERE `transaction_id` IS NOT NULL;--> statement-breakpoint
+CREATE TABLE `__tx_attachments` AS SELECT * FROM `attachments` WHERE `transaction_id` IN (SELECT `id` FROM `transactions` WHERE `kind` NOT IN ('transfer', 'adjustment'));--> statement-breakpoint
 PRAGMA foreign_keys=OFF;--> statement-breakpoint
 CREATE TABLE `__new_transactions` (
 	`id` text PRIMARY KEY NOT NULL,
