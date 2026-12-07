@@ -2483,9 +2483,9 @@ export class LedgerService {
       }
       // 导出不含令牌；恢复后旧令牌一律失效，结果文字里说明
       revokeAllApiTokens(this.db, this.scope.userId, new Date());
-      // 文件不含 device key：恢复出的 Bark 渠道处于停用状态，等用户重填
-      const bark = d.notify === undefined ? false : restoreChannels(this.db, this.scope.userId, d.notify);
-      return { ok: true, message: bark ? `${t.result.restored}${t.result.restoredBark}` : t.result.restored };
+      // 文件不含 device key：新建的 Bark 渠道停用待重填；已有的只合并类型开关
+      const bark = d.notify === undefined ? null : restoreChannels(this.db, this.scope.userId, d.notify);
+      return { ok: true, message: `${t.result.restored}${bark === 'created' ? t.result.restoredBark : bark === 'merged' ? t.result.restoredBarkMerged : ''}` };
     });
   }
   /** 便于比较两次导出：ID 换成按出现顺序编号，去掉导出时间与原始文件位置 */

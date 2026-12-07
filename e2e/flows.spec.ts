@@ -1337,8 +1337,19 @@ test('设置：配置 Bark（假服务器）并发送测试消息，成功与失
     await expect(card.locator('[data-bark="none"]')).toContainText('未配置');
     await expect(card.getByRole('button', { name: '发送测试消息' })).toHaveCount(0);
 
+    await expect(card.locator('[data-bark-basic-auth]')).toContainText('暂不支持开启了 Basic Auth 的自建服务器');
+    // 假服务器在 127.0.0.1：默认拒绝内网地址，原因显示在地址字段旁
     await card.getByLabel('服务器地址').fill(origin);
     await card.getByLabel(/^device key/).fill(KEY);
+    await card.getByRole('button', { name: '保存' }).click();
+    await expect(card.getByText(/不能用内网、本机或链路本地地址作 Bark 服务器/)).toBeVisible();
+    await expect(card.locator('[data-bark="none"]')).toBeVisible();
+    // 管理员在管理区放行内网地址后再保存
+    const allow = page.locator('[data-notify-admin]').getByRole('switch', { name: '允许内网 Bark 服务器' });
+    await expect(allow).not.toBeChecked();
+    await allow.click();
+    await expect(allow).toBeChecked();
+    await card.getByLabel('服务器地址').fill(`${origin}/`);
     await card.getByRole('button', { name: '保存' }).click();
     await expect(card.locator('[data-bark="enabled"]')).toContainText('已启用');
     // 保存后 key 输入框为空，只显示「已设置」的占位
@@ -1370,6 +1381,8 @@ test('设置：配置 Bark（假服务器）并发送测试消息，成功与失
 
     await card.getByRole('button', { name: '停用' }).click();
     await expect(card.locator('[data-bark="disabled"]')).toContainText('配置和提醒类型都保留');
+    await expect(card.locator('[data-bark-types]')).toContainText('渠道已停用，以下设置暂不生效');
+    await expect(card.locator('[data-bark-types][data-inactive]')).toHaveCount(1);
     await card.getByRole('button', { name: '启用' }).click();
     await expect(card.locator('[data-bark="enabled"]')).toBeVisible();
 

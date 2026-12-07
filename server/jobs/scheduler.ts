@@ -21,6 +21,8 @@ export interface SchedulerDeps {
   publicOrigin?: string;
   /** 推送重试之间的等待；测试里换成立即返回 */
   sleep?: (ms: number) => Promise<void>;
+  /** 主机名解析（发送前检查 Bark 服务器是否内网）；测试里换成假的 */
+  resolveHost?: (host: string) => Promise<string[]>;
 }
 
 export function createScheduler(deps: SchedulerDeps) {
@@ -60,7 +62,11 @@ export function createScheduler(deps: SchedulerDeps) {
         if (!r.ok) logger.error('backup failed', { error: r.error });
       }
       // 最后推送：本轮新写的提醒（每日核对、汇率、备份失败）同一轮里推出去
-      await deliverNotifications(deps.db, { now: deps.now, fetchImpl: deps.fetchImpl, publicOrigin: deps.publicOrigin, sleep: deps.sleep });
+      try {
+        await deliverNotifications(deps.db, { now: deps.now, fetchImpl: deps.fetchImpl, publicOrigin: deps.publicOrigin, sleep: deps.sleep, resolveHost: deps.resolveHost });
+      } catch (e) {
+        logger.error('notify delivery failed', { error: e instanceof Error ? e.message : String(e) });
+      }
       pruneSessions(deps.db, now);
     } finally {
       running = false;

@@ -24,7 +24,8 @@ import { LedgerService, type DraftFilter, type TxQuery } from '../services/ledge
 import { msg } from '../services/messages.ts';
 import { logger } from '../logger.ts';
 import { createMcpRoute } from '../mcp/server.ts';
-import { notifySettings, saveBark, sendTest, setChannelEnabled, setChannelTypes } from '../services/notify.ts';
+import { notifyAdminSettings, notifySettings, saveBark, saveNotifyAdminSettings, sendTest, setChannelEnabled, setChannelTypes } from '../services/notify.ts';
+import type { ResolveHost } from '../services/notify-bark.ts';
 
 interface AppConfig {
   dataDir: string;
@@ -39,6 +40,8 @@ export interface AppDeps {
   now: () => Date;
   /** 出站请求（Bark 测试消息）；测试里换成假服务器 */
   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
+  /** 主机名解析（检查 Bark 服务器是否内网）；测试里换成假的 */
+  resolveHost?: ResolveHost;
 }
 type User = typeof users.$inferSelect;
 type Env = { Variables: { user: User; ledger: LedgerService; sessionToken?: string } };
@@ -234,10 +237,10 @@ export function createApp(deps: AppDeps) {
 
   // ───────── 通知渠道（只作用于自己的渠道；秘密不回显） ─────────
   authed.get('/notify', (c) => c.json(notifySettings(db, c.get('user'))));
-  authed.put('/notify/bark', async (c) => c.json(saveBark(db, c.get('user'), await body(c), now())));
+  authed.put('/notify/bark', async (c) => c.json(await saveBark(db, c.get('user'), await body(c), now(), { resolveHost: deps.resolveHost })));
   authed.put('/notify/:type/status', async (c) => c.json(setChannelEnabled(db, c.get('user'), c.req.param('type'), (await body<{ enabled: unknown }>(c)).enabled, now())));
   authed.put('/notify/:type/types', async (c) => c.json(setChannelTypes(db, c.get('user'), c.req.param('type'), (await body<{ types: unknown }>(c)).types)));
-  authed.post('/notify/:type/test', async (c) => c.json(await sendTest(db, c.get('user'), c.req.param('type'), { now, fetchImpl: deps.fetchImpl, publicOrigin: config.publicOrigin })));
+  authed.post('/notify/:type/test', async (c) => c.json(await sendTest(db, c.get('user'), c.req.param('type'), { now, fetchImpl: deps.fetchImpl, resolveHost: deps.resolveHost, publicOrigin: config.publicOrigin })));
 
   // ───────── 管理员：只有账号信息与备份，没有任何账本内容 ─────────
   const admin = new Hono<Env>();
@@ -272,6 +275,8 @@ export function createApp(deps: AppDeps) {
     if (!r.ok) throw new RuleError(t.reminder.backupFailed(r.error), undefined, 500);
     return c.json({ ok: true, message: msg.settings.backupDone(r.fileName) });
   });
+  admin.get('/notify', (c) => c.json(notifyAdminSettings(db)));
+  admin.put('/notify', async (c) => c.json(saveNotifyAdminSettings(db, await body(c))));
   authed.route('/admin', admin);
 
   // ───────── 账本（只作用于当前用户自己的账本） ─────────

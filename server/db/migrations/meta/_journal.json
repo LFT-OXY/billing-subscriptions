@@ -36,6 +36,13 @@
       "when": 1796617935454,
       "tag": "0004_notify_channels",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796618836432,
+      "tag": "0005_reminder_seq",
+      "breakpoints": true
     }
   ]
 }

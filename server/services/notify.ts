@@ -8,7 +8,8 @@ import { CHANNEL_TYPES, notifyChannels, notifyDeliveries, reminders, users, type
 import { logger } from '../logger.ts';
 import { msg } from './messages.ts';
 import { rule, RuleError } from './errors.ts';
-import { barkAdapter, checkDeviceKey, normalizeBarkServer } from './notify-bark.ts';
+import { getAppSetting, setAppSetting } from './accounts-admin.ts';
+import { assertServerAllowed, barkAdapter, checkDeviceKey, defaultResolveHost, normalizeBarkServer, type ResolveHost } from './notify-bark.ts';
 
 type User = typeof users.$inferSelect;
 type Channel = typeof notifyChannels.$inferSelect;
@@ -32,16 +33,33 @@ const RETRY_DELAYS = [1000, 3000, 10_000];
 
 export interface PushMessage { title: string; body: string; group: string; url?: string }
 export type SendResult = { ok: true } | { ok: false; error: string; retryAfterMs?: number };
-export interface ChannelAdapter { send(config: Record<string, string>, message: PushMessage, fetchImpl: Fetch): Promise<SendResult> }
+/** 发送时的环境：出站请求、主机名解析（测试里换成假的）与管理员的「允许内网 Bark 服务器」开关 */
+export interface SendContext { fetchImpl: Fetch; resolveHost: ResolveHost; allowPrivateBark: boolean }
+export interface ChannelAdapter { send(config: Record<string, string>, message: PushMessage, ctx: SendContext): Promise<SendResult> }
 const ADAPTERS: Record<ChannelType, ChannelAdapter> = { bark: barkAdapter };
 
-export interface DeliverDeps { now: () => Date; fetchImpl?: Fetch; publicOrigin?: string; sleep?: (ms: number) => Promise<void> }
+export interface DeliverDeps { now: () => Date; fetchImpl?: Fetch; publicOrigin?: string; sleep?: (ms: number) => Promise<void>; resolveHost?: ResolveHost }
+
+/** 全站设置：允许把 Bark 服务器填成内网地址（默认关，只有管理员能改） */
+const ALLOW_PRIVATE_KEY = 'notify-allow-private-bark';
+export const notifyAdminSettings = (db: DB) => ({ allowPrivateBark: getAppSetting<boolean>(db, ALLOW_PRIVATE_KEY, false) === true });
+export function saveNotifyAdminSettings(db: DB, input: Record<string, unknown>) {
+  if (typeof input.allowPrivateBark !== 'boolean') rule(m.allowPrivateInvalid, 'allowPrivateBark');
+  setAppSetting(db, ALLOW_PRIVATE_KEY, input.allowPrivateBark);
+  return { ok: true, message: input.allowPrivateBark ? m.allowPrivateOn : m.allowPrivateOff, settings: notifyAdminSettings(db) };
+}
+const sendContext = (db: DB, deps: Pick<DeliverDeps, 'fetchImpl' | 'resolveHost'>): SendContext => ({
+  fetchImpl: deps.fetchImpl ?? fetch, resolveHost: deps.resolveHost ?? defaultResolveHost, allowPrivateBark: notifyAdminSettings(db).allowPrivateBark,
+});
+/** 日志里抹掉渠道配置里的秘密（服务器地址以外的值） */
+const redactConfig = (text: string, config: Record<string, string>) =>
+  Object.entries(config).reduce((acc, [k, v]) => (k === 'server' || !v ? acc : acc.split(v).join('***')), text);
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const channelType = (v: string): ChannelType => (CHANNEL_TYPES.includes(v as ChannelType) ? (v as ChannelType) : rule(m.unknownChannel, 'type'));
 const channelOf = (db: DB, userId: string, type: ChannelType) => db.select().from(notifyChannels).where(and(eq(notifyChannels.userId, userId), eq(notifyChannels.type, type))).get();
-/** 当前提醒表的最大 rowid：启用渠道时记下，之后只推比它新的 */
-const latestReminder = (db: DB) => db.select({ n: sql<number>`coalesce(max(rowid), 0)` }).from(reminders).get()!.n;
+/** 当前提醒的最大序号（reminders.seq，不复用）：启用渠道时记下，之后只推比它新的 */
+const latestReminder = (db: DB) => db.select({ n: sql<number>`coalesce(max(${reminders.seq}), 0)` }).from(reminders).get()!.n;
 const allOn = () => Object.fromEntries(NOTIFY_TYPES.map((x) => [x, true])) as Record<string, boolean>;
 
 function view(ch: Channel, user: Pick<User, 'role'>) {
@@ -56,8 +74,9 @@ export function notifySettings(db: DB, user: User) {
 }
 
 /** 新建或修改 Bark：首次必须填 key；之后 key 留空表示不改 */
-export function saveBark(db: DB, user: User, input: Record<string, unknown>, now: Date) {
+export async function saveBark(db: DB, user: User, input: Record<string, unknown>, now: Date, deps: Pick<DeliverDeps, 'resolveHost'> = {}) {
   const server = normalizeBarkServer(input.server);
+  await assertServerAllowed(server, sendContext(db, deps));
   const existing = channelOf(db, user.id, 'bark');
   const keyGiven = typeof input.deviceKey === 'string' && input.deviceKey.trim() !== '';
   const deviceKey = keyGiven || !existing?.config.deviceKey ? checkDeviceKey(input.deviceKey) : existing.config.deviceKey;
@@ -106,7 +125,7 @@ export async function sendTest(db: DB, user: User, typeParam: string, deps: Deli
   const type = channelType(typeParam);
   const ch = channelOf(db, user.id, type);
   if (!ch?.config.deviceKey) rule(m.notConfigured);
-  const r = await ADAPTERS[type].send(ch!.config, { title: m.testTitle, body: m.testBody, group: m.group, url: link(deps.publicOrigin, '/settings') }, deps.fetchImpl ?? fetch);
+  const r = await safeSend(ADAPTERS[type], ch!, { title: m.testTitle, body: m.testBody, group: m.group, url: link(deps.publicOrigin, '/settings') }, sendContext(db, deps));
   if (!r.ok) {
     logger.warn('notify test failed', { user: user.id, channel: type });
     throw new RuleError(m.testFailed(r.error), 'test', 502);
@@ -114,12 +133,22 @@ export async function sendTest(db: DB, user: User, typeParam: string, deps: Deli
   return { ok: true, message: m.testOk };
 }
 
+/** 适配器抛出的意外异常（如读响应时连接中断）按一次发送失败处理，记 error 日志（抹掉秘密） */
+async function safeSend(adapter: ChannelAdapter, ch: Channel, message: PushMessage, ctx: SendContext): Promise<SendResult> {
+  try {
+    return await adapter.send(ch.config, message, ctx);
+  } catch (e) {
+    logger.error('notify send error', { user: ch.userId, channel: ch.type, error: redactConfig(e instanceof Error ? e.message : String(e), ch.config) });
+    return { ok: false, error: m.unreachable };
+  }
+}
+
 /** 失败重试 MAX_RETRIES 次；渠道给了 retryAfterMs（如 Telegram 429）时按它等 */
-async function sendWithRetry(adapter: ChannelAdapter, ch: Channel, message: PushMessage, f: Fetch, sleep: (ms: number) => Promise<void>) {
+async function sendWithRetry(adapter: ChannelAdapter, ch: Channel, message: PushMessage, ctx: SendContext, sleep: (ms: number) => Promise<void>) {
   let attempts = 0;
   for (;;) {
     attempts++;
-    const r = await adapter.send(ch.config, message, f);
+    const r = await safeSend(adapter, ch, message, ctx);
     if (r.ok || attempts > MAX_RETRIES) return { r, attempts };
     await sleep(r.retryAfterMs ?? RETRY_DELAYS[attempts - 1]);
   }
@@ -134,25 +163,35 @@ function remindUser(db: DB, userId: string, kind: string, refKey: string, title:
  * 先插入投递记录（提醒 + 渠道唯一）再发送：进程中途退出时宁可漏推，不重复推。
  */
 export async function deliverNotifications(db: DB, deps: DeliverDeps) {
-  const f = deps.fetchImpl ?? fetch;
+  const ctx = sendContext(db, deps);
   const sleep = deps.sleep ?? realSleep;
   const chans = db.select({ ch: notifyChannels, role: users.role }).from(notifyChannels).innerJoin(users, eq(users.id, notifyChannels.userId))
     .where(and(eq(notifyChannels.status, 'enabled'), eq(users.status, 'active'))).all();
   for (const { ch: initial, role } of chans) {
+    // 一个渠道出意外不影响其他渠道和调度器后面的任务
+    try {
+      await deliverChannel(db, initial, role, ctx, sleep, deps);
+    } catch (e) {
+      logger.error('notify channel failed', { user: initial.userId, channel: initial.type, error: redactConfig(e instanceof Error ? e.message : String(e), initial.config) });
+    }
+  }
+}
+
+async function deliverChannel(db: DB, initial: Channel, role: User['role'], ctx: SendContext, sleep: (ms: number) => Promise<void>, deps: DeliverDeps) {
     const allowed = typesFor({ role }) as string[];
-    const rows = db.select({ r: reminders, rowid: sql<number>`${reminders}.rowid` }).from(reminders)
-      .where(and(eq(reminders.userId, initial.userId), gt(sql`${reminders}.rowid`, initial.sinceReminder))).orderBy(asc(sql`${reminders}.rowid`)).all();
-    for (const { r, rowid } of rows) {
+    const rows = db.select().from(reminders)
+      .where(and(eq(reminders.userId, initial.userId), gt(reminders.seq, initial.sinceReminder))).orderBy(asc(reminders.seq)).all();
+    for (const r of rows) {
       const ch = db.select().from(notifyChannels).where(eq(notifyChannels.id, initial.id)).get();
       if (!ch || ch.status !== 'enabled') break;
-      db.update(notifyChannels).set({ sinceReminder: rowid }).where(eq(notifyChannels.id, ch.id)).run();
+      db.update(notifyChannels).set({ sinceReminder: r.seq! }).where(eq(notifyChannels.id, ch.id)).run();
       const type = KIND_TYPE[r.kind];
       if (!type || !allowed.includes(type) || ch.types[type] === false) continue;
       const deliveryId = randomUUID();
       const claimed = db.insert(notifyDeliveries).values({ id: deliveryId, channelId: ch.id, reminderId: r.id, status: 'pending', createdAt: deps.now().toISOString() }).onConflictDoNothing().run().changes;
       if (!claimed) continue;
       const message = { title: t.notifyType[type], body: r.title, group: m.group, url: link(deps.publicOrigin, r.link) };
-      const { r: res, attempts } = await sendWithRetry(ADAPTERS[ch.type], ch, message, f, sleep);
+      const { r: res, attempts } = await sendWithRetry(ADAPTERS[ch.type], ch, message, ctx, sleep);
       const at = deps.now().toISOString();
       if (res.ok) {
         db.transaction(() => {
@@ -172,7 +211,6 @@ export async function deliverNotifications(db: DB, deps: DeliverDeps) {
         if (off) remindUser(db, ch.userId, 'channel-auto-disabled', `channel-off:${deliveryId}`, t.reminder.channelAutoDisabled(name, failCount));
       });
     }
-  }
 }
 
 /** 导出：只带类型开关与服务器地址，不含 device key */
@@ -181,10 +219,13 @@ export function exportChannels(db: DB, userId: string) {
     .map((ch) => ({ type: ch.type, server: ch.config.server, types: { ...allOn(), ...ch.types } }));
 }
 
-/** 恢复：逐项校验，不合法整份拒绝（调用方在事务里）；渠道恢复为停用、key 清空待重填。返回是否恢复了 Bark */
-export function restoreChannels(db: DB, userId: string, list: unknown) {
+/**
+ * 恢复：逐项校验，不合法整份拒绝（调用方在事务里）。用户已有 Bark 时只合并类型开关，保留 key、地址与状态（'merged'）；
+ * 没有时按文件建一个停用、待重填 key 的渠道（'created'）。文件里没有 Bark 返回 null
+ */
+export function restoreChannels(db: DB, userId: string, list: unknown): 'created' | 'merged' | null {
   if (!Array.isArray(list)) rule(t.rule.restoreInvalid);
-  let bark = false;
+  let bark: 'created' | 'merged' | null = null;
   for (const x of list as unknown[]) {
     const item = x as { type?: unknown; server?: unknown; types?: unknown };
     if (!item || typeof item !== 'object' || item.type !== 'bark') rule(t.rule.restoreInvalid);
@@ -199,11 +240,15 @@ export function restoreChannels(db: DB, userId: string, list: unknown) {
     if (!types || typeof types !== 'object' || Array.isArray(types)) rule(t.rule.restoreInvalid);
     const entries = Object.entries(types as Record<string, unknown>);
     if (entries.some(([k, v]) => !NOTIFY_TYPES.includes(k as NotifyType) || typeof v !== 'boolean')) rule(t.rule.restoreInvalid);
-    const values = { status: 'disabled' as const, config: { server: server!, deviceKey: '' }, types: { ...allOn(), ...Object.fromEntries(entries) } as Record<string, boolean>, failCount: 0 };
+    const fileTypes = Object.fromEntries(entries) as Record<string, boolean>;
     const existing = channelOf(db, userId, 'bark');
-    if (existing) db.update(notifyChannels).set(values).where(eq(notifyChannels.id, existing.id)).run();
-    else db.insert(notifyChannels).values({ id: randomUUID(), userId, type: 'bark', ...values }).run();
-    bark = true;
+    if (existing) {
+      db.update(notifyChannels).set({ types: { ...existing.types, ...fileTypes } }).where(eq(notifyChannels.id, existing.id)).run();
+      bark = 'merged';
+    } else {
+      db.insert(notifyChannels).values({ id: randomUUID(), userId, type: 'bark', status: 'disabled', config: { server: server!, deviceKey: '' }, types: { ...allOn(), ...fileTypes }, failCount: 0 }).run();
+      bark = 'created';
+    }
   }
   return bark;
 }

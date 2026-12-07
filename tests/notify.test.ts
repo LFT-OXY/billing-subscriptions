@@ -35,9 +35,16 @@ let bark: FakeBark;
 let app: ReturnType<typeof createApp>;
 let nowMs: number;
 let publicOrigin: string | undefined;
+/** 假 DNS：主机名 → 地址；测试里可改，模拟 DNS 重绑定 */
+let dns: Record<string, string[]>;
+const resolveHost = async (host: string) => {
+  const r = dns[host];
+  if (!r) throw new Error('ENOTFOUND');
+  return r;
+};
 
 function makeApp() {
-  app = createApp({ db, config: { dataDir: dir, trustProxy: false, cookieSecure: 'auto', maxUploadBytes: 1024 * 1024, publicOrigin }, now: () => new Date(nowMs), fetchImpl: bark.fetch });
+  app = createApp({ db, config: { dataDir: dir, trustProxy: false, cookieSecure: 'auto', maxUploadBytes: 1024 * 1024, publicOrigin }, now: () => new Date(nowMs), fetchImpl: (u, i) => bark.fetch(u, i), resolveHost });
 }
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), 'bs-notify-'));
@@ -45,6 +52,7 @@ beforeEach(() => {
   bark = new FakeBark();
   nowMs = Date.parse('2026-12-05T02:00:00Z');
   publicOrigin = undefined;
+  dns = { 'api.day.app': ['93.184.216.34'], 'bark.example.com': ['93.184.216.35', '2606:2800:220:1::35'], localhost: ['127.0.0.1', '::1'] };
   makeApp();
 });
 afterEach(() => {
@@ -91,7 +99,7 @@ async function userVia(admin: Client, username: string) {
 function addReminder(userId: string, kind: string, title: string, link: string | null = '/subscriptions/x') {
   db.insert(reminders).values({ id: randomUUID(), userId, ledgerId: null, kind, refKey: `${kind}:${randomUUID()}`, title, link, tone: 'neutral' }).run();
 }
-const scheduler = () => createScheduler({ db, dataDir: dir, now: () => new Date(nowMs), fetchImpl: bark.fetch, publicOrigin, sleep: async () => {} });
+const scheduler = () => createScheduler({ db, dataDir: dir, now: () => new Date(nowMs), fetchImpl: (u, i) => bark.fetch(u, i), publicOrigin, sleep: async () => {}, resolveHost });
 const bark$ = async (c: Client) => {
   const r = await c.get('/api/notify');
   expect(r.status).toBe(200);
@@ -134,6 +142,8 @@ describe('Bark 渠道配置', () => {
     expect(noKey.status).toBe(422);
     expect(noKey.data.error.field).toBe('deviceKey');
     expect((await u.put('/api/notify/bark', { server: OFFICIAL, deviceKey: KEY })).status).toBe(200);
+    expect((await u.put('/api/notify/bark', { server: 'http://192.168.1.20:8080/' })).status).toBe(422);
+    expect((await u.put('/api/admin/notify', { allowPrivateBark: true })).status).toBe(200);
     expect((await u.put('/api/notify/bark', { server: 'http://192.168.1.20:8080/' })).status).toBe(200);
     expect(await bark$(u)).toMatchObject({ server: 'http://192.168.1.20:8080', keySet: true });
     expect((await u.post('/api/notify/bark/test')).status).toBe(200);
@@ -345,5 +355,141 @@ describe('导出与恢复', () => {
       expect((await b.post('/api/export/restore', { ...dump, notify })).status).toBe(422);
     }
     expect(await bark$(b)).toBeNull();
+  });
+});
+
+describe('内网地址', () => {
+  it('默认拒绝内网、回环、链路本地地址（含 IPv6、IPv4 映射地址、解析到内网的主机名），字段错误可读', async () => {
+    const u = await setupAdmin();
+    dns['internal.example.com'] = ['93.184.216.36', '10.0.0.8'];
+    for (const server of ['http://127.0.0.1:8080', 'http://10.1.2.3', 'http://172.16.0.1', 'http://192.168.0.2', 'http://169.254.169.254', 'http://100.64.0.1', 'http://0.0.0.0',
+      'http://[::1]', 'http://[fd00::1]', 'http://[fe80::1]', 'http://[::ffff:127.0.0.1]', 'http://2130706433', 'http://localhost:8080', 'https://internal.example.com']) {
+      const r = await u.put('/api/notify/bark', { server, deviceKey: KEY });
+      expect(r.status, server).toBe(422);
+      expect(r.data.error.field).toBe('server');
+      expect(r.data.error.message).toContain('内网');
+    }
+    const nx = await u.put('/api/notify/bark', { server: 'https://no-such-host.example', deviceKey: KEY });
+    expect(nx.status).toBe(422);
+    expect(nx.data.error.field).toBe('server');
+    expect(await bark$(u)).toBeNull();
+    expect((await u.put('/api/notify/bark', { server: 'https://bark.example.com', deviceKey: KEY })).status).toBe(200);
+  });
+  it('「允许内网 Bark 服务器」是全站设置，默认关，只有管理员能改', async () => {
+    const admin = await setupAdmin();
+    const u = await userVia(admin, 'alice');
+    expect((await admin.get('/api/admin/notify')).data).toEqual({ allowPrivateBark: false });
+    expect((await u.put('/api/admin/notify', { allowPrivateBark: true })).status).toBe(403);
+    expect((await admin.put('/api/admin/notify', { allowPrivateBark: 'yes' })).status).toBe(422);
+    expect((await u.put('/api/notify/bark', { server: 'http://192.168.1.20:8080', deviceKey: KEY })).status).toBe(422);
+    expect((await admin.put('/api/admin/notify', { allowPrivateBark: true })).status).toBe(200);
+    expect((await u.put('/api/notify/bark', { server: 'http://192.168.1.20:8080', deviceKey: KEY })).status).toBe(200);
+    expect((await u.post('/api/notify/bark/test')).status).toBe(200);
+    // 再关掉：已保存的内网地址发送时被拒，不发出请求
+    expect((await admin.put('/api/admin/notify', { allowPrivateBark: false })).status).toBe(200);
+    bark.pushes = [];
+    const r = await u.post('/api/notify/bark/test');
+    expect(r.status).toBe(502);
+    expect(r.data.error.message).toContain('内网');
+    expect(bark.pushes).toHaveLength(0);
+  });
+  it('保存后主机名改解析到内网（DNS 重绑定）：发送前再校验，测试消息与投递都不发出请求', async () => {
+    const u = await setupAdmin();
+    await u.put('/api/notify/bark', { server: 'https://bark.example.com', deviceKey: KEY });
+    dns['bark.example.com'] = ['169.254.169.254'];
+    const r = await u.post('/api/notify/bark/test');
+    expect(r.status).toBe(502);
+    expect(r.data.error.message).toContain('内网');
+    addReminder(u.id, 'trial', '重绑定后的提醒');
+    await scheduler().tick();
+    expect(bark.pushes).toHaveLength(0);
+    expect((await remindersOf(u)).some((x) => x.kind === 'push-failed')).toBe(true);
+  });
+});
+
+describe('投递的健壮性', () => {
+  it('删除了提醒表里最新的提醒（删除账号）之后，别的用户的新提醒照样推送', async () => {
+    const admin = await setupAdmin();
+    const b = await userVia(admin, 'bob');
+    const a = await userVia(admin, 'alice');
+    addReminder(b.id, 'trial', 'bob 的旧提醒');
+    addReminder(a.id, 'trial', 'alice 的提醒 1');
+    addReminder(a.id, 'trial', 'alice 的提醒 2');
+    await b.put('/api/notify/bark', { deviceKey: KEY });
+    expect((await admin.req('DELETE', `/api/admin/users/${a.id}`)).status).toBe(200);
+    addReminder(b.id, 'trial', 'bob 删除账号后的新提醒');
+    await scheduler().tick();
+    expect(bark.pushes.filter((p) => p.body.body === 'bob 删除账号后的新提醒')).toHaveLength(1);
+    expect(bark.pushes.some((p) => p.body.body === 'bob 的旧提醒')).toBe(false);
+  });
+  it('读响应时连接中断：这条按失败处理，同一轮里别的用户照常推送，调度不抛错', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const b = await userVia(admin, 'bob');
+    await a.put('/api/notify/bark', { deviceKey: 'AliceKey' });
+    await b.put('/api/notify/bark', { deviceKey: 'BobKey' });
+    const s = scheduler();
+    await s.tick(); // 先把每日提醒推掉
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...x) => { lines.push(x.join(' ')); });
+    vi.spyOn(console, 'error').mockImplementation((...x) => { lines.push(x.join(' ')); });
+    const inner = bark.fetch;
+    bark.fetch = async (url, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (body.device_key !== 'AliceKey') return inner(url, init);
+      bark.pushes.push({ url, init, body });
+      return new Response(new ReadableStream({ start(c) { c.error(new Error('socket hang up AliceKey')); } }), { status: 200 });
+    };
+    addReminder(a.id, 'trial', 'alice 的提醒');
+    addReminder(b.id, 'trial', 'bob 的提醒');
+    await expect(s.tick()).resolves.toBeUndefined();
+    expect(bark.pushes.filter((p) => p.body.body === 'bob 的提醒')).toHaveLength(1);
+    expect(bark.pushes.filter((p) => p.body.body === 'alice 的提醒')).toHaveLength(4);
+    expect((await remindersOf(a)).some((x) => x.kind === 'push-failed')).toBe(true);
+    expect(await bark$(a)).toMatchObject({ failCount: 1 });
+    expect(lines.join('\n')).not.toContain('AliceKey');
+  });
+  it('适配器抛出意外异常时整轮不中断：记 error 日志（不含 key），这条投递标为失败', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const b = await userVia(admin, 'bob');
+    await a.put('/api/notify/bark', { deviceKey: 'AliceKey' });
+    await b.put('/api/notify/bark', { deviceKey: 'BobKey' });
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...x) => { errors.push(x.join(' ')); });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const inner = bark.fetch;
+    bark.fetch = async (url, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (body.device_key === 'AliceKey') return { get status(): number { throw new Error('boom AliceKey'); } } as unknown as Response;
+      return inner(url, init);
+    };
+    addReminder(a.id, 'trial', 'alice 的提醒');
+    addReminder(b.id, 'trial', 'bob 的提醒');
+    await expect(scheduler().tick()).resolves.toBeUndefined();
+    expect(bark.pushes.filter((p) => p.body.body === 'bob 的提醒')).toHaveLength(1);
+    expect(errors.some((l) => l.includes('notify'))).toBe(true);
+    expect(errors.join('\n')).not.toContain('AliceKey');
+    expect((await remindersOf(a)).some((x) => x.kind === 'push-failed')).toBe(true);
+  });
+});
+
+describe('恢复时已有 Bark', () => {
+  it('已有 Bark 配置时只合并类型开关，保留 key、地址与状态，提示文字如实说明', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    await a.put('/api/notify/bark', { server: 'https://bark.example.com', deviceKey: KEY });
+    await a.put('/api/notify/bark/types', { types: { calibrate: false } });
+    const dump = (await a.get('/api/export/json')).data;
+    const b = await userVia(admin, 'bob');
+    await b.put('/api/notify/bark', { deviceKey: 'BobKey' });
+    const r = await b.post('/api/export/restore', dump);
+    expect(r.status).toBe(200);
+    expect(r.data.message).toContain('保留');
+    expect(r.data.message).not.toContain('重新填写');
+    expect(await bark$(b)).toMatchObject({ status: 'enabled', keySet: true, server: OFFICIAL, types: expect.objectContaining({ calibrate: false, trial: true }) });
+    bark.pushes = [];
+    expect((await b.post('/api/notify/bark/test')).status).toBe(200);
+    expect(bark.pushes[0].body.device_key).toBe('BobKey');
   });
 });

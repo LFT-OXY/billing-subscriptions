@@ -362,7 +362,12 @@ export const reminders = sqliteTable('reminders', {
   tone: text('tone').notNull().default('neutral'),
   createdAt: createdAt(),
   readAt: text('read_at'),
-}, (t) => [uniqueIndex('reminders_user_ref').on(t.userId, t.refKey)]);
+  /**
+   * 全站单调递增、不复用的序号，由迁移 0005 的触发器在插入后从 reminder_seq（AUTOINCREMENT）取号写入。
+   * 推送渠道的「不补推」水位比较它：rowid 在删掉最大一行后会被复用，不能当水位。
+   */
+  seq: integer('seq'),
+}, (t) => [uniqueIndex('reminders_user_ref').on(t.userId, t.refKey), index('reminders_user_seq').on(t.userId, t.seq)]);
 
 export const backups = sqliteTable('backups', {
   id: id(),

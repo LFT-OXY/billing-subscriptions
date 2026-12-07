@@ -372,6 +372,23 @@ const CHANNEL_ICON = { none: undefined, enabled: 'matched', disabled: 'cancelled
 /** 与服务端 AUTO_DISABLE_AFTER 一致：连续失败这么多次后自动停用 */
 const AUTO_DISABLE_AFTER = 5;
 
+const NOTIFY_ADMIN_KEY = ['admin', 'notify'];
+function NotifyAdmin() {
+  const q = useQuery({ queryKey: NOTIFY_ADMIN_KEY, queryFn: () => api.get<{ allowPrivateBark: boolean }>('/api/admin/notify') });
+  const save = useApiMutation((allowPrivateBark: boolean) => api.put<Result>('/api/admin/notify', { allowPrivateBark }), undefined, { queryKey: NOTIFY_ADMIN_KEY });
+  return (
+    <Card data-notify-admin>
+      <CardTitle>{nt.adminTitle}</CardTitle>
+      <p className="mb-1 text-[14px] text-text-2">{nt.adminLead}</p>
+      {q.isLoading ? <SkeletonRows rows={1} /> : q.isError ? <ErrorState error={q.error} onRetry={() => void q.refetch()} className="py-5" /> : q.data && (
+        <Row label={nt.allowPrivate} hint={nt.allowPrivateHint}>
+          <Switch checked={q.data.allowPrivateBark} disabled={save.isPending} onCheckedChange={(v) => save.mutate(v)} aria-label={nt.allowPrivate} />
+        </Row>
+      )}
+    </Card>
+  );
+}
+
 function NotifyChannels() {
   const q = useQuery({ queryKey: NOTIFY_KEY, queryFn: () => api.get<NotifyData>('/api/notify') });
   return (
@@ -410,6 +427,7 @@ function BarkCard({ ch, types }: { ch: BarkChannel | null; types: string[] }) {
         <div className="min-w-0">
           <p className="text-[16px] font-medium">{nt.bark}</p>
           <p className="text-[13px] text-text-2">{nt.barkLead}</p>
+          <p className="text-[13px] text-text-2" data-bark-basic-auth>{nt.basicAuthNote}</p>
         </div>
         <StatusTag tone={CHANNEL_TONE[state]} label={nt.status[state]} status={CHANNEL_ICON[state]} />
       </div>
@@ -439,10 +457,11 @@ function BarkCard({ ch, types }: { ch: BarkChannel | null; types: string[] }) {
         </div>
       </form>
       {ch && (
-        <fieldset className="grid gap-1" data-bark-types>
+        <fieldset className="grid gap-1" data-bark-types data-inactive={state !== 'enabled' ? '' : undefined}>
           <legend className="text-[15px] font-medium">{nt.types}</legend>
-          <p className="mb-1 text-[13px] text-text-2">{nt.typesLead}</p>
-          <div className="grid gap-x-6 sm:grid-cols-2">
+          <p className="mb-1 text-[13px] text-text-2">{state === 'enabled' ? nt.typesLead : nt.typesInactive}</p>
+          {/* 渠道停用时开关仍可改，整体降一档，免得看上去像在生效；65% 下正文对比度仍 ≥4.5:1 */}
+          <div className={`grid gap-x-6 transition-opacity duration-150 sm:grid-cols-2 ${state === 'enabled' ? '' : 'opacity-[.65]'}`}>
             {types.map((k) => (
               <label key={k} className="flex min-h-11 cursor-pointer items-center justify-between gap-3 border-t border-sep py-1.5 text-[15px] first:border-t-0 sm:[&:nth-child(2)]:border-t-0">
                 <span className="min-w-0">{nt.typeLabels[k]}</span>
@@ -686,6 +705,7 @@ function Admin({ me }: { me: Me }) {
               ))}
             </ul>
           </Card>
+          <NotifyAdmin />
           <Card>
             <CardTitle>{st.backup}</CardTitle>
             <p className="mb-3 text-[14px] text-text-2">{st.backupLead}</p>
