@@ -478,18 +478,44 @@ test('统计：按来源筛选，勾两个来源后分类占比只含它们、�
   await expect(page.getByRole('button', { name: /^来源乙店/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^来源丙店/ })).toHaveCount(0);
 
-  // 只选一个没有交易的来源：月度收支与分类占比换成空状态，订阅成本照常；「清空来源」回到全部
+  // 只选一个没有交易的来源：月度收支换成空状态，分类占比显示它自己的空状态，订阅成本照常；「清空来源」回到全部
   await page.goto(`/reports?accountId=${none}`);
   await expect(page.getByText('所选来源在这段时间没有交易')).toBeVisible();
   await expect(page.getByRole('button', { name: '来源：统计来源丁' })).toBeVisible();
   // 空状态时页头的时间范围照常在
   await expect(page.getByRole('radiogroup', { name: '时间范围' })).toBeVisible();
   await expect(page.locator('[data-subscription-cost]').getByRole('heading', { name: '订阅成本' })).toBeVisible();
-  await expect(page.locator('[data-category-share]')).toHaveCount(0);
+  await expect(share.getByText('这段时间没有支出')).toBeVisible();
   await page.getByRole('button', { name: '清空来源' }).click();
   await expect(page.getByRole('button', { name: '来源：全部来源' })).toBeVisible();
   await expect(share.getByRole('heading', { name: '分类占比' })).toBeVisible();
   expect(new URL(page.url()).searchParams.getAll('accountId')).toEqual([]);
+});
+
+test('统计：所选来源只在今年有交易，月度范围切到去年时只有月度收支显示空状态，分类占比照常显示今年的数据', async ({ page }) => {
+  await login(page);
+  const acc = async (name: string) => (await (await page.request.post('/api/accounts', { data: { name, type: 'debit', currency: 'CNY' } })).json()).data.id as string;
+  const [thisOnly, other] = [await acc('只今年来源'), await acc('去年来源')];
+  const today = shanghaiToday();
+  const lastYear = Number(today.slice(0, 4)) - 1;
+  // 另一个来源在去年有一笔，账本的可选年份里才有去年
+  for (const [accountId, amount, merchantName, date] of [[thisOnly, 4321, '只今年店', today], [other, 500, '去年店', `${lastYear}-06-15`]] as const)
+    expect((await page.request.post('/api/transactions', { data: { kind: 'expense', amount, accountId, merchantName, date } })).ok()).toBe(true);
+
+  await page.goto(`/reports?accountId=${thisOnly}`);
+  const share = page.locator('[data-category-share]');
+  await expect(share.getByText(/^合计/)).toContainText('¥43.21');
+  await page.getByRole('radiogroup', { name: '时间范围' }).getByRole('radio', { name: `${lastYear} 年` }).click();
+  await expect(page).toHaveURL(new RegExp(`range=${lastYear}`));
+  await expect(page.getByText('所选来源在这段时间没有交易')).toBeVisible();
+  // 页头的来源筛选与时间范围都还在
+  await expect(page.getByRole('button', { name: '来源：只今年来源' })).toBeVisible();
+  await expect(page.getByRole('radiogroup', { name: '时间范围' })).toBeVisible();
+  // 分类占比按自己的时间段（默认今年）取数，仍显示今年的数据
+  await expect(share.getByRole('heading', { name: '分类占比' })).toBeVisible();
+  await expect(share.getByRole('radiogroup', { name: '时间段' })).toBeVisible();
+  await expect(share.getByText(/^合计/)).toContainText('¥43.21');
+  await expect(page.locator('[data-subscription-cost]').getByRole('heading', { name: '订阅成本' })).toBeVisible();
 });
 
 test('分类与商户：头像菜单进入，标签写进地址刷新不丢；新建、改名、调整顺序（记一笔下拉跟着变）、迁移并删除在用分类、直接删除没用的分类', async ({ page }) => {

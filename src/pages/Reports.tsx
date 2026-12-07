@@ -50,9 +50,7 @@ export function Reports() {
   const onCostSort = (v: CostSort) => set('cost', v === 'monthly' ? null : v);
   const emptyCard = (
     <Card>
-      {sourceEmpty
-        ? <EmptyState icon={Wallet} title={r.sourcesEmptyTitle} lead={r.sourcesEmptyLead} action={<Button variant="secondary" onClick={() => setSources([])}>{t.ui.controls.clearSources}</Button>} />
-        : <EmptyState icon={BarChart3} title={r.emptyTitle} lead={r.emptyLead} action={<Link to="/import" className={buttonVariants()}><Download aria-hidden />{r.importBill}</Link>} />}
+      <EmptyState icon={BarChart3} title={r.emptyTitle} lead={r.emptyLead} action={<Link to="/import" className={buttonVariants()}><Download aria-hidden />{r.importBill}</Link>} />
     </Card>
   );
   const [fy, fm] = d ? ymParts(d.months[0].month) : [0, 0];
@@ -70,8 +68,8 @@ export function Reports() {
         </>} />
       {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>
         : !d ? <Card><CardTitle>{r.trend}</CardTitle><SkeletonRows rows={5} /></Card>
-        : empty ? (
-          // 空状态只占月度收支与分类占比的位置；订阅成本不依赖交易，有扣费中的订阅时照常显示
+        : empty && !sourceEmpty ? (
+          // 账本还没有交易：空状态只占月度收支与分类占比的位置；订阅成本不依赖交易，有扣费中的订阅时照常显示
           hasCosts ? (
             <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
               {emptyCard}
@@ -80,8 +78,16 @@ export function Reports() {
           ) : emptyCard
         ) : (
           <div className="grid min-w-0 gap-5">
-            <TrendCard d={d} sources={sources} view={params.get('view') === 'table' ? 'table' : 'chart'} onView={(v) => set('view', v === 'chart' ? null : v)}
-              selected={pickMonth(d, params.get('month'))} onSelect={(ym) => set('month', ym)} />
+            {/* 所选来源在月度范围内没有交易时只换掉月度收支卡；分类占比按自己的时间段取数、自己判断空 */}
+            {sourceEmpty ? (
+              <Card>
+                <CardTitle>{r.trend}</CardTitle>
+                <EmptyState icon={Wallet} title={r.sourcesEmptyTitle} lead={r.sourcesEmptyLead} action={<Button variant="secondary" onClick={() => setSources([])}>{t.ui.controls.clearSources}</Button>} />
+              </Card>
+            ) : (
+              <TrendCard d={d} sources={sources} view={params.get('view') === 'table' ? 'table' : 'chart'} onView={(v) => set('view', v === 'chart' ? null : v)}
+                selected={pickMonth(d, params.get('month'))} onSelect={(ym) => set('month', ym)} />
+            )}
             <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
               <ShareCard asOf={d.asOf} params={params} set={set} sources={sources} />
               <CostCard sort={costSort} onSort={onCostSort} />
