@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 来源：工单 02 修复时的遗留（决定日志 2026-12-07T10:44:42）；用户要求补完再验收。约定见 `.atw/spec/backend/quality-guidelines.md` 规则表「MCP 工具参数」那一行（宽松 schema + `badParam`、错误统一走 `fail()`）。
 
