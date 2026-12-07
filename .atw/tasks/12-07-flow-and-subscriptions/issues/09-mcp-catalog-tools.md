@@ -2,7 +2,7 @@
 
 **What to build:** AI 通过 MCP 能新建一级 / 二级分类、改名、把二级分类移到另一个一级下、设置商户默认分类、给商户加别名；直接生效、不进草稿箱、不能删除；只读令牌看不到这些工具。
 
-**Impl:** ready
+**Impl:** done
 
 **Blocked by:** None — can start immediately
 
