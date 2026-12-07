@@ -1,5 +1,6 @@
-// 推送通知：渠道配置、提醒类型开关与投递。投递核心与渠道无关，各渠道只实现 ChannelAdapter.send（Bark 见 notify-bark.ts）。
-// 秘密（device key 等）存在 config 里：接口只回 keySet、导出不含、日志不记。
+// 推送通知：渠道配置、提醒类型开关与投递。投递核心与渠道无关，各渠道只实现 ChannelAdapter.send
+// （Bark 见 notify-bark.ts，Telegram 见 notify-telegram.ts；bot 配置、绑定与轮询见 telegram-bot.ts）。
+// 秘密（device key 等）与 Telegram 绑定存在 config 里：接口只回 keySet / 账号名、导出不含、日志不记。
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, gt, sql } from 'drizzle-orm';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
@@ -10,6 +11,7 @@ import { msg } from './messages.ts';
 import { rule, RuleError } from './errors.ts';
 import { getAppSetting, setAppSetting } from './accounts-admin.ts';
 import { assertServerAllowed, barkAdapter, checkDeviceKey, defaultResolveHost, normalizeBarkServer, type ResolveHost } from './notify-bark.ts';
+import { botSetting, telegramAdapter } from './notify-telegram.ts';
 
 type User = typeof users.$inferSelect;
 type Channel = typeof notifyChannels.$inferSelect;
@@ -33,10 +35,10 @@ const RETRY_DELAYS = [1000, 3000, 10_000];
 
 export interface PushMessage { title: string; body: string; group: string; url?: string }
 export type SendResult = { ok: true } | { ok: false; error: string; retryAfterMs?: number };
-/** 发送时的环境：出站请求、主机名解析（测试里换成假的）与管理员的「允许内网 Bark 服务器」开关 */
-export interface SendContext { fetchImpl: Fetch; resolveHost: ResolveHost; allowPrivateBark: boolean }
+/** 发送时的环境：出站请求、主机名解析（测试里换成假的）、管理员的「允许内网 Bark 服务器」开关与当前 bot token（没配为 undefined） */
+export interface SendContext { fetchImpl: Fetch; resolveHost: ResolveHost; allowPrivateBark: boolean; telegramToken?: string }
 export interface ChannelAdapter { send(config: Record<string, string>, message: PushMessage, ctx: SendContext): Promise<SendResult> }
-const ADAPTERS: Record<ChannelType, ChannelAdapter> = { bark: barkAdapter };
+const ADAPTERS: Record<ChannelType, ChannelAdapter> = { bark: barkAdapter, telegram: telegramAdapter };
 
 export interface DeliverDeps { now: () => Date; fetchImpl?: Fetch; publicOrigin?: string; sleep?: (ms: number) => Promise<void>; resolveHost?: ResolveHost }
 
@@ -50,27 +52,44 @@ export function saveNotifyAdminSettings(db: DB, input: Record<string, unknown>) 
 }
 const sendContext = (db: DB, deps: Pick<DeliverDeps, 'fetchImpl' | 'resolveHost'>): SendContext => ({
   fetchImpl: deps.fetchImpl ?? fetch, resolveHost: deps.resolveHost ?? defaultResolveHost, allowPrivateBark: notifyAdminSettings(db).allowPrivateBark,
+  telegramToken: botSetting(db).token ?? undefined,
 });
-/** 日志里抹掉渠道配置里的秘密（服务器地址以外的值） */
-const redactConfig = (text: string, config: Record<string, string>) =>
-  Object.entries(config).reduce((acc, [k, v]) => (k === 'server' || !v ? acc : acc.split(v).join('***')), text);
+/** 日志里抹掉渠道配置里的秘密（服务器地址以外的值）与 bot token */
+const redactConfig = (text: string, config: Record<string, string>, token?: string) =>
+  Object.entries({ ...config, token: token ?? '' }).reduce((acc, [k, v]) => (k === 'server' || !v ? acc : acc.split(v).join('***')), text);
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const channelType = (v: string): ChannelType => (CHANNEL_TYPES.includes(v as ChannelType) ? (v as ChannelType) : rule(m.unknownChannel, 'type'));
-const channelOf = (db: DB, userId: string, type: ChannelType) => db.select().from(notifyChannels).where(and(eq(notifyChannels.userId, userId), eq(notifyChannels.type, type))).get();
+export const channelOf = (db: DB, userId: string, type: ChannelType) => db.select().from(notifyChannels).where(and(eq(notifyChannels.userId, userId), eq(notifyChannels.type, type))).get();
 /** 当前提醒的最大序号（reminders.seq，不复用）：启用渠道时记下，之后只推比它新的 */
-const latestReminder = (db: DB) => db.select({ n: sql<number>`coalesce(max(${reminders.seq}), 0)` }).from(reminders).get()!.n;
-const allOn = () => Object.fromEntries(NOTIFY_TYPES.map((x) => [x, true])) as Record<string, boolean>;
+export const latestReminder = (db: DB) => db.select({ n: sql<number>`coalesce(max(${reminders.seq}), 0)` }).from(reminders).get()!.n;
+export const allOn = () => Object.fromEntries(NOTIFY_TYPES.map((x) => [x, true])) as Record<string, boolean>;
 
 function view(ch: Channel, user: Pick<User, 'role'>) {
   const types = Object.fromEntries(typesFor(user).map((x) => [x, ch.types[x] !== false]));
-  const base = { status: ch.status, failCount: ch.failCount, types, keySet: !!ch.config.deviceKey };
-  return ch.type === 'bark' ? { ...base, server: ch.config.server } : base;
+  const base = { status: ch.status, failCount: ch.failCount, types };
+  return ch.type === 'bark'
+    ? { ...base, keySet: !!ch.config.deviceKey, server: ch.config.server }
+    : { ...base, bound: !!ch.config.chatId, account: ch.config.chatId ? ch.config.account : null };
 }
 
+/** telegramBot：管理员配置了 bot 时给出用户名（生成绑定链接用），没配为 null */
 export function notifySettings(db: DB, user: User) {
   const bark = channelOf(db, user.id, 'bark');
-  return { types: typesFor(user), channels: { bark: bark ? view(bark, user) : null } };
+  const telegram = channelOf(db, user.id, 'telegram');
+  const bot = botSetting(db);
+  return {
+    types: typesFor(user),
+    channels: { bark: bark ? view(bark, user) : null, telegram: telegram ? view(telegram, user) : null },
+    telegramBot: bot.token && bot.username ? { username: bot.username } : null,
+  };
+}
+
+/** 渠道能不能发：Bark 要有 device key；Telegram 要管理员配了 bot、且已绑定。能发返回 null */
+function notReady(db: DB, ch: Channel): { message: string; field?: string } | null {
+  if (ch.type === 'bark') return ch.config.deviceKey ? null : { message: m.deviceKeyRequired, field: 'deviceKey' };
+  if (!botSetting(db).token) return { message: m.tgBotMissing };
+  return ch.config.chatId ? null : { message: m.tgNotBound };
 }
 
 /** 新建或修改 Bark：首次必须填 key；之后 key 留空表示不改 */
@@ -100,7 +119,8 @@ export function setChannelEnabled(db: DB, user: User, typeParam: string, enabled
     db.update(notifyChannels).set({ status: 'disabled', updatedAt: at }).where(eq(notifyChannels.id, ch.id)).run();
     return { ok: true, message: m.disabled(m.channel[type]) };
   }
-  if (!ch.config.deviceKey) rule(m.deviceKeyRequired, 'deviceKey');
+  const problem = notReady(db, ch);
+  if (problem) rule(problem.message, problem.field);
   // 重新启用：清零连续失败；停用期间的提醒不补推
   db.update(notifyChannels).set({ status: 'enabled', failCount: 0, sinceReminder: latestReminder(db), updatedAt: at }).where(eq(notifyChannels.id, ch.id)).run();
   return { ok: true, message: m.enabled(m.channel[type]) };
@@ -123,9 +143,12 @@ const link = (origin: string | undefined, path: string | null) => (origin && pat
 /** 测试消息：当场同步发送一次，不重试，不计入连续失败 */
 export async function sendTest(db: DB, user: User, typeParam: string, deps: DeliverDeps) {
   const type = channelType(typeParam);
-  const ch = channelOf(db, user.id, type);
-  if (!ch?.config.deviceKey) rule(m.notConfigured);
-  const r = await safeSend(ADAPTERS[type], ch!, { title: m.testTitle, body: m.testBody, group: m.group, url: link(deps.publicOrigin, '/settings') }, sendContext(db, deps));
+  const ch = channelOf(db, user.id, type) ?? rule(m.notConfigured);
+  const problem = notReady(db, ch);
+  if (problem) rule(type === 'bark' ? m.notConfigured : problem.message);
+  const ctx = sendContext(db, deps);
+  const body = type === 'telegram' ? m.tgTestBody : m.testBody;
+  const r = await safeSend(ADAPTERS[type], ch, { title: m.testTitle, body, group: m.group, url: link(deps.publicOrigin, '/settings') }, ctx);
   if (!r.ok) {
     logger.warn('notify test failed', { user: user.id, channel: type });
     throw new RuleError(m.testFailed(r.error), 'test', 502);
@@ -138,7 +161,7 @@ async function safeSend(adapter: ChannelAdapter, ch: Channel, message: PushMessa
   try {
     return await adapter.send(ch.config, message, ctx);
   } catch (e) {
-    logger.error('notify send error', { user: ch.userId, channel: ch.type, error: redactConfig(e instanceof Error ? e.message : String(e), ch.config) });
+    logger.error('notify send error', { user: ch.userId, channel: ch.type, error: redactConfig(e instanceof Error ? e.message : String(e), ch.config, ctx.telegramToken) });
     return { ok: false, error: m.unreachable };
   }
 }
@@ -154,7 +177,7 @@ async function sendWithRetry(adapter: ChannelAdapter, ch: Channel, message: Push
   }
 }
 
-function remindUser(db: DB, userId: string, kind: string, refKey: string, title: string) {
+export function remindUser(db: DB, userId: string, kind: string, refKey: string, title: string) {
   db.insert(reminders).values({ id: randomUUID(), userId, ledgerId: null, kind, refKey, title, link: '/settings', tone: 'warning' }).onConflictDoNothing().run();
 }
 
@@ -168,11 +191,13 @@ export async function deliverNotifications(db: DB, deps: DeliverDeps) {
   const chans = db.select({ ch: notifyChannels, role: users.role }).from(notifyChannels).innerJoin(users, eq(users.id, notifyChannels.userId))
     .where(and(eq(notifyChannels.status, 'enabled'), eq(users.status, 'active'))).all();
   for (const { ch: initial, role } of chans) {
+    // 管理员清空 bot 时 Telegram 渠道已全部停用；这里再挡一下，免得没有 bot 时空记失败
+    if (initial.type === 'telegram' && !ctx.telegramToken) continue;
     // 一个渠道出意外不影响其他渠道和调度器后面的任务
     try {
       await deliverChannel(db, initial, role, ctx, sleep, deps);
     } catch (e) {
-      logger.error('notify channel failed', { user: initial.userId, channel: initial.type, error: redactConfig(e instanceof Error ? e.message : String(e), initial.config) });
+      logger.error('notify channel failed', { user: initial.userId, channel: initial.type, error: redactConfig(e instanceof Error ? e.message : String(e), initial.config, ctx.telegramToken) });
     }
   }
 }
@@ -213,42 +238,49 @@ async function deliverChannel(db: DB, initial: Channel, role: User['role'], ctx:
     }
 }
 
-/** 导出：只带类型开关与服务器地址，不含 device key */
+/** 导出：只带类型开关（Bark 另带服务器地址），不含 device key 与 Telegram 绑定 */
 export function exportChannels(db: DB, userId: string) {
   return db.select().from(notifyChannels).where(eq(notifyChannels.userId, userId)).orderBy(asc(notifyChannels.type)).all()
-    .map((ch) => ({ type: ch.type, server: ch.config.server, types: { ...allOn(), ...ch.types } }));
+    .map((ch) => {
+      const types = { ...allOn(), ...ch.types };
+      return ch.type === 'bark' ? { type: ch.type, server: ch.config.server, types } : { type: ch.type, types };
+    });
 }
 
+export type RestoredChannels = Partial<Record<ChannelType, 'created' | 'merged'>>;
 /**
- * 恢复：逐项校验，不合法整份拒绝（调用方在事务里）。用户已有 Bark 时只合并类型开关，保留 key、地址与状态（'merged'）；
- * 没有时按文件建一个停用、待重填 key 的渠道（'created'）。文件里没有 Bark 返回 null
+ * 恢复：逐项校验，不合法整份拒绝（调用方在事务里）。用户已有同类渠道时只合并类型开关，保留 key / 绑定、地址与状态（'merged'）；
+ * 没有时按文件建一个停用的渠道（'created'）：Bark 待重填 key，Telegram 待重新绑定。返回文件里出现的各类渠道的处理结果
  */
-export function restoreChannels(db: DB, userId: string, list: unknown): 'created' | 'merged' | null {
+export function restoreChannels(db: DB, userId: string, list: unknown): RestoredChannels {
   if (!Array.isArray(list)) rule(t.rule.restoreInvalid);
-  let bark: 'created' | 'merged' | null = null;
+  const done: RestoredChannels = {};
   for (const x of list as unknown[]) {
     const item = x as { type?: unknown; server?: unknown; types?: unknown };
-    if (!item || typeof item !== 'object' || item.type !== 'bark') rule(t.rule.restoreInvalid);
-    let server: string;
-    try {
-      server = normalizeBarkServer(item.server);
-    } catch (e) {
-      if (e instanceof RuleError) rule(t.rule.restoreInvalid);
-      throw e;
+    if (!item || typeof item !== 'object' || !CHANNEL_TYPES.includes(item.type as ChannelType)) rule(t.rule.restoreInvalid);
+    const type = item.type as ChannelType;
+    let config: Record<string, string> = {};
+    if (type === 'bark') {
+      try {
+        config = { server: normalizeBarkServer(item.server), deviceKey: '' };
+      } catch (e) {
+        if (e instanceof RuleError) rule(t.rule.restoreInvalid);
+        throw e;
+      }
     }
     const types = item.types;
     if (!types || typeof types !== 'object' || Array.isArray(types)) rule(t.rule.restoreInvalid);
     const entries = Object.entries(types as Record<string, unknown>);
     if (entries.some(([k, v]) => !NOTIFY_TYPES.includes(k as NotifyType) || typeof v !== 'boolean')) rule(t.rule.restoreInvalid);
     const fileTypes = Object.fromEntries(entries) as Record<string, boolean>;
-    const existing = channelOf(db, userId, 'bark');
+    const existing = channelOf(db, userId, type);
     if (existing) {
       db.update(notifyChannels).set({ types: { ...existing.types, ...fileTypes } }).where(eq(notifyChannels.id, existing.id)).run();
-      bark = 'merged';
+      done[type] = 'merged';
     } else {
-      db.insert(notifyChannels).values({ id: randomUUID(), userId, type: 'bark', status: 'disabled', config: { server: server!, deviceKey: '' }, types: { ...allOn(), ...fileTypes }, failCount: 0 }).run();
-      bark = 'created';
+      db.insert(notifyChannels).values({ id: randomUUID(), userId, type, status: 'disabled', config, types: { ...allOn(), ...fileTypes }, failCount: 0 }).run();
+      done[type] = 'created';
     }
   }
-  return bark;
+  return done;
 }

@@ -26,6 +26,7 @@ import { logger } from '../logger.ts';
 import { createMcpRoute } from '../mcp/server.ts';
 import { notifyAdminSettings, notifySettings, saveBark, saveNotifyAdminSettings, sendTest, setChannelEnabled, setChannelTypes } from '../services/notify.ts';
 import type { ResolveHost } from '../services/notify-bark.ts';
+import { createBindCode, saveTelegramBot, telegramAdminView, testTelegramBot, unbindTelegram } from '../services/telegram-bot.ts';
 
 interface AppConfig {
   dataDir: string;
@@ -38,7 +39,7 @@ export interface AppDeps {
   db: DB;
   config: AppConfig;
   now: () => Date;
-  /** 出站请求（Bark 测试消息）；测试里换成假服务器 */
+  /** 出站请求（Bark 与 Telegram）；测试里换成假服务器 */
   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
   /** 主机名解析（检查 Bark 服务器是否内网）；测试里换成假的 */
   resolveHost?: ResolveHost;
@@ -238,6 +239,8 @@ export function createApp(deps: AppDeps) {
   // ───────── 通知渠道（只作用于自己的渠道；秘密不回显） ─────────
   authed.get('/notify', (c) => c.json(notifySettings(db, c.get('user'))));
   authed.put('/notify/bark', async (c) => c.json(await saveBark(db, c.get('user'), await body(c), now(), { resolveHost: deps.resolveHost })));
+  authed.post('/notify/telegram/bind-code', (c) => c.json(createBindCode(db, c.get('user'), now())));
+  authed.delete('/notify/telegram/binding', (c) => c.json(unbindTelegram(db, c.get('user'), now())));
   authed.put('/notify/:type/status', async (c) => c.json(setChannelEnabled(db, c.get('user'), c.req.param('type'), (await body<{ enabled: unknown }>(c)).enabled, now())));
   authed.put('/notify/:type/types', async (c) => c.json(setChannelTypes(db, c.get('user'), c.req.param('type'), (await body<{ types: unknown }>(c)).types)));
   authed.post('/notify/:type/test', async (c) => c.json(await sendTest(db, c.get('user'), c.req.param('type'), { now, fetchImpl: deps.fetchImpl, resolveHost: deps.resolveHost, publicOrigin: config.publicOrigin })));
@@ -275,6 +278,9 @@ export function createApp(deps: AppDeps) {
     if (!r.ok) throw new RuleError(t.reminder.backupFailed(r.error), undefined, 500);
     return c.json({ ok: true, message: msg.settings.backupDone(r.fileName) });
   });
+  admin.get('/telegram', (c) => c.json(telegramAdminView(db)));
+  admin.put('/telegram', async (c) => c.json(await saveTelegramBot(db, await body(c), { fetchImpl: deps.fetchImpl, now: now() })));
+  admin.post('/telegram/test', async (c) => c.json(await testTelegramBot(db, { fetchImpl: deps.fetchImpl })));
   admin.get('/notify', (c) => c.json(notifyAdminSettings(db)));
   admin.put('/notify', async (c) => c.json(saveNotifyAdminSettings(db, await body(c))));
   authed.route('/admin', admin);

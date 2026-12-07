@@ -2483,9 +2483,13 @@ export class LedgerService {
       }
       // 导出不含令牌；恢复后旧令牌一律失效，结果文字里说明
       revokeAllApiTokens(this.db, this.scope.userId, new Date());
-      // 文件不含 device key：新建的 Bark 渠道停用待重填；已有的只合并类型开关
-      const bark = d.notify === undefined ? null : restoreChannels(this.db, this.scope.userId, d.notify);
-      return { ok: true, message: `${t.result.restored}${bark === 'created' ? t.result.restoredBark : bark === 'merged' ? t.result.restoredBarkMerged : ''}` };
+      // 文件不含 device key 与 Telegram 绑定：新建的渠道停用，待重填 key / 重新绑定；已有的只合并类型开关
+      const ch = d.notify === undefined ? {} : restoreChannels(this.db, this.scope.userId, d.notify);
+      const note = (r: 'created' | 'merged' | undefined, created: string, merged: string) => (r === 'created' ? created : r === 'merged' ? merged : '');
+      return {
+        ok: true,
+        message: `${t.result.restored}${note(ch.bark, t.result.restoredBark, t.result.restoredBarkMerged)}${note(ch.telegram, t.result.restoredTelegram, t.result.restoredTelegramMerged)}`,
+      };
     });
   }
   /** 便于比较两次导出：ID 换成按出现顺序编号，去掉导出时间与原始文件位置 */

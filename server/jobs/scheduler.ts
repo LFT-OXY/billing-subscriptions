@@ -1,4 +1,5 @@
 // 进程内定时任务：每个用户按自己的时区每天跑一次（生成扣费期、自动记账、提醒）；每天拉取汇率；按管理员设置备份。
+// 另有一个 Telegram 长轮询循环：配置了 bot token 时持续 getUpdates，清空后停下（每 5 秒看一次是否又配上了）。
 import { eq } from 'drizzle-orm';
 import { todayIn } from '../../shared/dates.ts';
 import type { DB } from '../db/index.ts';
@@ -8,6 +9,7 @@ import { getAppSetting, getSettings, ledgerOf, setAppSetting } from '../services
 import { getBackupSettings, runBackup } from '../services/backup.ts';
 import { fetchRates } from '../services/fx-fetch.ts';
 import { deliverNotifications } from '../services/notify.ts';
+import { POLL_TIMEOUT_SEC, pollTelegramOnce } from '../services/telegram-bot.ts';
 import { LedgerService } from '../services/ledger.ts';
 import { logger } from '../logger.ts';
 
@@ -72,15 +74,34 @@ export function createScheduler(deps: SchedulerDeps) {
       running = false;
     }
   }
+  /** 轮询一次（测试里直接调用；timeoutSec 为 0 即短轮询） */
+  const pollTelegram = (timeoutSec = 0) => pollTelegramOnce(deps.db, { fetchImpl: deps.fetchImpl, now: deps.now, timeoutSec });
   let timer: NodeJS.Timeout | null = null;
+  let stopped = false;
+  async function pollLoop() {
+    while (!stopped) {
+      let r: Awaited<ReturnType<typeof pollTelegram>>;
+      try {
+        r = await pollTelegram(POLL_TIMEOUT_SEC);
+      } catch (e) {
+        // 处理某条更新时出错（如数据库异常）：记日志后退避，循环不退出。错误信息来自本地处理，不含 token
+        logger.error('telegram poll error', { error: e instanceof Error ? e.message : String(e) });
+        r = 'error';
+      }
+      if (r !== 'ok') await new Promise<void>((res) => setTimeout(res, r === 'idle' ? 5000 : 15_000).unref());
+    }
+  }
   return {
     tick,
+    pollTelegram,
     start(intervalMs = 10 * 60e3) {
       void tick();
       timer = setInterval(() => void tick(), intervalMs);
       timer.unref();
+      void pollLoop();
     },
     stop() {
+      stopped = true;
       if (timer) clearInterval(timer);
     },
   };

@@ -378,11 +378,12 @@ export const backups = sqliteTable('backups', {
   createdAt: createdAt(),
 });
 
-/** 推送渠道类型；工单 08 的 Telegram 在此追加 */
-export const CHANNEL_TYPES = ['bark'] as const;
+/** 推送渠道类型 */
+export const CHANNEL_TYPES = ['bark', 'telegram'] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 /**
- * 用户的推送渠道（每人每种一个）。config 含秘密（Bark device key），明文存库、接口不回显、导出不含。
+ * 用户的推送渠道（每人每种一个）。config 含秘密（Bark device key）或绑定关系（Telegram chat id、用户 id、账号名），
+ * 明文存库；key 接口不回显，二者导出都不含。Telegram 解绑或换 bot 后 config 清空、渠道保留类型开关。
  * types 为各提醒类型开关；sinceReminder 是启用那一刻提醒表的最大 rowid，只推比它新的提醒（不补推）。
  */
 export const notifyChannels = sqliteTable('notify_channels', {
@@ -409,3 +410,12 @@ export const notifyDeliveries = sqliteTable('notify_deliveries', {
   createdAt: createdAt(),
   sentAt: text('sent_at'),
 }, (t) => [uniqueIndex('notify_deliveries_reminder_channel').on(t.reminderId, t.channelId)]);
+
+/** Telegram 一次性绑定码：只存哈希，10 分钟有效，用过即失效（usedAt）；换 bot 时全部删除 */
+export const telegramBindCodes = sqliteTable('telegram_bind_codes', {
+  codeHash: text('code_hash').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  expiresAt: text('expires_at').notNull(),
+  usedAt: text('used_at'),
+  createdAt: createdAt(),
+});
