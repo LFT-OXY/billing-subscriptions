@@ -54,12 +54,12 @@ AI 客户端（Claude Code、Codex、pi、omp 等）通过 MCP 连接自己的�
 
 - 端点：部署地址 + `/mcp`，例如 `https://bills.example.com/mcp`。用 `Authorization: Bearer <令牌>` 鉴权，不走登录会话。
 - 令牌：每个成员在设置页「AI 接入（MCP 令牌）」里自己创建，每人最多 20 个有效令牌；令牌只在创建时显示一次，服务器只存它的哈希。档位三选一：
-  - 只读：查询账户、交易、分类、商户、订阅和汇率。
-  - 提交草稿：只读，加上提交交易 / 订阅草稿、提议修改或删除、上传附件；都要成员在草稿箱确认。
-  - 确认草稿：提交草稿，加上自动确认无阻碍项的交易 / 订阅草稿；修改和删除提议仍只能在网页上确认。
+  - 只读：`list_accounts`、`list_categories`、`list_merchants`、`list_transactions`、`list_subscriptions`、`list_ai_drafts`、`get_fx_rate`，查询账户、分类、商户、交易、订阅、AI 提交的草稿和汇率。
+  - 提交草稿：只读的全部工具，加上 `submit_transaction_drafts`、`submit_subscription_draft`、`propose_modify`、`propose_delete`、`upload_attachment`，即提交交易 / 订阅草稿、提议修改或删除、给草稿上传附件；都要成员在草稿箱确认。
+  - 确认草稿：提交草稿的全部工具，加上 `confirm_drafts`：由 AI 调用这个工具确认指定的草稿（一次 1–50 条），服务端不会自己确认。只确认来源为 AI 或手动、类型为交易或订阅、没有阻碍项的待处理草稿；导入的账单草稿、修改和删除提议（只能由成员在网页上确认）、有阻碍项的草稿逐条拒绝并给出原因，不影响其余草稿。
 - 客户端配置：设置页「AI 接入（MCP 令牌）」下的「接入配置」给出可直接复制的 JSON（Claude Code / pi / omp）和 TOML（Codex）配置及各客户端的注意事项，地址已按部署填好；令牌放在启动客户端的环境变量 `BILLING_MCP_TOKEN` 里。客户端里的地址要填最终的 https 地址，不要填会被反向代理跳转的地址。
 - `PUBLIC_ORIGIN`：
-  - 设了：设置页显示的接入地址就是它 + `/mcp`；请求的 Host（`TRUST_PROXY=true` 时取 `X-Forwarded-Host`）必须与它的主机一致，否则返回 403，所以反向代理要把原始 Host 传给后端；带 `Origin` 头的请求，Origin 必须等于它。
+  - 设了：设置页显示的接入地址就是它 + `/mcp`；请求的 Host（`TRUST_PROXY=true` 时取 `X-Forwarded-Host`）必须与它的主机和端口都一致，否则返回 403，所以反向代理要把原始 Host 传给后端；用非默认端口对外访问时（例如 `http://192.168.1.10:8787`），要把端口写进 `PUBLIC_ORIGIN`；带 `Origin` 头的请求，Origin 必须等于它。
   - 不设：接入地址和 Origin 校验按请求推断（协议与主机，信任代理时取转发头），不校验 Host。公网部署建议设上。
 - 限流：每个令牌每分钟 60 次，超出返回 429 并带 `Retry-After: 60`。
 - 附件：单个附件不超过 `MAX_UPLOAD_MB`，支持 PNG、JPEG、WebP、PDF，每条草稿最多 5 个。
