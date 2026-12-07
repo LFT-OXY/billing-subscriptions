@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 来源：验收时发现（2026-12-07，决定日志验收结论行；用户要求开工单补完再验收）。完成标准「公开接口和用户可见行为有文档」未满足。
 
