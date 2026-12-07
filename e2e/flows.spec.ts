@@ -1509,6 +1509,49 @@ test('草稿箱：AI 经 MCP 提交的一批草稿显示「AI · 令牌名 · �
   await expect(page.getByRole('button', { name: /^AI 书店/ })).toHaveCount(0);
 });
 
+test('草稿箱：AI 订阅草稿与改了 autoPost/remindDays 的修改提议显示中文设置名与值，不出现 autoPost/remindDays/true/false', async ({ page }) => {
+  await login(page);
+  const acc = (await (await page.request.post('/api/accounts', { data: { name: '订阅设置测试卡', type: 'credit', currency: 'CNY' } })).json()).data as { id: string };
+  const sub = (await (await page.request.post('/api/subscriptions', { data: { name: '设置提议会员', amount: 2500, currency: 'CNY', accountId: acc.id, startDate: shanghaiToday(), cycle: { unit: 'month', every: 1 } } })).json()).data as { id: string };
+  const { token } = await (await page.request.post('/api/mcp-tokens', { data: { name: '订阅助手', scope: 'submit' } })).json() as { token: string };
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const r = await page.request.post('/mcp', {
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25' },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+    });
+    expect(r.status()).toBe(200);
+    const text = await r.text();
+    const body = JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data:'))!.slice(5));
+    expect(body.result.isError ?? false).toBe(false);
+  };
+  const base = { amount: 30, accountId: acc.id, cycleUnit: 'month', startDate: shanghaiToday() };
+  // 没带这两项：显示生效的默认值（开、3 天）；带了：按草稿里的值显示
+  await tool('submit_subscription_draft', { idempotencyKey: 'e2e-sub-defaults', sourceNote: '邮件', name: '默认设置会员', ...base });
+  await tool('submit_subscription_draft', { idempotencyKey: 'e2e-sub-explicit', sourceNote: '邮件', name: '只提醒会员', ...base, autoPost: false, remindDays: 7 });
+  await tool('propose_modify', { idempotencyKey: 'e2e-sub-modify', sourceNote: '账单', targetType: 'subscription', targetId: sub.id, changes: { autoPost: false, remindDays: 7 }, reason: '扣款已在账单里' });
+
+  await page.goto('/drafts?filter=ai');
+  const card = (name: string) => page.locator('li').filter({ hasText: '订阅草稿' }).filter({ hasText: name }).last();
+  await expect(card('默认设置会员')).toContainText('到期自动记一笔：开');
+  await expect(card('默认设置会员')).toContainText('提前几天提醒：3 天');
+  await expect(card('只提醒会员')).toContainText('到期自动记一笔：关');
+  await expect(card('只提醒会员')).toContainText('提前几天提醒：7 天');
+
+  const proposal = page.locator('li').filter({ hasText: '修改提议' }).filter({ hasText: '设置提议会员' }).last();
+  const row = (label: string) => proposal.getByRole('row').filter({ has: page.getByRole('rowheader', { name: label, exact: true }) });
+  await expect(row('到期自动记一笔').getByRole('cell')).toHaveText(['开', '关']);
+  await expect(row('提前几天提醒').getByRole('cell')).toHaveText(['3 天', '7 天']);
+  for (const el of [card('默认设置会员'), card('只提醒会员'), proposal]) {
+    for (const raw of ['autoPost', 'remindDays', 'true', 'false']) await expect(el).not.toContainText(raw);
+  }
+
+  // 清掉本用例的草稿，不影响后面的用例
+  for (const name of ['默认设置会员', '只提醒会员']) await card(name).getByRole('button', { name: '丢弃' }).click();
+  await proposal.getByRole('button', { name: '丢弃' }).click();
+  await expect(page.getByText('只提醒会员')).toHaveCount(0);
+  await expect(page.getByText('设置提议会员')).toHaveCount(0);
+});
+
 /** 生成一张真实可显示的 PNG（模拟小票截图：浅底加几条深色横线），给附件缩略图与预览用 */
 function receiptPng(w = 120, h = 160) {
   const crcTable = Array.from({ length: 256 }, (_, n) => {

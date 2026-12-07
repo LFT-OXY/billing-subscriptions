@@ -12,6 +12,7 @@ import { formatMoney, t } from '@/lib/i18n';
 import { EASE_OUT } from '@/lib/motion';
 import { useAccounts, useCategories, useDrafts, useLedgerAction } from '@/lib/queries';
 import type { Account, Category, Draft } from '@/lib/types';
+import { SUB_DEFAULTS } from '@shared/subscription.ts';
 
 const dr = t.ui.drafts;
 type Filter = 'all' | 'problems' | 'import' | 'ai';
@@ -262,6 +263,7 @@ function SubDraft({ d }: { d: Draft }) {
             <p className="num text-[14px] text-text-2">{p.cycle ? t.cycleLabel(p.cycle.every, p.cycle.unit) : ''} · {formatMoney(p.amount, p.currency)}{p.startDate ? ` · ${t.ui.subForm.start} ${md(p.startDate)}` : ''}</p>
           </div>
         </div>
+        <p className="num mt-2 text-[14px] text-text-2">{t.ui.subForm.autoPost}：{onOff(p.autoPost ?? SUB_DEFAULTS.autoPost)} · {t.ui.subForm.remind}：{dr.days(p.remindDays ?? SUB_DEFAULTS.remindDays)}</p>
         {p.note && <p className="mt-2 text-[14px] text-text-2">{p.note}</p>}
         <Attachments items={d.attachments} className="mt-3" />
       </div>
@@ -276,7 +278,9 @@ function SubDraft({ d }: { d: Draft }) {
 const FIELD_LABEL: Record<string, string> = {
   date: t.ui.tx.date, amount: t.ui.quickAdd.amount, merchantName: t.ui.tx.merchant, categoryId: t.ui.tx.category, accountId: t.ui.tx.account, note: t.ui.tx.note,
   name: t.ui.subForm.name, cycleUnit: t.ui.subForm.unit, cycleEvery: t.ui.subForm.every, startDate: t.ui.subForm.start, trialEnd: t.ui.subForm.trialEnd,
+  autoPost: t.ui.subForm.autoPost, remindDays: t.ui.subForm.remind,
 };
+const onOff = (v: boolean) => (v ? dr.on : dr.off);
 function ProposalDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: Category[] }) {
   const p = d.payload;
   const [asking, setAsking] = useState(false);
@@ -295,6 +299,8 @@ function ProposalDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; c
       return c ? (parent ? `${parent.name} / ${c.name}` : c.name) : String(v);
     }
     if (k === 'date' || k === 'startDate' || k === 'trialEnd') return md(String(v));
+    if (k === 'autoPost') return onOff(Boolean(v));
+    if (k === 'remindDays') return dr.days(Number(v));
     return String(v);
   };
   const keys = Object.keys(p.after ?? p.before ?? {});

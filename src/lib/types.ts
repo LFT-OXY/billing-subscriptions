@@ -50,6 +50,8 @@ export interface Draft {
     kind: Tx['kind']; date: string; time: string | null; amount: number; currency: Currency; accountId: string | null; merchantId: string | null; merchantName: string;
     categoryId: string | null; note: string; platform?: string | null; payMethodRaw?: string | null;
     targetType?: 'transaction' | 'subscription'; targetId?: string; targetVersion?: number; before?: Record<string, unknown>; after?: Record<string, unknown>; reason?: string; name?: string; cycle?: { unit: string; every: number }; startDate?: string;
+    /** 订阅草稿：没带时按服务端默认值生效（`SUB_DEFAULTS`） */
+    autoPost?: boolean; remindDays?: number;
   };
   attachments: Attachment[];
   title: string; sourceLabel: string; blockers: Blocker[]; accountName: string | null; categoryLabel: string | null; target: Tx | null;

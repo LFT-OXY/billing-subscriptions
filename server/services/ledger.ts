@@ -5,6 +5,7 @@ import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, not
 import { alias, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { addDays, dayOfMonth, diffDays, isIsoDate, isValidTimeZone, monthEnd, monthOf } from '../../shared/dates.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
+import { SUB_DEFAULTS } from '../../shared/subscription.ts';
 import { CURRENCIES, CURRENCY_CODES, convertFromBase, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
 import type { DB } from '../db/index.ts';
 import {
@@ -2002,7 +2003,7 @@ export class LedgerService {
     return this.db.insert(subscriptions).values({
       id: randomUUID(), ledgerId: this.ledgerId, name: x.name.trim(), icon: x.icon ?? '', amount: x.amount, currency: x.currency, accountId: x.accountId,
       cycleUnit: x.cycle.unit, cycleEvery: x.cycle.every, startDate: x.startDate, anchorDay: dayOfMonth(x.startDate), trackFrom,
-      trialEnd: x.trialEnd || null, trialAmount: x.trialAmount ?? 0, categoryId: x.categoryId ?? null, autoPost: x.autoPost ?? true, remindDays: x.remindDays ?? 3, note: x.note ?? '',
+      trialEnd: x.trialEnd || null, trialAmount: x.trialAmount ?? 0, categoryId: x.categoryId ?? null, autoPost: x.autoPost ?? SUB_DEFAULTS.autoPost, remindDays: x.remindDays ?? SUB_DEFAULTS.remindDays, note: x.note ?? '',
     }).returning().get();
   }
   addSubscription(x: SubscriptionInput): Result<SubRow> {
