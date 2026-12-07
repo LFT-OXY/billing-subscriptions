@@ -9,6 +9,7 @@ import { getAppSetting, getSettings, ledgerOf, setAppSetting } from '../services
 import { getBackupSettings, runBackup } from '../services/backup.ts';
 import { fetchRates } from '../services/fx-fetch.ts';
 import { deliverNotifications } from '../services/notify.ts';
+import type { BarkFetch } from '../services/notify-bark.ts';
 import { POLL_TIMEOUT_SEC, pollTelegramOnce, sendTelegramDigests } from '../services/telegram-bot.ts';
 import { LedgerService } from '../services/ledger.ts';
 import { logger } from '../logger.ts';
@@ -19,6 +20,8 @@ export interface SchedulerDeps {
   now: () => Date;
   fxSource?: string;
   fetchImpl?: Parameters<typeof fetchRates>[2] extends infer O ? (O extends { fetchImpl?: infer F } ? F : never) : never;
+  /** Bark 的出站请求（第三个参数是已检查的地址）；默认锁定地址连接，测试里换成假服务器 */
+  barkFetch?: BarkFetch;
   /** 推送里的跳转链接用部署的公网地址；没配就不带链接 */
   publicOrigin?: string;
   /** 推送重试之间的等待；测试里换成立即返回 */
@@ -65,7 +68,7 @@ export function createScheduler(deps: SchedulerDeps) {
       }
       // 最后推送：本轮新写的提醒（每日核对、汇率、备份失败）同一轮里推出去
       try {
-        await deliverNotifications(deps.db, { now: deps.now, fetchImpl: deps.fetchImpl, publicOrigin: deps.publicOrigin, sleep: deps.sleep, resolveHost: deps.resolveHost });
+        await deliverNotifications(deps.db, { now: deps.now, fetchImpl: deps.fetchImpl, barkFetch: deps.barkFetch, publicOrigin: deps.publicOrigin, sleep: deps.sleep, resolveHost: deps.resolveHost });
       } catch (e) {
         logger.error('notify delivery failed', { error: e instanceof Error ? e.message : String(e) });
       }

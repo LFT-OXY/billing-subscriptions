@@ -25,7 +25,7 @@ import { msg } from '../services/messages.ts';
 import { logger } from '../logger.ts';
 import { createMcpRoute } from '../mcp/server.ts';
 import { notifyAdminSettings, notifySettings, saveBark, saveNotifyAdminSettings, sendTest, setChannelEnabled, setChannelTypes } from '../services/notify.ts';
-import type { ResolveHost } from '../services/notify-bark.ts';
+import type { BarkFetch, ResolveHost } from '../services/notify-bark.ts';
 import { createBindCode, saveTelegramBot, telegramAdminView, testTelegramBot, unbindTelegram } from '../services/telegram-bot.ts';
 import { saveDigest } from '../services/telegram-digest.ts';
 
@@ -40,8 +40,10 @@ export interface AppDeps {
   db: DB;
   config: AppConfig;
   now: () => Date;
-  /** 出站请求（Bark 与 Telegram）；测试里换成假服务器 */
+  /** 出站请求（Telegram 等）；测试里换成假服务器 */
   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
+  /** Bark 的出站请求（第三个参数是已检查的地址）；默认锁定地址连接，测试里换成假服务器 */
+  barkFetch?: BarkFetch;
   /** 主机名解析（检查 Bark 服务器是否内网）；测试里换成假的 */
   resolveHost?: ResolveHost;
 }
@@ -245,7 +247,7 @@ export function createApp(deps: AppDeps) {
   authed.put('/notify/telegram/digest', async (c) => c.json(saveDigest(db, c.get('user'), await body(c), now())));
   authed.put('/notify/:type/status', async (c) => c.json(setChannelEnabled(db, c.get('user'), c.req.param('type'), (await body<{ enabled: unknown }>(c)).enabled, now())));
   authed.put('/notify/:type/types', async (c) => c.json(setChannelTypes(db, c.get('user'), c.req.param('type'), (await body<{ types: unknown }>(c)).types)));
-  authed.post('/notify/:type/test', async (c) => c.json(await sendTest(db, c.get('user'), c.req.param('type'), { now, fetchImpl: deps.fetchImpl, resolveHost: deps.resolveHost, publicOrigin: config.publicOrigin })));
+  authed.post('/notify/:type/test', async (c) => c.json(await sendTest(db, c.get('user'), c.req.param('type'), { now, fetchImpl: deps.fetchImpl, barkFetch: deps.barkFetch, resolveHost: deps.resolveHost, publicOrigin: config.publicOrigin })));
 
   // ───────── 管理员：只有账号信息与备份，没有任何账本内容 ─────────
   const admin = new Hono<Env>();

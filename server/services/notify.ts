@@ -38,12 +38,12 @@ const RETRY_DELAYS = [1000, 3000, 10_000];
 export interface PushMessage { title: string; body: string; group: string; url?: string }
 export type SendResult = { ok: true } | { ok: false; error: string; retryAfterMs?: number };
 /** 发送时的环境：出站请求、主机名解析（测试里换成假的）、管理员的「允许内网 Bark 服务器」开关与当前 bot token（没配为 undefined）。
- * barkFetch 是 Bark 的出站请求，第三个参数是已检查的地址；注入了 fetchImpl 时用它（会多收到这个参数），否则用锁定地址的 pinnedFetch */
+ * Bark 的出站请求单独走 barkFetch（第三个参数是已检查的地址），默认锁定地址的 pinnedFetch，不从通用 fetchImpl 回退 */
 export interface SendContext { fetchImpl: Fetch; barkFetch: BarkFetch; resolveHost: ResolveHost; allowPrivateBark: boolean; telegramToken?: string }
 export interface ChannelAdapter { send(config: Record<string, string>, message: PushMessage, ctx: SendContext): Promise<SendResult> }
 const ADAPTERS: Record<ChannelType, ChannelAdapter> = { bark: barkAdapter, telegram: telegramAdapter };
 
-export interface DeliverDeps { now: () => Date; fetchImpl?: Fetch; publicOrigin?: string; sleep?: (ms: number) => Promise<void>; resolveHost?: ResolveHost }
+export interface DeliverDeps { now: () => Date; fetchImpl?: Fetch; barkFetch?: BarkFetch; publicOrigin?: string; sleep?: (ms: number) => Promise<void>; resolveHost?: ResolveHost }
 
 /** 全站设置：允许把 Bark 服务器填成内网地址（默认关，只有管理员能改） */
 const ALLOW_PRIVATE_KEY = 'notify-allow-private-bark';
@@ -53,8 +53,8 @@ export function saveNotifyAdminSettings(db: DB, input: Record<string, unknown>) 
   setAppSetting(db, ALLOW_PRIVATE_KEY, input.allowPrivateBark);
   return { ok: true, message: input.allowPrivateBark ? m.allowPrivateOn : m.allowPrivateOff, settings: notifyAdminSettings(db) };
 }
-const sendContext = (db: DB, deps: Pick<DeliverDeps, 'fetchImpl' | 'resolveHost'>): SendContext => ({
-  fetchImpl: deps.fetchImpl ?? fetch, barkFetch: deps.fetchImpl ?? pinnedFetch, resolveHost: deps.resolveHost ?? defaultResolveHost, allowPrivateBark: notifyAdminSettings(db).allowPrivateBark,
+const sendContext = (db: DB, deps: Pick<DeliverDeps, 'fetchImpl' | 'barkFetch' | 'resolveHost'>): SendContext => ({
+  fetchImpl: deps.fetchImpl ?? fetch, barkFetch: deps.barkFetch ?? pinnedFetch, resolveHost: deps.resolveHost ?? defaultResolveHost, allowPrivateBark: notifyAdminSettings(db).allowPrivateBark,
   telegramToken: botSetting(db).token ?? undefined,
 });
 /** 日志里抹掉渠道配置里的秘密（服务器地址以外的值）与 bot token */
