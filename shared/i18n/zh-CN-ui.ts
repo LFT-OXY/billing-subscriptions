@@ -1,4 +1,10 @@
 // 界面文字（zh-CN）。组件里不直接写中文，一律从这里取。
+
+/** 提醒中心的 9 类提醒名（宽限期与可能漏扣同一类）：推送标题与设置页开关共用这一份 */
+export const notifyType: Record<string, string> = {
+  due: '订阅即将扣费', trial: '试用转正', 'price-change': '金额变化', grace: '宽限期 / 可能漏扣', 'auto-posted': '订阅自动记账',
+  repayment: '还款日', calibrate: '余额校准', 'fx-failed': '汇率拉取失败', 'backup-failed': '备份失败',
+};
 export const ui = {
   nav: { overview: '总览', subscriptions: '订阅', drafts: '草稿箱', transactions: '交易', reports: '统计', catalog: '分类与商户', accounts: '账户', import: '导入账单', settings: '设置', reminders: '提醒', logout: '退出登录', quickAdd: '记一笔', search: '搜索', searchPlaceholder: '搜索商户或备注', menu: '账号菜单', main: '主导航' },
   common: {
@@ -182,10 +188,7 @@ export const ui = {
     tgSwitchNote: '换成另一个机器人会让所有成员的绑定作废，他们会在提醒中心收到需要重新绑定的提示。',
     tgTest: '测试连接', tgTesting: '正在连接…', tgClear: '清空 token',
     tgClearTitle: '清空 Telegram bot token？', tgClearBody: '清空后所有成员的 Telegram 推送都会停用，机器人不再收消息。之后重填同一个机器人，成员的绑定仍然保留，需要各自重新启用。',
-    typeLabels: {
-      due: '订阅即将扣费', trial: '试用转正', 'price-change': '金额变化', grace: '宽限期 / 可能漏扣', 'auto-posted': '订阅自动记账',
-      repayment: '还款日', calibrate: '余额校准', 'fx-failed': '汇率拉取失败', 'backup-failed': '备份失败（仅管理员）',
-    } as Record<string, string>,
+    typeLabels: { ...notifyType, 'backup-failed': `${notifyType['backup-failed']}（仅管理员）` } as Record<string, string>,
   },
   reports: {
     title: '统计', subtitle: (range: string) => `${range} · 折合人民币`, emptySubtitle: '还没有可统计的交易',

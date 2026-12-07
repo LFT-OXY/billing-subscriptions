@@ -284,6 +284,7 @@ describe('失败重试与自动停用', () => {
     const rs = await remindersOf(u);
     expect(rs.filter((r) => r.kind === 'push-failed')).toHaveLength(1);
     expect(rs.find((r) => r.kind === 'push-failed')!.title).toContain('Bark');
+    expect(rs.find((r) => r.kind === 'push-failed')!.title).toContain('已重试 3 次');
     expect(await bark$(u)).toMatchObject({ status: 'enabled', failCount: 1 });
     bark.mode = 'ok';
     bark.pushes = [];

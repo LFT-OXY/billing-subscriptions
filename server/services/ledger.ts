@@ -1788,8 +1788,11 @@ export class LedgerService {
    * AI 与 Telegram 按钮能否处理这条草稿（两者范围相同）：本账本里存在、待处理、来源为 AI 或手动、类型为交易或订阅、没有阻碍项。
    * 能处理返回 null；否则给出原因（blocked 另带各阻碍项的说明）
    */
-  aiDraftProblem(id: string): { code: 'missing' | 'handled' | 'imported' | 'proposal' | 'blocked'; message: string; reasons?: string[] } | null {
-    const d = this.draft(id);
+  aiDraftProblem(id: string) {
+    return this.draftProblem(this.draft(id));
+  }
+  /** aiDraftProblem 的判断本身，按已取出的草稿行算；草稿汇总列出哪些也用它，保证三处范围一致 */
+  private draftProblem(d: DraftRow | undefined): { code: 'missing' | 'handled' | 'imported' | 'proposal' | 'blocked'; message: string; reasons?: string[] } | null {
     if (!d) return { code: 'missing', message: t.rule.draftNotFound };
     if (d.status !== 'pending') return { code: 'handled', message: t.rule.draftHandled };
     if (d.source !== 'ai' && d.source !== 'manual') return { code: 'imported', message: t.rule.aiConfirmImported };
@@ -1803,7 +1806,7 @@ export class LedgerService {
    */
   draftDigest(limit: number) {
     const all = this.pendingDrafts();
-    const listable = all.filter((d) => (d.source === 'ai' || d.source === 'manual') && (d.kind === 'transaction' || d.kind === 'subscription') && !this.draftBlockers(d).length).slice(0, limit);
+    const listable = all.filter((d) => !this.draftProblem(d)).slice(0, limit);
     const items = listable.map((d) => {
       const p = d.payload as { date?: string; startDate?: string; name?: string; merchantName?: string; kind?: string; amount: number; currency: Currency };
       const name = d.kind === 'subscription' ? t.draftTitle.subscription(p.name ?? '') : p.merchantName || t.kind[p.kind ?? 'expense'];

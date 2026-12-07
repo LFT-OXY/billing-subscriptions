@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, gt, sql } from 'drizzle-orm';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
+import { AUTO_DISABLE_AFTER, MAX_RETRIES } from '../../shared/notify.ts';
 import type { DB } from '../db/index.ts';
 import { CHANNEL_TYPES, notifyChannels, notifyDeliveries, reminders, users, type ChannelType } from '../db/schema.ts';
 import { logger } from '../logger.ts';
@@ -29,8 +30,6 @@ const KIND_TYPE: Record<string, NotifyType> = {
 };
 const typesFor = (user: Pick<User, 'role'>) => NOTIFY_TYPES.filter((x) => user.role === 'admin' || !ADMIN_ONLY.includes(x));
 
-export const MAX_RETRIES = 3;
-export const AUTO_DISABLE_AFTER = 5;
 /** 渠道要求的等待（Telegram 429 的 retry_after）最多等这么久；更长就不等，这次按失败处理，免得拖住整轮调度 */
 export const MAX_RETRY_AFTER_MS = 60_000;
 const RETRY_DELAYS = [1000, 3000, 10_000];
@@ -235,7 +234,7 @@ async function deliverChannel(db: DB, initial: Channel, role: User['role'], ctx:
         db.update(notifyDeliveries).set({ status: 'failed', attempts, error: res.error }).where(eq(notifyDeliveries.id, deliveryId)).run();
         const off = failCount >= AUTO_DISABLE_AFTER;
         db.update(notifyChannels).set({ failCount, ...(off ? { status: 'auto-disabled' as const, updatedAt: at } : {}) }).where(eq(notifyChannels.id, ch.id)).run();
-        remindUser(db, ch.userId, 'push-failed', `push-failed:${deliveryId}`, t.reminder.pushFailed(name, res.error));
+        remindUser(db, ch.userId, 'push-failed', `push-failed:${deliveryId}`, t.reminder.pushFailed(name, MAX_RETRIES, res.error));
         if (off) remindUser(db, ch.userId, 'channel-auto-disabled', `channel-off:${deliveryId}`, t.reminder.channelAutoDisabled(name, failCount));
       });
     }

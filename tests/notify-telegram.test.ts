@@ -758,6 +758,27 @@ describe('Telegram 草稿汇总', () => {
     expect(buttons(bobDigest)).toHaveLength(0);
   });
 
+  it('汇总列出的草稿与 AI 确认能确认的草稿是同一批：同一组草稿两边结果相同', async () => {
+    const { a } = await boundUser();
+    const l = await ledger(a);
+    const svc = new LedgerService(db, { ledgerId: ledgerOf(db, a.id).id, userId: a.id, today: () => '2026-12-05' });
+    l.tx('ai');
+    l.tx('manual', { merchantName: '手动店' });
+    l.sub('ai');
+    l.sub('manual');
+    l.tx('ai', { merchantName: '未知店', categoryId: null }); // 有阻碍项
+    l.tx('manual', { merchantName: '缺分类', categoryId: null }); // 有阻碍项
+    l.imported();
+    l.proposal();
+    const all = await pendingIds(a);
+    expect(all).toHaveLength(8);
+    const listed = svc.draftDigest(all.length).items.map((x) => x.id);
+    expect(listed).toHaveLength(4);
+    const r = svc.confirmAiDrafts(all);
+    expect(r.ok).toBe(true);
+    const confirmed = r.data!.items.filter((x) => x.status === 'confirmed').map((x) => x.draftId);
+    expect([...confirmed].sort()).toEqual([...listed].sort());
+  });
   it('点「确认」生成与网页确认相同的交易，该行变「已确认」、按钮消失；「丢弃」同理；每次都 answerCallbackQuery', async () => {
     const { admin, a } = await boundUser();
     const l = await ledger(a);

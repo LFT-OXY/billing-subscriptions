@@ -1,6 +1,6 @@
 // 所有界面与接口返回给用户的文字集中在这里（只提供简体中文，结构上预留其他语言）。
 import { formatMoney, type Currency } from '../money.ts';
-import { ui } from './zh-CN-ui.ts';
+import { notifyType, ui } from './zh-CN-ui.ts';
 
 const md = (s: string) => {
   const [, m, d] = s.split('-').map(Number);
@@ -409,13 +409,10 @@ export const zhCN = {
     calibrate: (ym: string) => `${ym} 到了：花一分钟校准账户余额`,
     fxFailed: '今天的汇率拉取失败，外币金额暂用最近一天的汇率',
     backupFailed: (err: string) => `整库备份失败：${err}`,
-    pushFailed: (channel: string, err: string) => `${channel} 推送失败（已重试 3 次）：${err}`,
+    pushFailed: (channel: string, retries: number, err: string) => `${channel} 推送失败（已重试 ${retries} 次）：${err}`,
     telegramRebind: '管理员更换了 Telegram 机器人，原来的绑定已失效；请在设置页「通知渠道」重新绑定',
     channelAutoDisabled: (channel: string, n: number) => `${channel} 连续 ${n} 次推送失败，已自动停用；检查配置后可在设置页重新启用`,
   },
-  /** 推送标题：提醒中心的 9 类（宽限期与可能漏扣同一类） */
-  notifyType: {
-    due: '订阅即将扣费', trial: '试用转正', 'price-change': '金额变化', grace: '宽限期 / 可能漏扣', 'auto-posted': '订阅自动记账',
-    repayment: '还款日', calibrate: '余额校准', 'fx-failed': '汇率拉取失败', 'backup-failed': '备份失败',
-  } as Record<string, string>,
+  /** 推送标题：提醒中心的 9 类 */
+  notifyType,
 };

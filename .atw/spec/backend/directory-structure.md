@@ -25,7 +25,7 @@ server/
 ├── jobs/scheduler.ts  # 进程内定时任务
 ├── db/          # schema.ts、迁移、openDatabase
 ├── config.ts  logger.ts  index.ts
-shared/          # 前后端共用：money.ts、dates.ts、i18n/zh-CN*.ts
+shared/          # 前后端共用：money.ts、dates.ts、notify.ts（推送重试与自动停用次数）、i18n/zh-CN*.ts
 ```
 
 ## 约定

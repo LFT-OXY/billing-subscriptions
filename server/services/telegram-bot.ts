@@ -4,13 +4,14 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { and, eq, isNull } from 'drizzle-orm';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
+import { MAX_RETRIES } from '../../shared/notify.ts';
 import type { DB } from '../db/index.ts';
 import { notifyChannels, telegramBindCodes, users } from '../db/schema.ts';
 import { logger } from '../logger.ts';
 import { getAppSetting, setAppSetting } from './accounts-admin.ts';
 import { rule, RuleError } from './errors.ts';
 import { msg } from './messages.ts';
-import { allOn, channelOf, latestReminder, MAX_RETRIES, MAX_RETRY_AFTER_MS, remindUser } from './notify.ts';
+import { allOn, channelOf, latestReminder, MAX_RETRY_AFTER_MS, remindUser } from './notify.ts';
 import { BOT_KEY, botSetting, getMe, OFFSET_KEY, tgCall, type BotSetting, type TgResult } from './notify-telegram.ts';
 import { dropDigests, handleCallback, sendDigests, type CallbackQuery, type TgCall } from './telegram-digest.ts';
 

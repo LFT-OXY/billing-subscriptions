@@ -14,6 +14,7 @@ import { useLedgerAction, useMe } from '@/lib/queries';
 import type { FxDay, Me } from '@/lib/types';
 import { parseRatePaste, splitBatchError, type BatchErrorBody } from '@/lib/fx-paste';
 import { addMonths } from '@shared/dates.ts';
+import { AUTO_DISABLE_AFTER } from '@shared/notify.ts';
 
 const st = t.ui.settings;
 const TIMEZONES = ['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Tokyo', 'Asia/Singapore', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Australia/Sydney', 'UTC'];
@@ -370,8 +371,6 @@ interface TelegramChannel { status: ChannelStatus; bound: boolean; account: stri
 interface NotifyData { types: string[]; channels: { bark: BarkChannel | null; telegram: TelegramChannel | null }; telegramBot: { username: string } | null }
 const CHANNEL_TONE = { none: 'neutral', enabled: 'success', disabled: 'neutral', 'auto-disabled': 'warning' } as const;
 const CHANNEL_ICON = { none: undefined, enabled: 'matched', disabled: 'cancelled', 'auto-disabled': 'missed' } as const;
-/** 与服务端 AUTO_DISABLE_AFTER 一致：连续失败这么多次后自动停用 */
-const AUTO_DISABLE_AFTER = 5;
 
 const NOTIFY_ADMIN_KEY = ['admin', 'notify'];
 function NotifyAdmin() {
