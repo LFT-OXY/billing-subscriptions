@@ -2,7 +2,7 @@
 
 **What to build:** (a) 用户主动撤销跳过的那一期立刻记账，不受「重开自动记账只管今天及以后」的限制；系统自己补记仍受限制。(b) MCP 提交交易草稿时，参数类型错与类型不收等语义错误混在一批里，也把所有坏条一起报出，仍整次不写。
 
-**Impl:** ready
+**Impl:** done
 
 **Blocked by:** None — can start immediately
 
