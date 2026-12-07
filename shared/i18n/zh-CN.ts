@@ -145,6 +145,7 @@ export const zhCN = {
     ruleExists: (merchant: string, cat: string) => `「${merchant}」已经有规则（归为「${cat}」），请直接修改那条规则的分类`,
     restoreNeedsEmpty: '只能在空账本里恢复：请先确认这个账号里没有账户、交易和订阅',
     restoreInvalid: '文件不是本应用导出的数据，或已损坏',
+    restoreTooLarge: (mb: number) => `恢复文件太大（上限约 ${mb} MB）`,
     uploadTooLarge: '文件太大（上限 10 MB）',
     unsupportedFile: '无法识别的账单文件：请上传支付宝 App/网页 CSV 或微信 CSV/XLSX',
     notAutoPost: '这笔交易不是订阅自动记账',

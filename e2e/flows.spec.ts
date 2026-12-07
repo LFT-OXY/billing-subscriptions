@@ -1282,6 +1282,19 @@ test('草稿箱：AI 经 MCP 给草稿上传截图和 PDF 后，在草稿详情�
   await page.keyboard.press('Escape');
   await expect(preview).toHaveCount(0);
 
+  // 手机：缩略图与 PDF 整行的点击区不小于 44px；放大预览用不透明底，不透出底部标签栏
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const el of [thumb, files.getByRole('link', { name: '下载 12 月账单.pdf' })]) {
+    const box = (await el.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+  }
+  await thumb.click();
+  await expect(preview.getByRole('img', { name: '小票.png' })).toBeVisible();
+  expect(await preview.evaluate((el) => getComputedStyle(el).backgroundColor)).toMatch(/^rgb\(/);
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
   const link = files.getByRole('link', { name: '下载 12 月账单.pdf' });
   await expect(link).toContainText('12 月账单.pdf');
   await expect(link).toContainText(`${pdf.length} B`);

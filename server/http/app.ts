@@ -472,7 +472,10 @@ export function createApp(deps: AppDeps) {
     c.header('Content-Disposition', `attachment; filename="billing-export-${L(c).today}.json"`);
     return c.json(L(c).exportAll());
   });
-  authed.post('/export/restore', bodyLimit({ maxSize: 50 * 1024 * 1024 }), async (c) => c.json(L(c).restoreAll(await body(c))));
+  // 恢复文件里附件是 base64（约膨胀 4/3）：在原来 50 MB 的基础上，再容纳 RESTORE_ATTACHMENTS 个上传上限大小的附件
+  const restoreMax = 50 * 1024 * 1024 + Math.ceil((config.maxUploadBytes * 4) / 3) * RESTORE_ATTACHMENTS;
+  const restoreLimit = bodyLimit({ maxSize: restoreMax, onError: (c) => c.json({ error: { message: t.rule.restoreTooLarge(Math.round(restoreMax / 1024 / 1024)) } }, 413) });
+  authed.post('/export/restore', restoreLimit, async (c) => c.json(L(c).restoreAll(await body(c))));
   authed.get('/export/transactions.csv', (c) => {
     c.header('Content-Type', 'text/csv; charset=utf-8');
     c.header('Content-Disposition', `attachment; filename="transactions-${L(c).today}.csv"`);
@@ -489,6 +492,9 @@ export function createApp(deps: AppDeps) {
   }));
   return app;
 }
+
+/** 恢复接口按「多少个满额附件」放大上限：默认 10 MB 上传上限时约 184 MB，再大 JSON 解析的内存开销就不划算了 */
+const RESTORE_ATTACHMENTS = 10;
 
 /** 日志里不记录邀请令牌等敏感路径片段 */
 const redactPath = (p: string) => p.replace(/(\/invites\/)[^/]+/, '$1***');

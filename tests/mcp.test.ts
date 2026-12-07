@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../server/db/index.ts';
 import { createApp, type AppDeps } from '../server/http/app.ts';
 import { runBackup } from '../server/services/backup.ts';
+import { LedgerService } from '../server/services/ledger.ts';
+import { ledgers } from '../server/db/schema.ts';
+import { eq } from 'drizzle-orm';
 
 const ORIGIN = 'http://localhost';
 const UPLOAD = 1024 * 1024;
@@ -1160,6 +1163,32 @@ describe('AI 附件', () => {
     expect((await c.post('/api/export/restore', notB64)).status).toBe(422);
     expect((await c.get('/api/accounts')).data.items).toEqual([]);
   });
+
+  it('附件多的导出也能恢复：恢复接口的上限随上传上限放大；超过上限返回中文 JSON 错误', async () => {
+    const { admin, a, submit } = await setup();
+    const { draftIds: [id] } = await submit('draft-key-12');
+    // 直接经账本服务挂两个大附件（单个上限放宽到 64 MB），让导出文件超过原来固定的 50 MB
+    const me = (await a.get('/api/me')).data.user;
+    const ledgerId = deps.db.select().from(ledgers).where(eq(ledgers.ownerUserId, me.id)).get()!.id;
+    const svc = new LedgerService(deps.db, { ledgerId, userId: me.id, today: () => '2026-12-05' });
+    for (const [i, key] of ['big-key-0001', 'big-key-0002'].entries()) {
+      const big = Buffer.concat([PDF, Buffer.alloc(20 * 1024 * 1024, i + 1)]);
+      expect(svc.uploadAiAttachment({ idempotencyKey: key, draftId: id, fileName: `大账单${i}.pdf`, dataBase64: big.toString('base64') }, 64 * 1024 * 1024).ok).toBe(true);
+    }
+    const text = await (await app.request('/api/export/json', { headers: { cookie: a.cookie } })).text();
+    expect(text.length).toBeGreaterThan(50 * 1024 * 1024);
+    const b = await userVia(admin, 'bob');
+    const r = await app.request('/api/export/restore', { method: 'POST', headers: { cookie: b.cookie, origin: ORIGIN, 'content-type': 'application/json' }, body: text });
+    expect(r.status).toBe(200);
+    expect((await attachmentsOf(b, (await pending(b))[0].id))!.map((x) => x.size)).toEqual([PDF.length + 20 * 1024 * 1024, PDF.length + 20 * 1024 * 1024]);
+
+    const c = await userVia(admin, 'carol');
+    const huge = `{"pad":"${'a'.repeat(100 * 1024 * 1024)}"}`;
+    const over = await app.request('/api/export/restore', { method: 'POST', headers: { cookie: c.cookie, origin: ORIGIN, 'content-type': 'application/json' }, body: huge });
+    expect(over.status).toBe(413);
+    expect(over.headers.get('content-type')).toContain('json');
+    expect(((await over.json()) as any).error.message).toMatch(/[一-龥].*MB/);
+  }, 120_000);
 
   it('整库备份恢复后附件仍在', async () => {
     const { a, token, submit } = await setup();

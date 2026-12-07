@@ -126,8 +126,11 @@ export const IDEMPOTENCY_KEY_MAX = 128;
 export const SOURCE_NOTE_MAX = 200;
 export const ATTACHMENTS_PER_DRAFT = 5;
 export const ATTACHMENT_NAME_MAX = 120;
-/** 严格的标准 base64（不含空白）；上传时先去掉空白和 data: 前缀再校验 */
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+/**
+ * 严格的标准 base64（不含空白）；上传时先去掉空白和 data: 前缀再校验。
+ * 不用分组重复的正则：几 MB 的输入会让正则引擎栈溢出
+ */
+const isBase64 = (s: string) => s.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(s);
 /** 按文件头判断附件类型，不看文件名和调用方声称的类型；不认识时为 null */
 export function sniffAttachmentType(b: Uint8Array): AttachmentType | null {
   const has = (at: number, bytes: number[]) => b.length >= at + bytes.length && bytes.every((x, i) => b[at + i] === x);
@@ -206,7 +209,7 @@ function restoreValueOk(key: string, col: SQLiteColumn, v: unknown) {
     case 'SQLiteBoolean': return typeof v === 'boolean';
     case 'SQLiteTextJson': return typeof v === 'object';
     // 导出里附件内容是 base64 文本
-    case 'SQLiteBlobBuffer': return typeof v === 'string' && BASE64.test(v);
+    case 'SQLiteBlobBuffer': return typeof v === 'string' && isBase64(v);
     case 'SQLiteText':
       if (typeof v !== 'string') return false;
       if (col.enumValues?.length && !col.enumValues.includes(v)) return false;
@@ -1783,7 +1786,7 @@ export class LedgerService {
     const fileName = typeof x.fileName === 'string' ? (x.fileName.split(/[\\/]/).pop() ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim() : '';
     if (!fileName || [...fileName].length > ATTACHMENT_NAME_MAX) rule(t.rule.attachmentFileName(ATTACHMENT_NAME_MAX), 'fileName');
     const data = typeof x.dataBase64 === 'string' ? x.dataBase64.replace(/^data:[^,]*;base64,/, '').replace(/\s+/g, '') : '';
-    if (!BASE64.test(data)) rule(t.rule.attachmentBadBase64, 'dataBase64');
+    if (!isBase64(data)) rule(t.rule.attachmentBadBase64, 'dataBase64');
     const content = Buffer.from(data, 'base64');
     const draftId = String(x.draftId);
     const hash = createHash('sha256').update(canonical({ draftId, fileName, content: createHash('sha256').update(content).digest('hex') })).digest('hex');
