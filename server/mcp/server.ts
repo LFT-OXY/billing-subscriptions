@@ -8,7 +8,7 @@ import type { DB } from '../db/index.ts';
 import { logger } from '../logger.ts';
 import { findApiToken, touchApiToken, type ApiTokenInfo } from '../services/api-tokens.ts';
 import { RuleError } from '../services/errors.ts';
-import { AI_SUBMIT_MAX, ATTACHMENT_NAME_MAX, ATTACHMENTS_PER_DRAFT, IDEMPOTENCY_KEY_MAX, IDEMPOTENCY_KEY_MIN, SOURCE_NOTE_MAX, type AiProposal, type AiSubmitMeta, type LedgerService } from '../services/ledger.ts';
+import { AI_CONFIRM_MAX, AI_SUBMIT_MAX, ATTACHMENT_NAME_MAX, ATTACHMENTS_PER_DRAFT, IDEMPOTENCY_KEY_MAX, IDEMPOTENCY_KEY_MIN, SOURCE_NOTE_MAX, type AiProposal, type AiSubmitMeta, type LedgerService } from '../services/ledger.ts';
 import { msg } from '../services/messages.ts';
 
 export const MCP_RATE_PER_MINUTE = 60;
@@ -38,6 +38,7 @@ const lenient = <T extends z.ZodType>(schema: T, description: string) => schema.
 const required = <T extends z.ZodType>(schema: T, description: string) => schema.catch(null as never).meta({ description, default: undefined });
 const PARAM_TYPE = {
   string: '字符串', date: 'YYYY-MM-DD 格式的日期字符串', number: '数字', boolean: 'true 或 false', items: '由对象组成的数组', object: '对象',
+  draftIds: '由草稿 id 字符串组成的数组',
   idempotencyKey: `${IDEMPOTENCY_KEY_MIN}–${IDEMPOTENCY_KEY_MAX} 个字符的幂等键字符串`, sourceNote: `不超过 ${SOURCE_NOTE_MAX} 字符的来源说明字符串`,
 };
 /**
@@ -331,6 +332,18 @@ function registerAttachmentTool(server: McpServer, ledger: LedgerService, maxUpl
   }, (args) => badParam(args, ATTACHMENT_PARAMS, Object.keys(ATTACHMENT_PARAMS)) ?? attempt(() => ledger.uploadAiAttachment(args, maxUploadBytes).data));
 }
 
+/** 确认工具：只有确认档可见。只确认交易、订阅草稿，修改 / 删除提议在任何档位都不能经 MCP 确认 */
+function registerConfirmTool(server: McpServer, ledger: LedgerService) {
+  server.registerTool('confirm_drafts', {
+    description: `确认本账本里的待处理草稿，一次 1–${AI_CONFIRM_MAX} 条，效果与用户在网页上确认相同：交易草稿入账（新商户记住分类、能对上订阅的自动对上），订阅草稿成为正式订阅。`
+      + '只确认没有阻碍项的交易、订阅草稿；有阻碍项的草稿、修改或删除提议（只能由用户在网页上确认）、已处理或不存在的草稿逐条拒绝并给出原因，不影响其余草稿。'
+      + '返回 items（与 draftIds 顺序一致）：status 为 confirmed 时 resultId 为生成的交易或订阅 id，为 rejected 时 reason 为原因。',
+    inputSchema: z.looseObject({
+      draftIds: required(z.array(z.string()), `要确认的草稿 id 列表（提交工具返回的 draftIds，或 list_ai_drafts 里待处理的草稿），1–${AI_CONFIRM_MAX} 条`),
+    }),
+  }, (args) => badParam(args, { draftIds: 'draftIds' }, ['draftIds']) ?? attempt(() => ledger.confirmAiDrafts(args.draftIds as string[]).data));
+}
+
 function buildServer(info: ApiTokenInfo, deps: McpRouteDeps) {
   const server = new McpServer({ name: 'billing', version: VERSION });
   const ledger = deps.ledgerFor(info.userId, info.ledgerId);
@@ -339,6 +352,7 @@ function buildServer(info: ApiTokenInfo, deps: McpRouteDeps) {
     registerSubmitTools(server, ledger, info.name);
     registerAttachmentTool(server, ledger, deps.maxUploadBytes);
   }
+  if (info.scope === 'confirm') registerConfirmTool(server, ledger);
   return server;
 }
 

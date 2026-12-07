@@ -1,4 +1,4 @@
-// MCP 令牌与 /mcp 端点：令牌接口经 /api 测，MCP 经 createApp 向 /mcp 发 JSON-RPC 测（鉴权、Origin、限流、档位、查询工具、请求体上限、AI 提交草稿、附件）。
+// MCP 令牌与 /mcp 端点：令牌接口经 /api 测，MCP 经 createApp 向 /mcp 发 JSON-RPC 测（鉴权、Origin、限流、档位、查询工具、请求体上限、AI 提交草稿、附件、AI 确认草稿）。
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -1228,5 +1228,171 @@ describe('AI 附件', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe('AI 确认草稿', () => {
+  const CONFIRM_TOOL = 'confirm_drafts';
+  const toolNames = async (token: string) => ((await mcp(token, 'tools/list')).body.result.tools as { name: string }[]).map((x) => x.name);
+  const pending = async (c: Client) => (await c.get('/api/drafts')).data.items as any[];
+  /** 一个用户的账本：人民币卡、美元卡、一个支出二级分类、按关键词 Netflix 对账的月订阅（12-01 起） */
+  async function ledgerOf(c: Client) {
+    const card = (await c.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
+    const usd = (await c.post('/api/accounts', { name: '美元卡', type: 'credit', currency: 'USD', openingBalance: 0 })).data.data;
+    const cat = (await c.get('/api/categories')).data.items.find((x: { kind: string; parentId: string | null }) => x.kind === 'expense' && x.parentId) as { id: string };
+    const sub = (await c.post('/api/subscriptions', { name: 'Netflix', amount: 6800, currency: 'CNY', accountId: card.id, cycle: { unit: 'month', every: 1 }, startDate: '2026-12-01', keywords: ['Netflix'], categoryId: cat.id })).data.data;
+    return { card, usd, cat: cat.id, sub };
+  }
+  async function setup() {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const l = await ledgerOf(a);
+    const { token: submitToken } = await newToken(a, 'Claude Code', 'submit');
+    const { token } = await newToken(a, 'Claude 自动', 'confirm');
+    return { admin, a, ...l, submitToken, token };
+  }
+  const tx = (accountId: string, x: Record<string, unknown> = {}) => ({ kind: 'expense', date: '2026-12-04', amount: 12.5, accountId, merchantName: '面包房', ...x });
+  let seq = 0;
+  const submit = async (token: string, items: Record<string, unknown>[]) =>
+    (await callTool(token, 'submit_transaction_drafts', { idempotencyKey: `confirm-key-${++seq}`, sourceNote: '账单截图', items })) as { batchId: string; draftIds: string[] };
+  const submitSub = async (token: string, accountId: string, categoryId: string) =>
+    (await callTool(token, 'submit_subscription_draft', { idempotencyKey: `confirm-sub-${++seq}`, sourceNote: '订阅邮件', name: 'Spotify', amount: 15, accountId, cycleUnit: 'month', startDate: '2026-12-20', categoryId })).draftIds[0] as string;
+
+  it('确认工具只对确认档可见；提交档、只读档强行调用被拒绝，草稿仍待处理', async () => {
+    const { a, card, cat, submitToken, token } = await setup();
+    expect(await toolNames(token)).toContain(CONFIRM_TOOL);
+    const { token: ro } = await newToken(a, 'ro', 'read');
+    expect(await toolNames(submitToken)).not.toContain(CONFIRM_TOOL);
+    expect(await toolNames(ro)).not.toContain(CONFIRM_TOOL);
+    const { draftIds: [id] } = await submit(submitToken, [tx(card.id, { categoryId: cat })]);
+    for (const t of [submitToken, ro]) {
+      const r = await mcp(t, 'tools/call', { name: CONFIRM_TOOL, arguments: { draftIds: [id] } });
+      expect(r.body?.error ?? r.body?.result?.isError).toBeTruthy();
+    }
+    expect((await pending(a)).map((d) => d.id)).toEqual([id]);
+    expect((await a.get('/api/transactions')).data.items).toEqual([]);
+  });
+
+  it('确认结果与网页确认一致：生成交易和订阅、新商户记住分类、交易对上订阅的一期', async () => {
+    const { admin, a, card, cat, token } = await setup();
+    const b = await userVia(admin, 'bob');
+    const lb = await ledgerOf(b);
+    const { token: bobToken } = await newToken(b, 'Claude 自动', 'confirm');
+
+    const items = (l: { card: { id: string }; cat: string }) => [tx(l.card.id, { categoryId: l.cat }), tx(l.card.id, { merchantName: 'Netflix', amount: 68, date: '2026-12-01', categoryId: l.cat })];
+    const ra = await submit(token, items({ card, cat }));
+    const sa = await submitSub(token, card.id, cat);
+    const rb = await submit(bobToken, items(lb));
+    const sb = await submitSub(bobToken, lb.card.id, lb.cat);
+
+    // alice 经 MCP 一次确认，bob 在网页逐条确认
+    const r = await callTool(token, CONFIRM_TOOL, { draftIds: [...ra.draftIds, sa] });
+    expect(r).toMatchObject({ confirmed: 3, rejected: 0 });
+    expect(r.items.map((x: { draftId: string; status: string }) => [x.draftId, x.status])).toEqual([[ra.draftIds[0], 'confirmed'], [ra.draftIds[1], 'confirmed'], [sa, 'confirmed']]);
+    for (const id of [...rb.draftIds, sb]) expect((await b.post(`/api/drafts/${id}/confirm`, {})).data.ok).toBe(true);
+
+    expect(await pending(a)).toEqual([]);
+    const txs = async (c: Client) => ((await c.get('/api/transactions')).data.items as any[])
+      .map((x) => ({ kind: x.kind, date: x.date, amount: x.amount, currency: x.currency, accountName: x.accountName, merchantName: x.merchantName, categoryLabel: x.categoryLabel, source: x.source, subscriptionName: x.subscriptionName ?? null }))
+      .sort((x, y) => x.merchantName.localeCompare(y.merchantName));
+    const aliceTxs = await txs(a);
+    expect(aliceTxs).toEqual(await txs(b));
+    expect(aliceTxs.map((x) => [x.merchantName, x.amount, x.source, x.subscriptionName])).toEqual([['Netflix', 6800, 'ai', 'Netflix'], ['面包房', 1250, 'ai', null]]);
+    // 新商户带上确认时的分类，之后自动归类
+    const merchants = async (c: Client) => ((await c.get('/api/merchants')).data.items as any[]).map((m) => [m.name, m.autoCategoryLabel]).sort();
+    expect(await merchants(a)).toEqual(await merchants(b));
+    expect(((await a.get('/api/merchants')).data.items as any[]).find((m) => m.name === '面包房')).toMatchObject({ autoCategoryId: cat });
+    const subs = async (c: Client) => ((await c.get('/api/subscriptions')).data.items as any[]).map((s) => [s.name, s.amount, s.cycleLabel]).sort();
+    expect(await subs(a)).toEqual(await subs(b));
+    expect((await subs(a)).map((s) => s[0])).toEqual(['Netflix', 'Spotify']);
+    // Netflix 12-01 这一期由 AI 确认的交易对上
+    const netflix = (await callTool(token, 'list_subscriptions')).items.find((s: { name: string }) => s.name === 'Netflix');
+    const dec = netflix.periods.find((p: { due: string }) => p.due === '2026-12-01');
+    const netflixTx = ((await a.get('/api/transactions')).data.items as any[]).find((x) => x.merchantName === 'Netflix');
+    expect(dec).toMatchObject({ status: 'matched', matchedTxId: netflixTx.id });
+    // AI 查得到处理结果，resultId 即生成的记录
+    const st = (await callTool(token, 'list_ai_drafts')).items as { id: string; status: string; resultId: string | null }[];
+    expect(st.find((x) => x.id === ra.draftIds[1])).toMatchObject({ status: 'confirmed', resultId: netflixTx.id });
+    expect(r.items[1].resultId).toBe(netflixTx.id);
+  });
+
+  it('逐条返回结果：有阻碍项、修改提议、删除提议、已处理、别人的、不存在的草稿被拒并说明原因，其余照常确认', async () => {
+    const { admin, a, card, cat, submitToken, token } = await setup();
+    const existing = (await a.post('/api/transactions', { kind: 'expense', amount: 3200, accountId: card.id, date: '2026-12-03', merchantName: '咖啡店', categoryId: cat })).data.data;
+    const { draftIds: [clean, blocked, done, clean2] } = await submit(submitToken, [
+      tx(card.id, { categoryId: cat }), tx(card.id, { merchantName: '未知店', amount: 7 }), tx(card.id, { merchantName: '书店', amount: 20, categoryId: cat }), tx(card.id, { merchantName: '花店', amount: 30, categoryId: cat }),
+    ]);
+    const mod = (await callTool(submitToken, 'propose_modify', { idempotencyKey: 'confirm-mod-1', sourceNote: '截图', targetType: 'transaction', targetId: existing.id, changes: { amount: 35 } })).draftIds[0];
+    const del = (await callTool(submitToken, 'propose_delete', { idempotencyKey: 'confirm-del-1', sourceNote: '重复', targetType: 'transaction', targetId: existing.id })).draftIds[0];
+    expect((await a.post(`/api/drafts/${done}/confirm`, {})).data.ok).toBe(true);
+    const b = await userVia(admin, 'bob');
+    const bobCard = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const bobCat = (await b.get('/api/categories')).data.items.find((x: { kind: string; parentId: string | null }) => x.kind === 'expense' && x.parentId).id;
+    const { draftIds: [bobs] } = await submit((await newToken(b, 'bob', 'submit')).token, [tx(bobCard.id, { categoryId: bobCat })]);
+
+    const ids = [clean, blocked, mod, del, done, bobs, 'nope', clean2];
+    const r = await callTool(token, CONFIRM_TOOL, { draftIds: ids });
+    expect(r).toMatchObject({ confirmed: 2, rejected: 6 });
+    expect(r.items.map((x: { draftId: string }) => x.draftId)).toEqual(ids);
+    const by = (id: string) => r.items.find((x: { draftId: string }) => x.draftId === id);
+    expect(by(clean)).toMatchObject({ status: 'confirmed', resultId: expect.any(String) });
+    expect(by(clean2)).toMatchObject({ status: 'confirmed', resultId: expect.any(String) });
+    expect(by(blocked)).toMatchObject({ status: 'rejected' });
+    expect(by(blocked).reason).toContain('未知商户');
+    for (const id of [mod, del]) {
+      expect(by(id)).toMatchObject({ status: 'rejected' });
+      expect(by(id).reason).toContain('提议');
+      expect(by(id).reason).toContain('网页');
+    }
+    expect(by(done)).toMatchObject({ status: 'rejected', reason: '这条草稿已经处理过了' });
+    expect(by(bobs)).toMatchObject({ status: 'rejected', reason: '草稿不存在' });
+    expect(by('nope')).toMatchObject({ status: 'rejected', reason: '草稿不存在' });
+    for (const x of r.items.filter((y: { status: string }) => y.status === 'rejected')) expect(x.resultId).toBeUndefined();
+
+    // 被拒的仍待处理，原交易未改未删，bob 的草稿不受影响
+    expect((await pending(a)).map((d) => d.id).sort()).toEqual([blocked, mod, del].sort());
+    expect((await a.get(`/api/transactions/${existing.id}`)).data).toMatchObject({ amount: 3200 });
+    expect((await pending(b)).map((d) => d.id)).toEqual([bobs]);
+    expect(((await a.get('/api/transactions')).data.items as any[]).map((x) => x.merchantName).sort()).toEqual(['书店', '咖啡店', '花店', '面包房'].sort());
+  });
+
+  it('缺汇率的草稿被拒并说明缺哪种币种，不留下任何写入；同批其余照常确认', async () => {
+    const { a, card, cat, token } = await setup();
+    const { draftIds: [usdOnCny, ok] } = await submit(token, [tx(card.id, { merchantName: 'GitHub', amount: 4, currency: 'USD', categoryId: cat }), tx(card.id, { categoryId: cat })]);
+    const r = await callTool(token, CONFIRM_TOOL, { draftIds: [usdOnCny, ok] });
+    expect(r).toMatchObject({ confirmed: 1, rejected: 1 });
+    expect(r.items[0].status).toBe('rejected');
+    expect(r.items[0].reason).toContain('美元');
+    expect((await pending(a)).map((d) => d.id)).toEqual([usdOnCny]);
+    // 新商户 GitHub 没被建出来
+    expect(((await a.get('/api/merchants')).data.items as any[]).map((m) => m.name)).toEqual(['面包房']);
+  });
+
+  it('单次超过 50 条整次拒绝、什么都不确认；空列表与参数不对返回中文可读错误', async () => {
+    const { a, card, cat, token } = await setup();
+    const { draftIds } = await submit(token, Array.from({ length: 50 }, (_, i) => tx(card.id, { merchantName: `店${i}`, amount: 10 + i, categoryId: cat })));
+    const over = await callToolError(token, CONFIRM_TOOL, { draftIds: [...draftIds, draftIds[0]] });
+    expect(over).toContain('50');
+    expect(over).toContain('51');
+    expect(await pending(a)).toHaveLength(50);
+    expect((await a.get('/api/transactions')).data.items).toEqual([]);
+    expect(await callToolError(token, CONFIRM_TOOL, { draftIds: [] })).toContain('至少');
+    expect(await callToolError(token, CONFIRM_TOOL, {})).toContain('draftIds');
+    expect(await callToolError(token, CONFIRM_TOOL, { draftIds: 'abc' })).toContain('draftIds');
+    expect(await callToolError(token, CONFIRM_TOOL, { draftIds: [1, 2] })).toContain('draftIds');
+    expect(await callToolError(token, CONFIRM_TOOL, { draftIds: [draftIds[0]], force: true })).toContain('force');
+    // 正好 50 条可以一次确认
+    expect(await callTool(token, CONFIRM_TOOL, { draftIds })).toMatchObject({ confirmed: 50, rejected: 0 });
+    expect((await a.get('/api/transactions')).data.items).toHaveLength(50);
+  });
+
+  it('确认后附件转挂到生成的交易，与网页确认一样', async () => {
+    const { a, card, cat, token } = await setup();
+    const { draftIds: [id] } = await submit(token, [tx(card.id, { categoryId: cat })]);
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 1)]);
+    const att = await callTool(token, 'upload_attachment', { idempotencyKey: 'confirm-att-01', draftId: id, fileName: '小票.png', dataBase64: png.toString('base64') });
+    const r = await callTool(token, CONFIRM_TOOL, { draftIds: [id] });
+    expect(r.items).toHaveLength(1);
+    expect((await a.get(`/api/transactions/${r.items[0].resultId}/attachments`)).data.items.map((x: { id: string }) => x.id)).toEqual([att.attachmentId]);
   });
 });

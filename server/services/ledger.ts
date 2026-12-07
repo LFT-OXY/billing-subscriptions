@@ -121,6 +121,10 @@ export interface AiAttachmentResult { attachmentId: string; draftId: string; fil
 export interface AiProposal { targetType: ProposalTarget; targetId: string; changes?: Record<string, unknown>; reason?: string }
 type ProposalPayload = { targetType?: ProposalTarget; targetId: string; targetVersion: number; before: Record<string, unknown>; after?: Record<string, unknown>; reason?: string };
 export const AI_SUBMIT_MAX = 50;
+export const AI_CONFIRM_MAX = 50;
+/** AI 批量确认的逐条结果：已确认带生成的交易或订阅 id，被拒带原因 */
+export type AiConfirmItem = { draftId: string; status: 'confirmed'; resultId: string; message: string } | { draftId: string; status: 'rejected'; reason: string };
+export interface AiConfirmResult { confirmed: number; rejected: number; items: AiConfirmItem[]; message: string }
 export const IDEMPOTENCY_KEY_MIN = 8;
 export const IDEMPOTENCY_KEY_MAX = 128;
 export const SOURCE_NOTE_MAX = 200;
@@ -1779,6 +1783,41 @@ export class LedgerService {
    * AI 给待处理草稿上传附件（含修改、删除提议）。类型按内容判断；单个不超过 maxBytes，每条草稿最多 5 个。
    * 幂等键规则与提交草稿相同（键按账本唯一，与草稿的键分开）：同键同内容返回首次结果，同键不同内容拒绝。
    */
+  /**
+   * AI（确认档令牌）批量确认：只收无阻碍项的交易、订阅待处理草稿，逐条走网页单条确认的 confirmDraft；
+   * 每条各自一个事务，一条被拒（含抛 RuleError 回滚）不影响其余。修改 / 删除提议一律拒绝
+   */
+  confirmAiDrafts(ids: string[]): Result<AiConfirmResult> {
+    if (!ids.length) rule(t.rule.aiConfirmEmpty, 'draftIds');
+    if (ids.length > AI_CONFIRM_MAX) rule(t.rule.aiConfirmTooMany(AI_CONFIRM_MAX, ids.length), 'draftIds');
+    const isRefund = (id: string) => (this.draft(id)?.payload as { kind?: string } | undefined)?.kind === 'refund';
+    // 与网页批量确认相同：退款放最后，让同批的原支出先入账以便关联
+    const order = ids.map((_, i) => i).sort((x, y) => Number(isRefund(ids[x])) - Number(isRefund(ids[y])));
+    const items: AiConfirmItem[] = new Array(ids.length);
+    for (const i of order) {
+      const reject = (reason: string): AiConfirmItem => ({ draftId: ids[i], status: 'rejected', reason });
+      const d = this.draft(ids[i]);
+      if (!d) items[i] = reject(t.rule.draftNotFound);
+      else if (d.status !== 'pending') items[i] = reject(t.rule.draftHandled);
+      else if (d.kind !== 'transaction' && d.kind !== 'subscription') items[i] = reject(t.rule.aiConfirmProposal);
+      else {
+        const b = this.draftBlockers(d);
+        if (b.length) items[i] = reject(t.rule.aiConfirmBlocked(b.map((x) => x.message)));
+        else {
+          try {
+            const r = this.confirmDraft(d.id);
+            items[i] = r.ok && r.data?.id ? { draftId: d.id, status: 'confirmed', resultId: r.data.id, message: r.message } : reject(r.message);
+          } catch (err) {
+            if (!(err instanceof RuleError)) throw err;
+            items[i] = reject(err.message);
+          }
+        }
+      }
+    }
+    const confirmed = items.filter((x) => x.status === 'confirmed').length;
+    const message = t.result.aiConfirmed(confirmed, items.length - confirmed);
+    return { ok: true, message, data: { confirmed, rejected: items.length - confirmed, items, message } };
+  }
   uploadAiAttachment(x: AiAttachmentInput, maxBytes: number): Result<AiAttachmentResult> {
     const key = x.idempotencyKey;
     if (typeof key !== 'string' || key.length < IDEMPOTENCY_KEY_MIN || key.length > IDEMPOTENCY_KEY_MAX) rule(t.rule.idempotencyKeyInvalid(IDEMPOTENCY_KEY_MIN, IDEMPOTENCY_KEY_MAX), 'idempotencyKey');
