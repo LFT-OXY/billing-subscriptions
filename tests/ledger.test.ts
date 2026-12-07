@@ -499,6 +499,58 @@ describe('提醒中心', () => {
     L.runDaily();
     expect(L.listReminders().length).toBe(again); // 同一件事不重复提醒
   });
+  const dueTitles = (L: LedgerService) => L.listReminders().filter((r) => r.kind === 'due-tomorrow').map((r) => r.title).sort();
+  it('即将扣费按每个订阅的提前天数提醒（默认 3 天，可超过 7 天）；关掉自动记账的订阅照常提醒，同一期只提醒一次', () => {
+    const env = createTestEnv('2026-12-01');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    L.addSubscription({ name: 'iCloud', amount: 2100, currency: 'CNY', accountId: a.card, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 }, autoPost: false });
+    L.addSubscription({ name: 'VPS', amount: 30000, currency: 'CNY', accountId: a.card, startDate: '2026-12-15', cycle: { unit: 'year', every: 1 }, autoPost: false, remindDays: 10 });
+    L.runDaily(); // 12-01：iCloud 还有 5 天、VPS 还有 14 天，都不提醒
+    env.clock.set('2026-12-02');
+    L.runDaily();
+    expect(dueTitles(L)).toEqual([]);
+    env.clock.set('2026-12-03');
+    L.runDaily();
+    expect(dueTitles(L)).toEqual(['iCloud 3 天后扣费 ¥21.00']);
+    env.clock.set('2026-12-05');
+    L.runDaily();
+    expect(dueTitles(L)).toEqual(['VPS 10 天后扣费 ¥300.00', 'iCloud 3 天后扣费 ¥21.00']);
+  });
+  it('提前 0 天：扣费日前一天不提醒，扣费当天提醒「今天扣费」', () => {
+    const env = createTestEnv('2026-12-05');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    L.addSubscription({ name: 'Spotify', amount: 1500, currency: 'CNY', accountId: a.card, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 }, autoPost: false, remindDays: 0 });
+    L.runDaily();
+    expect(dueTitles(L)).toEqual([]);
+    env.clock.set('2026-12-06');
+    L.runDaily();
+    expect(dueTitles(L)).toEqual(['Spotify 今天扣费 ¥15.00']);
+  });
+  it('被跳过的期不提醒', () => {
+    const env = createTestEnv('2026-12-01');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    const sub = L.addSubscription({ name: 'iCloud', amount: 2100, currency: 'CNY', accountId: a.card, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 }, autoPost: false }).data!;
+    L.skipPeriod(L.periodsOf(sub.id).find((p) => p.due === '2026-12-06')!.id);
+    for (const d of ['2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06']) {
+      env.clock.set(d);
+      L.runDaily();
+    }
+    expect(dueTitles(L)).toEqual([]);
+  });
+  it('打开自动记账：扣费前按提前天数提醒，扣费当天记账后提醒「已自动记账」', () => {
+    const env = createTestEnv('2026-12-03');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    L.addSubscription({ name: 'iCloud', amount: 2100, currency: 'CNY', accountId: a.card, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 } });
+    L.runDaily();
+    expect(dueTitles(L)).toEqual(['iCloud 3 天后扣费 ¥21.00']);
+    env.clock.set('2026-12-06');
+    L.runDaily();
+    expect(L.listReminders().map((r) => [r.kind, r.title])).toEqual([['auto-posted', 'iCloud 已自动记账 ¥21.00'], ['due-tomorrow', 'iCloud 3 天后扣费 ¥21.00']]);
+  });
 });
 
 describe('备份与导出', () => {

@@ -19,14 +19,13 @@ type Channel = typeof notifyChannels.$inferSelect;
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 const m = msg.notify;
 
-/** 提醒中心的 9 类提醒（推送开关的粒度）；「备份失败」只对管理员 */
-export const NOTIFY_TYPES = ['due', 'trial', 'price-change', 'grace', 'auto-posted', 'repayment', 'calibrate', 'fx-failed', 'backup-failed'] as const;
+/** 推送开关的粒度：订阅的 3 类提醒（即将扣费、试用转正、已自动记账）加系统的汇率拉取失败、备份失败；「备份失败」只对管理员 */
+export const NOTIFY_TYPES = ['due', 'trial', 'auto-posted', 'fx-failed', 'backup-failed'] as const;
 export type NotifyType = (typeof NOTIFY_TYPES)[number];
 const ADMIN_ONLY: NotifyType[] = ['backup-failed'];
 /** 提醒 kind → 推送类型。不在表里的（推送失败、渠道已自动停用等通知系统自己写的提醒）只进提醒中心、不推送 */
 const KIND_TYPE: Record<string, NotifyType> = {
-  'due-tomorrow': 'due', trial: 'trial', 'price-change': 'price-change', grace: 'grace', missed: 'grace', 'auto-posted': 'auto-posted',
-  repayment: 'repayment', calibrate: 'calibrate', 'fx-failed': 'fx-failed', 'backup-failed': 'backup-failed',
+  'due-tomorrow': 'due', trial: 'trial', 'auto-posted': 'auto-posted', 'fx-failed': 'fx-failed', 'backup-failed': 'backup-failed',
 };
 const typesFor = (user: Pick<User, 'role'>) => NOTIFY_TYPES.filter((x) => user.role === 'admin' || !ADMIN_ONLY.includes(x));
 

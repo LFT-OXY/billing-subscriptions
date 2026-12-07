@@ -126,10 +126,10 @@ const remindersOf = async (c: Client) => {
   expect(r.status).toBe(200);
   return r.data.items as { kind: string; title: string }[];
 };
-const USER_TYPES = ['due', 'trial', 'price-change', 'grace', 'auto-posted', 'repayment', 'calibrate', 'fx-failed'];
+const USER_TYPES = ['due', 'trial', 'auto-posted', 'fx-failed'];
 
 describe('Bark 渠道配置', () => {
-  it('未配置时没有 Bark 渠道；保存后服务器默认官方地址、9 类（成员 8 类）开关默认全开、key 不回显', async () => {
+  it('未配置时没有 Bark 渠道；保存后服务器默认官方地址、5 类（成员 4 类）开关默认全开、key 不回显', async () => {
     const admin = await setupAdmin();
     const u = await userVia(admin, 'alice');
     expect(await bark$(u)).toBeNull();
@@ -223,23 +223,35 @@ describe('推送投递', () => {
     makeApp();
     const u = await setupAdmin();
     await u.put('/api/notify/bark', { deviceKey: KEY });
-    addReminder(u.id, 'repayment', '招行信用卡 还款日 12月10日', '/accounts');
+    addReminder(u.id, 'due-tomorrow', 'iCloud 明天扣费 ¥21.00', '/subscriptions/abc');
     await scheduler().tick();
-    expect(bark.pushes.find((p) => p.body.body === '招行信用卡 还款日 12月10日')!.body.url).toBe('https://bill.example.com/accounts');
+    expect(bark.pushes.find((p) => p.body.body === 'iCloud 明天扣费 ¥21.00')!.body.url).toBe('https://bill.example.com/subscriptions/abc');
   });
-  it('关闭某类提醒或停用渠道后不推送；宽限期与可能漏扣共用一个开关', async () => {
+  it('删掉的价格变化、宽限期、可能漏扣、还款日、余额校准不能再开关，库里残留的这几类提醒也不推送', async () => {
     const admin = await setupAdmin();
     const u = await userVia(admin, 'alice');
     await u.put('/api/notify/bark', { deviceKey: KEY });
-    expect((await u.put('/api/notify/bark/types', { types: { grace: false } })).status).toBe(200);
-    expect((await bark$(u)).types).toMatchObject({ grace: false, trial: true });
-    addReminder(u.id, 'grace', '宽限期提醒');
-    addReminder(u.id, 'missed', '可能漏扣提醒');
+    for (const k of ['price-change', 'grace', 'repayment', 'calibrate']) {
+      const r = await u.put('/api/notify/bark/types', { types: { [k]: false } });
+      expect(r.status).toBe(422);
+    }
+    for (const k of ['price-change', 'grace', 'missed', 'repayment', 'calibrate']) addReminder(u.id, k, `旧类型 ${k}`);
+    addReminder(u.id, 'trial', '试用转正提醒');
+    await scheduler().tick();
+    expect(bark.pushes.map((p) => p.body.body)).toEqual(['试用转正提醒']);
+  });
+  it('关闭某类提醒或停用渠道后不推送', async () => {
+    const admin = await setupAdmin();
+    const u = await userVia(admin, 'alice');
+    await u.put('/api/notify/bark', { deviceKey: KEY });
+    expect((await u.put('/api/notify/bark/types', { types: { due: false } })).status).toBe(200);
+    expect((await bark$(u)).types).toMatchObject({ due: false, trial: true });
+    addReminder(u.id, 'due-tomorrow', 'iCloud 3 天后扣费 ¥21.00');
     addReminder(u.id, 'trial', '试用转正提醒');
     const s = scheduler();
     await s.tick();
     expect(bark.pushes.map((p) => p.body.body)).toEqual(expect.arrayContaining(['试用转正提醒']));
-    expect(bark.pushes.some((p) => p.body.body === '宽限期提醒' || p.body.body === '可能漏扣提醒')).toBe(false);
+    expect(bark.pushes.some((p) => p.body.body === 'iCloud 3 天后扣费 ¥21.00')).toBe(false);
     expect((await u.put('/api/notify/bark/status', { enabled: false })).status).toBe(200);
     expect(await bark$(u)).toMatchObject({ status: 'disabled', keySet: true, server: OFFICIAL });
     addReminder(u.id, 'trial', '停用期间的提醒');
@@ -346,11 +358,11 @@ describe('导出与恢复', () => {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');
     await a.put('/api/notify/bark', { server: 'https://bark.example.com', deviceKey: KEY });
-    await a.put('/api/notify/bark/types', { types: { calibrate: false } });
+    await a.put('/api/notify/bark/types', { types: { 'auto-posted': false } });
     const dump = await a.get('/api/export/json');
     expect(dump.status).toBe(200);
     expect(dump.raw).not.toContain(KEY);
-    expect(dump.data.notify).toEqual([{ type: 'bark', server: 'https://bark.example.com', types: expect.objectContaining({ calibrate: false, trial: true }) }]);
+    expect(dump.data.notify).toEqual([{ type: 'bark', server: 'https://bark.example.com', types: expect.objectContaining({ 'auto-posted': false, trial: true }) }]);
 
     const b = await userVia(admin, 'bob');
     const r = await b.post('/api/export/restore', dump.data);
@@ -358,7 +370,7 @@ describe('导出与恢复', () => {
     expect(r.data.message).toContain('Bark');
     const ch = await bark$(b);
     expect(ch).toMatchObject({ status: 'disabled', keySet: false, server: 'https://bark.example.com' });
-    expect(ch.types).toMatchObject({ calibrate: false, trial: true });
+    expect(ch.types).toMatchObject({ 'auto-posted': false, trial: true });
     // 没填 key 不能启用，填了之后可以
     const en = await b.put('/api/notify/bark/status', { enabled: true });
     expect(en.status).toBe(422);
@@ -641,7 +653,7 @@ describe('恢复时已有 Bark', () => {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');
     await a.put('/api/notify/bark', { server: 'https://bark.example.com', deviceKey: KEY });
-    await a.put('/api/notify/bark/types', { types: { calibrate: false } });
+    await a.put('/api/notify/bark/types', { types: { 'auto-posted': false } });
     const dump = (await a.get('/api/export/json')).data;
     const b = await userVia(admin, 'bob');
     await b.put('/api/notify/bark', { deviceKey: 'BobKey' });
@@ -649,7 +661,7 @@ describe('恢复时已有 Bark', () => {
     expect(r.status).toBe(200);
     expect(r.data.message).toContain('保留');
     expect(r.data.message).not.toContain('重新填写');
-    expect(await bark$(b)).toMatchObject({ status: 'enabled', keySet: true, server: OFFICIAL, types: expect.objectContaining({ calibrate: false, trial: true }) });
+    expect(await bark$(b)).toMatchObject({ status: 'enabled', keySet: true, server: OFFICIAL, types: expect.objectContaining({ 'auto-posted': false, trial: true }) });
     bark.pushes = [];
     expect((await b.post('/api/notify/bark/test')).status).toBe(200);
     expect(bark.pushes[0].body.device_key).toBe('BobKey');

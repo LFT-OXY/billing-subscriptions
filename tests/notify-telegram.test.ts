@@ -378,12 +378,12 @@ describe('Telegram 推送', () => {
     const admin = await setupAdmin();
     const u = await userVia(admin, 'alice');
     await configureBot(admin);
-    // 先跑一轮每日核对，免得它当天生成的提醒（余额校准）混进来
+    // 先跑一轮每日处理，免得它当天生成的提醒混进来
     await scheduler().tick();
     await bind(u);
     tg.sent = [];
     addReminder(u.id, 'trial', '<b>A&B</b> 试用');
-    addReminder(u.id, 'price-change', 'x'.repeat(5000));
+    addReminder(u.id, 'due-tomorrow', 'x'.repeat(5000));
     await scheduler().tick();
     await scheduler().tick();
     expect(tg.sent).toHaveLength(2);
@@ -402,7 +402,7 @@ describe('Telegram 推送', () => {
     const admin = await setupAdmin();
     const u = await userVia(admin, 'alice');
     await configureBot(admin);
-    // 先跑一轮每日核对，免得它当天生成的提醒（余额校准）混进来
+    // 先跑一轮每日处理，免得它当天生成的提醒混进来
     await scheduler().tick();
     await bind(u);
     tg.sent = [];
@@ -474,14 +474,14 @@ describe('导出与恢复', () => {
     const a = await userVia(admin, 'alice');
     await configureBot(admin);
     await bind(a);
-    await a.put('/api/notify/telegram/types', { types: { calibrate: false } });
+    await a.put('/api/notify/telegram/types', { types: { 'auto-posted': false } });
     const dump = await a.get('/api/export/json');
     expect(dump.status).toBe(200);
     expect(dump.raw).not.toContain(TOKEN_A);
     expect(dump.raw).not.toContain('5001');
     expect(dump.raw).not.toContain('9001');
     expect(dump.raw).not.toContain('alice_tg');
-    expect(dump.data.notify).toEqual([{ type: 'telegram', types: expect.objectContaining({ calibrate: false, trial: true }) }]);
+    expect(dump.data.notify).toEqual([{ type: 'telegram', types: expect.objectContaining({ 'auto-posted': false, trial: true }) }]);
 
     const b = await userVia(admin, 'bob');
     const r = await b.post('/api/export/restore', dump.data);
@@ -490,7 +490,7 @@ describe('导出与恢复', () => {
     expect(r.data.message).toContain('重新绑定');
     const ch = (await telegram$(b)).channel;
     expect(ch).toMatchObject({ bound: false, rebind: true, status: 'disabled' });
-    expect(ch.types).toMatchObject({ calibrate: false, trial: true });
+    expect(ch.types).toMatchObject({ 'auto-posted': false, trial: true });
     expect((await b.put('/api/notify/telegram/status', { enabled: true })).status).toBe(422);
   });
   it('恢复到已绑定 Telegram 的用户：保留绑定，只合并类型开关', async () => {
@@ -498,14 +498,14 @@ describe('导出与恢复', () => {
     const a = await userVia(admin, 'alice');
     await configureBot(admin);
     await bind(a);
-    await a.put('/api/notify/telegram/types', { types: { calibrate: false } });
+    await a.put('/api/notify/telegram/types', { types: { 'auto-posted': false } });
     const dump = (await a.get('/api/export/json')).data;
     const b = await userVia(admin, 'bob');
     await bind(b, { chatId: 7001, fromId: 9003, username: 'bob_tg' });
     const r = await b.post('/api/export/restore', dump);
     expect(r.status).toBe(200);
     expect(r.data.message).not.toContain('重新绑定');
-    expect((await telegram$(b)).channel).toMatchObject({ bound: true, account: '@bob_tg', status: 'enabled', types: expect.objectContaining({ calibrate: false }) });
+    expect((await telegram$(b)).channel).toMatchObject({ bound: true, account: '@bob_tg', status: 'enabled', types: expect.objectContaining({ 'auto-posted': false }) });
   });
 });
 

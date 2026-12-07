@@ -387,6 +387,7 @@ export const zhCN = {
   reminder: {
     tomorrow: (name: string, money: string) => `${name} 明天扣费 ${money}`,
     dueSoon: (name: string, n: number, money: string) => `${name} ${n} 天后扣费 ${money}`,
+    dueToday: (name: string, money: string) => `${name} 今天扣费 ${money}`,
     trial: (name: string, date: string) => `${name} 试用将于 ${date} 转正`,
     autoPosted: (name: string, money: string) => `${name} 已自动记账 ${money}`,
     fxFailed: '今天的汇率拉取失败，外币金额暂用最近一天的汇率',
@@ -395,6 +396,6 @@ export const zhCN = {
     telegramRebind: '管理员更换了 Telegram 机器人，原来的绑定已失效；请在设置页「通知渠道」重新绑定',
     channelAutoDisabled: (channel: string, n: number) => `${channel} 连续 ${n} 次推送失败，已自动停用；检查配置后可在设置页重新启用`,
   },
-  /** 推送标题：提醒中心的 9 类 */
+  /** 推送标题：各推送类型名 */
   notifyType,
 };

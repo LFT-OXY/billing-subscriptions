@@ -8,6 +8,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../server/db/index.ts';
 import { LedgerService } from '../server/services/ledger.ts';
+import { exportChannels } from '../server/services/notify.ts';
 
 const MIGRATIONS = path.resolve('server/db/migrations');
 const dirs: string[] = [];
@@ -209,6 +210,36 @@ describe('迁移：订阅变成提醒清单', () => {
     expect([state('p-match')?.state, state('p-manual')?.state]).toEqual(['paid', 'paid']);
     L.deleteTransaction('t-auto');
     expect(state('p-auto')?.state).toBe('skipped');
+    db.$client.close();
+  });
+});
+
+describe('迁移：提醒只保留 3 类', () => {
+  it('删掉价格变化、宽限期、可能漏扣、还款日、余额校准的未读提醒（已读的与保留类型不动）；渠道开关去掉这几类，保留类型的开关不变', () => {
+    const { file, sqlite } = databaseAt('0012_subscriptions_as_reminders');
+    sqlite.exec(`
+      INSERT INTO users (id, username, password_hash) VALUES ('u1', 'alice', 'x');
+      INSERT INTO reminders (id, user_id, kind, ref_key, title, read_at)
+        VALUES ('r-price', 'u1', 'price-change', 'k1', '金额变化', NULL),
+               ('r-grace', 'u1', 'grace', 'k2', '宽限期', NULL),
+               ('r-missed', 'u1', 'missed', 'k3', '可能漏扣', NULL),
+               ('r-repay', 'u1', 'repayment', 'k4', '还款日', NULL),
+               ('r-calib', 'u1', 'calibrate', 'k5', '余额校准', NULL),
+               ('r-read', 'u1', 'grace', 'k6', '已读的宽限期', '2026-12-01T00:00:00.000Z'),
+               ('r-due', 'u1', 'due-tomorrow', 'k7', '明天扣费', NULL),
+               ('r-trial', 'u1', 'trial', 'k8', '试用转正', NULL),
+               ('r-auto', 'u1', 'auto-posted', 'k9', '已自动记账', NULL),
+               ('r-fx', 'u1', 'fx-failed', 'k10', '汇率拉取失败', NULL);
+      INSERT INTO notify_channels (id, user_id, type, status, config, types)
+        VALUES ('c1', 'u1', 'bark', 'enabled', '{"server":"https://api.day.app","deviceKey":"K"}',
+                '{"due":true,"trial":false,"price-change":false,"grace":true,"auto-posted":true,"repayment":false,"calibrate":true,"fx-failed":false}');
+    `);
+    sqlite.close();
+
+    const db = openDatabase(file);
+    const ids = (db.$client.prepare('SELECT id FROM reminders ORDER BY id').all() as { id: string }[]).map((r) => r.id);
+    expect(ids).toEqual(['r-auto', 'r-due', 'r-fx', 'r-read', 'r-trial']);
+    expect(exportChannels(db, 'u1')).toEqual([{ type: 'bark', server: 'https://api.day.app', types: { due: true, trial: false, 'auto-posted': true, 'fx-failed': false, 'backup-failed': true } }]);
     db.$client.close();
   });
 });

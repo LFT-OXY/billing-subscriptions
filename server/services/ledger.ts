@@ -2174,15 +2174,20 @@ export class LedgerService {
   private remind(kind: string, refKey: string, title: string, link: string | null, tone = 'neutral') {
     this.db.insert(reminders).values({ id: randomUUID(), userId: this.scope.userId, ledgerId: this.ledgerId, kind, refKey, title, link, tone }).onConflictDoNothing().run();
   }
+  /** 即将扣费按订阅的提前天数提醒（0 为扣费当天），试用转正前 7 天内提醒；同一期各提醒一次（refKey 去重）。
+   * 只看未记账、未跳过的期：打开自动记账的期在扣费当天已先由 settle 记账，那天改为「已自动记账」提醒 */
   generateReminders() {
-    for (const v of this.upcoming(7)) {
-      const s = { name: v.name };
+    const remindDays = new Map(this.db.select({ id: subscriptions.id, n: subscriptions.remindDays }).from(subscriptions).where(eq(subscriptions.ledgerId, this.ledgerId)).all().map((x) => [x.id, x.n]));
+    for (const v of this.upcoming(REMIND_DAYS_MAX)) {
+      const n = v.daysUntil;
+      if (n == null) continue;
       // 折合人民币为 0 而原币金额不为 0，说明缺汇率：提醒里写原币金额
       const money = v.expectedCNY || !v.expected ? formatMoney(v.expectedCNY) : formatMoney(v.expected, v.currency);
-      if (v.daysUntil != null && v.daysUntil >= 1 && v.daysUntil <= Math.max(1, (this.sub(v.subscriptionId)?.remindDays ?? 1))) {
-        this.remind('due-tomorrow', `due:${v.id}`, v.daysUntil === 1 ? t.reminder.tomorrow(s.name, money) : t.reminder.dueSoon(s.name, v.daysUntil, money), `/subscriptions/${v.subscriptionId}`, 'accent');
+      if (n <= (remindDays.get(v.subscriptionId) ?? 0)) {
+        const title = n === 0 ? t.reminder.dueToday(v.name, money) : n === 1 ? t.reminder.tomorrow(v.name, money) : t.reminder.dueSoon(v.name, n, money);
+        this.remind('due-tomorrow', `due:${v.id}`, title, `/subscriptions/${v.subscriptionId}`, 'accent');
       }
-      if (v.convertsFromTrial) this.remind('trial', `trial:${v.id}`, t.reminder.trial(s.name, t.date.md(v.due)), `/subscriptions/${v.subscriptionId}`, 'warning');
+      if (v.convertsFromTrial && n <= 7) this.remind('trial', `trial:${v.id}`, t.reminder.trial(v.name, t.date.md(v.due)), `/subscriptions/${v.subscriptionId}`, 'warning');
     }
   }
   runDaily() {

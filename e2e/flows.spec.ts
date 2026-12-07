@@ -1423,11 +1423,14 @@ test('设置：配置 Bark（假服务器）并发送测试消息，成功与失
     // 测试失败不计入连续失败，渠道仍是已启用
     await expect(card.locator('[data-bark="enabled"]')).toBeVisible();
 
+    // 按类型开关只列订阅的 3 类与汇率拉取失败、备份失败（管理员）
+    await expect(card.locator('[data-bark-types] [role="switch"]')).toHaveCount(5);
+    await expect(card.locator('[data-bark-types]')).not.toContainText(/金额变化|宽限期|可能漏扣|还款日|余额校准/);
     // 按类型开关：点整行就能切换（手机上点击区 ≥44px）
-    const calibrate = card.getByRole('switch', { name: '余额校准' });
-    await expect(calibrate).toBeChecked();
-    await card.locator('[data-bark-types] label').filter({ hasText: '余额校准' }).click();
-    await expect(calibrate).not.toBeChecked();
+    const autoPosted = card.getByRole('switch', { name: '订阅自动记账' });
+    await expect(autoPosted).toBeChecked();
+    await card.locator('[data-bark-types] label').filter({ hasText: '订阅自动记账' }).click();
+    await expect(autoPosted).not.toBeChecked();
     // 关闭态轨道与所在背景的非文字对比度 ≥3:1，浅色、深色各量一次：取实际计算色，从根到开关逐层把底色按
     // 「自身及祖先 opacity 之积」叠到画布上（祖先降透明度会算进去），有无轨道两次合成色相比
     // 先等过渡动画结束再量，免得量到降透明度之前的中间帧
@@ -1454,10 +1457,10 @@ test('设置：配置 Bark（假服务器）并发送测试消息，成功与失
       const [a, b] = [lum(pixel(chain.length)), lum(pixel(chain.length - 1))];
       return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     }, dark);
-    expect(await offContrast(calibrate, false)).toBeGreaterThanOrEqual(3);
-    expect(await offContrast(calibrate, true)).toBeGreaterThanOrEqual(3);
-    await offContrast(calibrate, false);
-    expect(((await (await page.request.get('/api/notify')).json()).channels.bark.types as Record<string, boolean>).calibrate).toBe(false);
+    expect(await offContrast(autoPosted, false)).toBeGreaterThanOrEqual(3);
+    expect(await offContrast(autoPosted, true)).toBeGreaterThanOrEqual(3);
+    await offContrast(autoPosted, false);
+    expect(((await (await page.request.get('/api/notify')).json()).channels.bark.types as Record<string, boolean>)['auto-posted']).toBe(false);
     await expect(card.getByRole('switch', { name: '备份失败（仅管理员）' })).toBeVisible();
 
     await card.getByRole('button', { name: '停用' }).click();
@@ -1465,9 +1468,9 @@ test('设置：配置 Bark（假服务器）并发送测试消息，成功与失
     await expect(card.locator('[data-bark-types]')).toContainText('渠道已停用，以下设置暂不生效');
     await expect(card.locator('[data-bark-types][data-inactive]')).toHaveCount(1);
     // 渠道停用时开关仍可改，关闭态边界照样清楚（只淡化文字，不淡化开关）
-    expect(await offContrast(calibrate, false)).toBeGreaterThanOrEqual(3);
-    expect(await offContrast(calibrate, true)).toBeGreaterThanOrEqual(3);
-    await offContrast(calibrate, false);
+    expect(await offContrast(autoPosted, false)).toBeGreaterThanOrEqual(3);
+    expect(await offContrast(autoPosted, true)).toBeGreaterThanOrEqual(3);
+    await offContrast(autoPosted, false);
     await card.getByRole('button', { name: '启用' }).click();
     await expect(card.locator('[data-bark="enabled"]')).toBeVisible();
 
