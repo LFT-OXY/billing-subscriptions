@@ -1,4 +1,4 @@
-// MCP 令牌与 /mcp 端点：令牌接口经 /api 测，MCP 经 createApp 向 /mcp 发 JSON-RPC 测（鉴权、Origin、限流、档位、查询工具、请求体上限、AI 提交草稿、附件、AI 确认草稿）。
+// MCP 令牌与 /mcp 端点：令牌接口经 /api 测，MCP 经 createApp 向 /mcp 发 JSON-RPC 测（鉴权、Origin、限流、档位、查询工具、请求体上限、AI 提交草稿、附件、AI 确认草稿、AI 管理分类与商户）。
 import iconv from 'iconv-lite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -110,6 +110,7 @@ async function callTool(token: string, name: string, args: Record<string, unknow
   return JSON.parse(text);
 }
 const QUERY_TOOLS = ['get_fx_rate', 'list_accounts', 'list_ai_drafts', 'list_categories', 'list_merchants', 'list_subscriptions', 'list_transactions'];
+const CATALOG_TOOLS = ['add_merchant_alias', 'create_category', 'move_category', 'rename_category', 'set_merchant_category'];
 const SUBMIT_TOOLS = ['propose_delete', 'propose_modify', 'submit_subscription_draft', 'submit_transaction_drafts', 'upload_attachment'];
 
 describe('MCP 令牌接口', () => {
@@ -1512,5 +1513,169 @@ describe('AI 确认草稿', () => {
     const r = await callTool(token, CONFIRM_TOOL, { draftIds: [id] });
     expect(r.items).toHaveLength(1);
     expect((await a.get(`/api/transactions/${r.items[0].resultId}/attachments`)).data.items.map((x: { id: string }) => x.id)).toEqual([att.attachmentId]);
+  });
+});
+
+describe('AI 管理分类与商户', () => {
+  async function setup(scope = 'submit') {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const acc = (await a.post('/api/accounts', { name: '招行储蓄', type: 'debit', currency: 'CNY' })).data.data;
+    await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '盒马' });
+    await a.post('/api/transactions', { kind: 'expense', amount: 800, accountId: acc.id, merchantName: '星巴克' });
+    const merchants = (await a.get('/api/merchants')).data.items as { id: string; name: string }[];
+    const hema = merchants.find((m) => m.name === '盒马')!;
+    const sbux = merchants.find((m) => m.name === '星巴克')!;
+    const { token } = await newToken(a, 'Claude Code', scope);
+    return { a, acc, hema, sbux, token };
+  }
+  const categories = async (c: Client) => (await c.get('/api/categories')).data.items as { id: string; name: string; parentId: string | null; kind: string }[];
+  let n = 0;
+  const key = () => `catalog-key-${String(++n).padStart(4, '0')}`;
+
+  it('提交档、确认档能看到分类与商户工具；只读档看不到，强行调用被拒绝且什么都不改；任何档位都没有删除分类或商户的工具', async () => {
+    const { a } = await setup();
+    for (const scope of ['submit', 'confirm']) {
+      const { token } = await newToken(a, scope, scope);
+      const names = ((await mcp(token, 'tools/list')).body.result.tools as { name: string }[]).map((x) => x.name);
+      for (const t of CATALOG_TOOLS) expect(names).toContain(t);
+      expect(names.filter((x) => /delete|remove/.test(x) && /categor|merchant|alias/.test(x))).toEqual([]);
+    }
+    const { token: ro } = await newToken(a, 'ro', 'read');
+    const names = ((await mcp(ro, 'tools/list')).body.result.tools as { name: string }[]).map((x) => x.name);
+    for (const t of CATALOG_TOOLS) expect(names).not.toContain(t);
+    const before = await categories(a);
+    const r = await mcp(ro, 'tools/call', { name: 'create_category', arguments: { idempotencyKey: key(), name: '宠物', kind: 'expense' } });
+    expect(r.body?.error ?? r.body?.result?.isError).toBeTruthy();
+    expect(await categories(a)).toEqual(before);
+  });
+
+  it('新建一级、二级分类直接生效，返回新分类；二级分类跟随一级的收支类型', async () => {
+    const { a, token } = await setup();
+    const top = await callTool(token, 'create_category', { idempotencyKey: key(), name: ' 宠物 ', kind: 'expense' });
+    expect(top).toEqual({ id: expect.any(String), name: '宠物', kind: 'expense', parentId: null, parentName: null });
+    const income = await callTool(token, 'create_category', { idempotencyKey: key(), name: '稿费', kind: 'income' });
+    expect(income).toMatchObject({ name: '稿费', kind: 'income', parentId: null });
+    const child = await callTool(token, 'create_category', { idempotencyKey: key(), name: '猫粮', parentId: top.id });
+    expect(child).toEqual({ id: expect.any(String), name: '猫粮', kind: 'expense', parentId: top.id, parentName: '宠物' });
+    // 不进草稿箱，网页上立刻能看到
+    expect((await a.get('/api/drafts')).data.items).toEqual([]);
+    const cats = await categories(a);
+    expect(cats.find((c) => c.id === child.id)).toMatchObject({ name: '猫粮', parentId: top.id });
+    const listed = (await callTool(token, 'list_categories')).items.find((x: { id: string }) => x.id === top.id);
+    expect(listed.children.map((x: { name: string }) => x.name)).toEqual(['猫粮']);
+  });
+
+  it('新建分类的规则与网页一致：名称必填、最多两级、上级不存在、kind 只能是支出或收入', async () => {
+    const { a, token } = await setup();
+    const top = await callTool(token, 'create_category', { idempotencyKey: key(), name: '宠物', kind: 'expense' });
+    const child = await callTool(token, 'create_category', { idempotencyKey: key(), name: '猫粮', parentId: top.id });
+    const before = await categories(a);
+    expect(await callToolError(token, 'create_category', { idempotencyKey: key(), name: '  ', kind: 'expense' })).toBe('请填写名称');
+    expect(await callToolError(token, 'create_category', { idempotencyKey: key(), name: '罐头', parentId: child.id })).toBe('只支持两级分类');
+    expect(await callToolError(token, 'create_category', { idempotencyKey: key(), name: '罐头', parentId: 'no-such-id' })).toBe('分类不存在');
+    expect(await callToolError(token, 'create_category', { idempotencyKey: key(), name: '罐头', kind: 'transfer' })).toContain('kind');
+    expect(await callToolError(token, 'create_category', { idempotencyKey: key(), kind: 'expense' })).toContain('name');
+    expect(await callToolError(token, 'create_category', { name: '罐头', kind: 'expense' })).toContain('idempotencyKey');
+    expect(await categories(a)).toEqual(before);
+  });
+
+  it('改名直接生效并返回改名后的分类；名称为空、分类不存在给出原因', async () => {
+    const { a, token } = await setup();
+    const top = await callTool(token, 'create_category', { idempotencyKey: key(), name: '宠物', kind: 'expense' });
+    const renamed = await callTool(token, 'rename_category', { idempotencyKey: key(), categoryId: top.id, name: '萌宠' });
+    expect(renamed).toEqual({ id: top.id, name: '萌宠', kind: 'expense', parentId: null, parentName: null });
+    expect((await categories(a)).find((c) => c.id === top.id)?.name).toBe('萌宠');
+    expect(await callToolError(token, 'rename_category', { idempotencyKey: key(), categoryId: top.id, name: ' ' })).toBe('请填写名称');
+    expect(await callToolError(token, 'rename_category', { idempotencyKey: key(), categoryId: 'no-such-id', name: '新名' })).toBe('分类不存在');
+    expect((await categories(a)).find((c) => c.id === top.id)?.name).toBe('萌宠');
+  });
+
+  it('把二级分类移到另一个一级下直接生效；一级不能移、只能移到同收支类型的一级下、不存在给出原因', async () => {
+    const { a, token } = await setup();
+    const pets = await callTool(token, 'create_category', { idempotencyKey: key(), name: '宠物', kind: 'expense' });
+    const home = await callTool(token, 'create_category', { idempotencyKey: key(), name: '居家', kind: 'expense' });
+    const salary = await callTool(token, 'create_category', { idempotencyKey: key(), name: '稿费', kind: 'income' });
+    const litter = await callTool(token, 'create_category', { idempotencyKey: key(), name: '猫砂', parentId: pets.id });
+    const moved = await callTool(token, 'move_category', { idempotencyKey: key(), categoryId: litter.id, parentId: home.id });
+    expect(moved).toEqual({ id: litter.id, name: '猫砂', kind: 'expense', parentId: home.id, parentName: '居家' });
+    expect((await categories(a)).find((c) => c.id === litter.id)?.parentId).toBe(home.id);
+    expect(await callToolError(token, 'move_category', { idempotencyKey: key(), categoryId: pets.id, parentId: home.id })).toBe('只有子分类可以移到别的大类；大类不能变成子分类');
+    expect(await callToolError(token, 'move_category', { idempotencyKey: key(), categoryId: litter.id, parentId: salary.id })).toBe('只能移到同为支出或同为收入的大类下');
+    expect(await callToolError(token, 'move_category', { idempotencyKey: key(), categoryId: litter.id, parentId: 'no-such-id' })).toBe('分类不存在');
+    expect(await callToolError(token, 'move_category', { idempotencyKey: key(), categoryId: 'no-such-id', parentId: home.id })).toBe('分类不存在');
+    expect((await categories(a)).find((c) => c.id === litter.id)?.parentId).toBe(home.id);
+  });
+
+  it('设置商户默认分类直接生效（与网页规则相同，已有规则时改那条），返回商户；商户或分类不存在给出原因', async () => {
+    const { a, hema, token } = await setup();
+    const food = await callTool(token, 'create_category', { idempotencyKey: key(), name: '买菜', kind: 'expense' });
+    const snack = await callTool(token, 'create_category', { idempotencyKey: key(), name: '零食', kind: 'expense' });
+    const r = await callTool(token, 'set_merchant_category', { idempotencyKey: key(), merchantId: hema.id, categoryId: food.id });
+    expect(r).toEqual({ id: hema.id, name: '盒马', aliases: [], categoryId: food.id, categoryLabel: '买菜' });
+    const again = await callTool(token, 'set_merchant_category', { idempotencyKey: key(), merchantId: hema.id, categoryId: snack.id });
+    expect(again).toMatchObject({ categoryId: snack.id, categoryLabel: '零食' });
+    const rules = (await a.get('/api/rules')).data.items as { merchantId: string; categoryId: string; source: string }[];
+    expect(rules.filter((x) => x.merchantId === hema.id)).toEqual([expect.objectContaining({ categoryId: snack.id, source: 'manual' })]);
+    // 以后同一商户自动归到这个分类
+    const acc = (await a.get('/api/accounts')).data.items[0];
+    const tx = (await a.post('/api/transactions', { kind: 'expense', amount: 300, accountId: acc.id, merchantName: '盒马' })).data.data;
+    expect((await a.get('/api/transactions')).data.items.find((x: { id: string }) => x.id === tx.id).categoryId).toBe(snack.id);
+    expect(await callToolError(token, 'set_merchant_category', { idempotencyKey: key(), merchantId: 'no-such-id', categoryId: food.id })).toBe('商户不存在');
+    expect(await callToolError(token, 'set_merchant_category', { idempotencyKey: key(), merchantId: hema.id, categoryId: 'no-such-id' })).toBe('分类不存在');
+    expect((await callTool(token, 'list_merchants')).items.find((x: { id: string }) => x.id === hema.id).categoryId).toBe(snack.id);
+  });
+
+  it('给商户加别名直接生效并返回商户；别名为空、已是别的商户的名字、重复、商户不存在给出原因', async () => {
+    const { a, hema, token } = await setup();
+    const r = await callTool(token, 'add_merchant_alias', { idempotencyKey: key(), merchantId: hema.id, alias: '盒马鲜生' });
+    expect(r).toEqual({ id: hema.id, name: '盒马', aliases: ['盒马鲜生'], categoryId: null, categoryLabel: null });
+    expect(await callToolError(token, 'add_merchant_alias', { idempotencyKey: key(), merchantId: hema.id, alias: '  ' })).toBe('请填写别名');
+    expect(await callToolError(token, 'add_merchant_alias', { idempotencyKey: key(), merchantId: hema.id, alias: '星巴克' })).toBe('「星巴克」已经用来识别商户「星巴克」；如果是同一个商户，请用合并');
+    expect(await callToolError(token, 'add_merchant_alias', { idempotencyKey: key(), merchantId: hema.id, alias: '盒马鲜生' })).toBe('这个商户已经有别名「盒马鲜生」');
+    expect(await callToolError(token, 'add_merchant_alias', { idempotencyKey: key(), merchantId: 'no-such-id', alias: '新别名' })).toBe('商户不存在');
+    const m = (await a.get('/api/merchants')).data.items.find((x: { id: string }) => x.id === hema.id);
+    expect(m.aliases.map((x: { alias: string }) => x.alias)).toEqual(['盒马鲜生']);
+  });
+
+  it('同键同内容返回第一次的结果、不重复执行；同键不同内容或换工具报冲突；被拒的调用不占用键', async () => {
+    const { a, hema, token } = await setup('confirm');
+    const k = key();
+    const first = await callTool(token, 'create_category', { idempotencyKey: k, name: '宠物', kind: 'expense' });
+    const count = (await categories(a)).length;
+    expect(await callTool(token, 'create_category', { idempotencyKey: k, name: '宠物', kind: 'expense' })).toEqual(first);
+    expect(await categories(a)).toHaveLength(count);
+    // 之后分类又被改过，重试仍返回第一次的结果
+    await callTool(token, 'rename_category', { idempotencyKey: key(), categoryId: first.id, name: '萌宠' });
+    expect(await callTool(token, 'create_category', { idempotencyKey: k, name: '宠物', kind: 'expense' })).toEqual(first);
+    const conflict = '幂等键已用于不同内容：如果是新的提交，请换一个新的幂等键';
+    expect(await callToolError(token, 'create_category', { idempotencyKey: k, name: '宠物用品', kind: 'expense' })).toBe(conflict);
+    expect(await callToolError(token, 'rename_category', { idempotencyKey: k, categoryId: first.id, name: '宠物' })).toBe(conflict);
+    expect(await categories(a)).toHaveLength(count);
+
+    const ak = key();
+    const alias = await callTool(token, 'add_merchant_alias', { idempotencyKey: ak, merchantId: hema.id, alias: '盒马鲜生' });
+    expect(await callTool(token, 'add_merchant_alias', { idempotencyKey: ak, merchantId: hema.id, alias: '盒马鲜生' })).toEqual(alias);
+
+    // 第一次因规则被拒时没有记下结果，修正后可以用同一个键重试
+    const rk = key();
+    expect(await callToolError(token, 'create_category', { idempotencyKey: rk, name: ' ', kind: 'expense' })).toBe('请填写名称');
+    expect(await callTool(token, 'create_category', { idempotencyKey: rk, name: '旅行', kind: 'expense' })).toMatchObject({ name: '旅行' });
+    // 键长度不合法
+    expect(await callToolError(token, 'create_category', { idempotencyKey: 'short', name: '旅行', kind: 'expense' })).toContain('幂等键');
+  });
+
+  it('幂等键按账本隔离：别的用户用同一个键互不影响', async () => {
+    const { a, token } = await setup();
+    const k = key();
+    const mine = await callTool(token, 'create_category', { idempotencyKey: k, name: '宠物', kind: 'expense' });
+    const admin = new Client();
+    expect((await admin.post('/api/auth/login', { username: 'admin', password: 'admin password 123' })).status).toBe(200);
+    const b = await userVia(admin, 'bob');
+    const { token: bt } = await newToken(b, 'bob', 'submit');
+    const theirs = await callTool(bt, 'create_category', { idempotencyKey: k, name: '宠物', kind: 'expense' });
+    expect(theirs.id).not.toBe(mine.id);
+    expect((await categories(b)).some((c) => c.id === theirs.id)).toBe(true);
+    expect((await categories(a)).some((c) => c.id === theirs.id)).toBe(false);
   });
 });

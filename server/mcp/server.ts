@@ -118,6 +118,25 @@ function badFields(changes: Record<string, unknown>, types: Record<string, keyof
 const IDEMPOTENCY_DESC = `幂等键，${IDEMPOTENCY_KEY_MIN}–${IDEMPOTENCY_KEY_MAX} 个字符，账本内唯一。网络出错重试时用同一个键和同样的内容，会返回第一次的结果而不会重复提交；新的提交要换新键`;
 const SOURCE_NOTE_DESC = `来源说明，不超过 ${SOURCE_NOTE_MAX} 字符，例如「招行信用卡 12 月账单截图」；草稿箱显示为「AI · 令牌名 · 来源说明」`;
 
+const CATEGORY_KINDS = ['expense', 'income'] as const;
+const CATALOG_KEY = { idempotencyKey: 'idempotencyKey' } as const;
+const CREATE_CATEGORY_PARAMS = { ...CATALOG_KEY, name: 'string', kind: 'string', parentId: 'string' } as const;
+const RENAME_CATEGORY_PARAMS = { ...CATALOG_KEY, categoryId: 'string', name: 'string' } as const;
+const MOVE_CATEGORY_PARAMS = { ...CATALOG_KEY, categoryId: 'string', parentId: 'string' } as const;
+const MERCHANT_CATEGORY_PARAMS = { ...CATALOG_KEY, merchantId: 'string', categoryId: 'string' } as const;
+const MERCHANT_ALIAS_PARAMS = { ...CATALOG_KEY, merchantId: 'string', alias: 'string' } as const;
+const CATALOG_KEY_DESC = `幂等键，${IDEMPOTENCY_KEY_MIN}–${IDEMPOTENCY_KEY_MAX} 个字符，账本内唯一。网络出错重试时用同一个键和同样的参数，会返回第一次的结果而不会重复执行；新的操作要换新键`;
+
+/** 与 list_merchants 的条目同形 */
+const merchantView = (m: ReturnType<LedgerService['listMerchants']>[number]) =>
+  ({ id: m.id, name: m.name, aliases: m.aliases.map((a) => a.alias), categoryId: m.autoCategoryId, categoryLabel: m.autoCategoryLabel });
+function categoryView(ledger: LedgerService, id: string) {
+  const all = ledger.listCategories();
+  const c = all.find((x) => x.id === id)!;
+  return { id: c.id, name: c.name, kind: c.kind, parentId: c.parentId, parentName: c.parentId ? (all.find((x) => x.id === c.parentId)?.name ?? null) : null };
+}
+const merchantById = (ledger: LedgerService, id: string) => merchantView(ledger.listMerchants().find((m) => m.id === id)!);
+
 /** 查询工具：三档令牌都可见 */
 function registerQueryTools(server: McpServer, ledger: LedgerService) {
   server.registerTool('list_accounts', {
@@ -149,9 +168,7 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
     description: '列出商户及其别名（识别账单对方名称用）、自动归类的分类。',
     inputSchema: toolArgs({}),
     annotations: { readOnlyHint: true },
-  }, (q) => badParam(q, {}) ?? json({
-    items: ledger.listMerchants().map((m) => ({ id: m.id, name: m.name, aliases: m.aliases.map((a) => a.alias), categoryId: m.autoCategoryId, categoryLabel: m.autoCategoryLabel })),
-  }));
+  }, (q) => badParam(q, {}) ?? json({ items: ledger.listMerchants().map(merchantView) }));
 
   server.registerTool('list_transactions', {
     description: '按条件分页查询交易，按日期从新到旧。条件可组合：日期范围（含两端）、来源、分类（一级分类包含其下二级）、商户、关键词（匹配商户名、备注、对方）。'
@@ -378,6 +395,88 @@ function registerConfirmTool(server: McpServer, ledger: LedgerService) {
   });
 }
 
+/**
+ * 分类与商户工具：提交档、确认档可见。分类与商户是整理用的标签，作为「AI 写操作一律进草稿箱」的例外直接生效（ADR 0001）；
+ * 规则与网页相同（调用同一套服务方法），不提供删除
+ */
+function registerCatalogTools(server: McpServer, ledger: LedgerService) {
+  /** 执行时按本次请求的档位再核对一次，参数检查后在幂等记录里执行，返回操作后的对象 */
+  const run = (
+    tool: string, args: Record<string, unknown>, ctx: { http?: { authInfo?: AuthInfo } }, params: Record<string, keyof typeof PARAM_TYPE>, need: readonly string[], op: () => unknown,
+  ) => {
+    const scopes = ctx.http?.authInfo?.scopes ?? [];
+    if (!scopes.includes('submit') && !scopes.includes('confirm')) return fail(msg.mcp.scopeDenied);
+    const bad = badParam(args, params, need) ?? (args.kind !== undefined && !CATEGORY_KINDS.includes(args.kind as (typeof CATEGORY_KINDS)[number]) ? fail(msg.mcp.badEnum('kind', CATEGORY_KINDS)) : null);
+    if (bad) return bad;
+    const { idempotencyKey, ...request } = args;
+    return attempt(() => ledger.aiCatalogOp(idempotencyKey, { tool, ...request }, op));
+  };
+
+  server.registerTool('create_category', {
+    description: '直接新建分类（不进草稿箱，立即生效）：不给 parentId 时新建一级分类，kind 为 expense（支出，默认）或 income（收入）；'
+      + '给 parentId（一级分类 id，list_categories）时新建其下的二级分类，收支类型跟随一级分类（kind 不用填）。最多两级。返回新分类。',
+    inputSchema: toolArgs({
+      idempotencyKey: required(z.string(), CATALOG_KEY_DESC),
+      name: required(z.string(), '分类名称'),
+      kind: lenient(z.string(), '一级分类的收支类型：expense 支出或 income 收入，默认 expense'),
+      parentId: lenient(z.string(), '上级（一级）分类 id；不填则新建一级分类'),
+    }),
+  }, (args, ctx) => run('create_category', args, ctx, CREATE_CATEGORY_PARAMS, ['idempotencyKey', 'name'], () => {
+    const r = ledger.addCategory({ name: args.name, parentId: args.parentId ?? null, kind: args.kind as (typeof CATEGORY_KINDS)[number] | undefined });
+    return categoryView(ledger, r.data!.id);
+  }));
+
+  server.registerTool('rename_category', {
+    description: '直接给分类（一级或二级）改名，立即生效。返回改名后的分类。',
+    inputSchema: toolArgs({
+      idempotencyKey: required(z.string(), CATALOG_KEY_DESC),
+      categoryId: required(z.string(), '分类 id（list_categories）'),
+      name: required(z.string(), '新名称'),
+    }),
+  }, (args, ctx) => run('rename_category', args, ctx, RENAME_CATEGORY_PARAMS, ['idempotencyKey', 'categoryId', 'name'], () => {
+    ledger.renameCategory(args.categoryId, args.name);
+    return categoryView(ledger, args.categoryId);
+  }));
+
+  server.registerTool('move_category', {
+    description: '直接把二级分类移到另一个一级分类下（排在最后），立即生效；只能移到同为支出或同为收入的一级分类下，一级分类不能变成二级。返回移动后的分类。',
+    inputSchema: toolArgs({
+      idempotencyKey: required(z.string(), CATALOG_KEY_DESC),
+      categoryId: required(z.string(), '要移动的二级分类 id（list_categories）'),
+      parentId: required(z.string(), '目标一级分类 id'),
+    }),
+  }, (args, ctx) => run('move_category', args, ctx, MOVE_CATEGORY_PARAMS, ['idempotencyKey', 'categoryId', 'parentId'], () => {
+    ledger.moveCategory(args.categoryId, args.parentId);
+    return categoryView(ledger, args.categoryId);
+  }));
+
+  server.registerTool('set_merchant_category', {
+    description: '直接设置商户的默认分类（即网页「规则」里的商户 → 分类规则，已有规则时改那条），立即生效：以后记账、导入认到这个商户时自动归到该分类，已入账交易的分类不变。返回商户（同 list_merchants 的条目）。',
+    inputSchema: toolArgs({
+      idempotencyKey: required(z.string(), CATALOG_KEY_DESC),
+      merchantId: required(z.string(), '商户 id（list_merchants）'),
+      categoryId: required(z.string(), '分类 id（list_categories）'),
+    }),
+  }, (args, ctx) => run('set_merchant_category', args, ctx, MERCHANT_CATEGORY_PARAMS, ['idempotencyKey', 'merchantId', 'categoryId'], () => {
+    const existing = ledger.listRules().find((r) => r.merchantId === args.merchantId);
+    if (existing) ledger.updateRule(existing.id, args.categoryId);
+    else ledger.addRule({ merchantId: args.merchantId, categoryId: args.categoryId });
+    return merchantById(ledger, args.merchantId);
+  }));
+
+  server.registerTool('add_merchant_alias', {
+    description: '直接给商户加一个别名（账单上的对方名称），立即生效：以后记账、导入遇到这个名字时认到该商户。同一个名字只能识别一个商户（不区分大小写）。返回商户（同 list_merchants 的条目）。',
+    inputSchema: toolArgs({
+      idempotencyKey: required(z.string(), CATALOG_KEY_DESC),
+      merchantId: required(z.string(), '商户 id（list_merchants）'),
+      alias: required(z.string(), '别名'),
+    }),
+  }, (args, ctx) => run('add_merchant_alias', args, ctx, MERCHANT_ALIAS_PARAMS, ['idempotencyKey', 'merchantId', 'alias'], () => {
+    ledger.addMerchantAlias(args.merchantId, args.alias);
+    return merchantById(ledger, args.merchantId);
+  }));
+}
+
 function buildServer(info: ApiTokenInfo, deps: McpRouteDeps) {
   const server = new McpServer({ name: 'billing', version: VERSION });
   const ledger = deps.ledgerFor(info.userId, info.ledgerId);
@@ -385,6 +484,7 @@ function buildServer(info: ApiTokenInfo, deps: McpRouteDeps) {
   if (info.scope === 'submit' || info.scope === 'confirm') {
     registerSubmitTools(server, ledger, info.name);
     registerAttachmentTool(server, ledger, deps.maxUploadBytes);
+    registerCatalogTools(server, ledger);
   }
   if (info.scope === 'confirm') registerConfirmTool(server, ledger);
   return server;

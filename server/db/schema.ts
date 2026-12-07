@@ -237,6 +237,19 @@ export const drafts = sqliteTable('drafts', {
   uniqueIndex('drafts_ledger_idem').on(t.ledgerId, t.idempotencyKey),
 ]);
 
+/**
+ * AI 经 MCP 直接改分类与商户（不进草稿箱）的幂等记录：同一账本内幂等键唯一，存请求指纹与第一次返回的对象，
+ * 同键同内容原样返回、同键不同内容拒绝。只在操作成功时写入；不进导出，恢复时清空。
+ */
+export const aiCatalogOps = sqliteTable('ai_catalog_ops', {
+  id: id(),
+  ledgerId: ledgerId(),
+  idempotencyKey: text('idempotency_key').notNull(),
+  requestHash: text('request_hash').notNull(),
+  result: text('result', { mode: 'json' }).$type<unknown>().notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex('ai_catalog_ops_ledger_idem').on(t.ledgerId, t.idempotencyKey)]);
+
 export const subscriptions = sqliteTable('subscriptions', {
   id: id(),
   ledgerId: ledgerId(),

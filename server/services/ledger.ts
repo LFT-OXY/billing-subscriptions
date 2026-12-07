@@ -8,7 +8,7 @@ import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import { CURRENCIES, CURRENCY_CODES, convertFromBase, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
 import type { DB } from '../db/index.ts';
 import {
-  accounts, attachments, categories, categoryRules, drafts, fxOverrides, fxRates, importBatches, ledgers, merchantAliases, merchantMerges, merchants, payMethodMaps,
+  accounts, aiCatalogOps, attachments, categories, categoryRules, drafts, fxOverrides, fxRates, importBatches, ledgers, merchantAliases, merchantMerges, merchants, payMethodMaps,
   reminders, subscriptionPeriods, subscriptions, transactions, userSettings, isTheme, type AttachmentType, type MergeSnapshot, type Theme,
 } from '../db/schema.ts';
 import { classifyRow } from '../domain/classify.ts';
@@ -1576,6 +1576,26 @@ export class LedgerService {
       return { ok: true, message: done(ids.length), data: { batchId, draftIds: ids, message: done(ids.length) } };
     });
   }
+  /**
+   * AI 经 MCP 直接改分类与商户（不进草稿箱，ADR 0001 的例外）的幂等处理：request 为工具名与参数，
+   * run 在同一事务里调用网页同一套服务方法并返回操作后的对象。同键同内容返回第一次的对象（不再执行），
+   * 同键不同内容拒绝；run 被规则拒绝时不记录，修正后可用同一个键重试
+   */
+  aiCatalogOp<T>(idempotencyKey: unknown, request: unknown, run: () => T): T {
+    const key = idempotencyKey;
+    if (typeof key !== 'string' || key.length < IDEMPOTENCY_KEY_MIN || key.length > IDEMPOTENCY_KEY_MAX) rule(t.rule.idempotencyKeyInvalid(IDEMPOTENCY_KEY_MIN, IDEMPOTENCY_KEY_MAX), 'idempotencyKey');
+    const hash = createHash('sha256').update(canonical(request)).digest('hex');
+    return this.atomic(() => {
+      const first = this.db.select().from(aiCatalogOps).where(and(eq(aiCatalogOps.ledgerId, this.ledgerId), eq(aiCatalogOps.idempotencyKey, key as string))).get();
+      if (first) {
+        if (first.requestHash !== hash) rule(t.rule.idempotencyKeyReused, 'idempotencyKey');
+        return first.result as T;
+      }
+      const result = run();
+      this.db.insert(aiCatalogOps).values({ id: randomUUID(), ledgerId: this.ledgerId, idempotencyKey: key as string, requestHash: hash, result }).run();
+      return result;
+    });
+  }
   /** 主单位金额 → 最小单位；小数位超过币种精度或不大于 0 时拒绝 */
   private aiAmount(amount: unknown, cur: Currency) {
     if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) rule(t.rule.amountPositive, 'amount');
@@ -2241,6 +2261,8 @@ export class LedgerService {
       const count = (tb: typeof accounts | typeof transactions | typeof subscriptions) => this.db.select({ n: sql<number>`count(*)` }).from(tb).where(eq(tb.ledgerId, this.ledgerId)).get()!.n;
       if (count(accounts) + count(transactions) + count(subscriptions)) rule(t.rule.restoreNeedsEmpty);
       this.db.delete(categories).where(eq(categories.ledgerId, this.ledgerId)).run();
+      // 恢复后分类与商户 id 全部换新，旧幂等结果里的 id 失效
+      this.db.delete(aiCatalogOps).where(eq(aiCatalogOps.ledgerId, this.ledgerId)).run();
       const map = new Map<string, string>();
       for (const rows of Object.values(d.data)) if (Array.isArray(rows)) for (const r of rows) if (r && typeof r.id === 'string') map.set(r.id, randomUUID());
       // AI 草稿的批次没有对应的记录行（不同于导入批次），同样换新 id，保持同批草稿仍归一批
