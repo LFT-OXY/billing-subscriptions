@@ -1,4 +1,6 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、AI 草稿按批次处理、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则、AI 附件
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、AI 草稿按批次处理、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则、AI 附件、Bark 通知渠道
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { deflateSync } from 'node:zlib';
 import iconv from 'iconv-lite';
 import { expect, test, type Page } from '@playwright/test';
@@ -1310,4 +1312,74 @@ test('草稿箱：AI 经 MCP 给草稿上传截图和 PDF 后，在草稿详情�
   await expect(detail.locator('[data-attachments]')).toContainText('附件（2）');
   await expect(detail.getByRole('button', { name: '查看大图：小票.png' })).toBeVisible();
   await expect(detail.getByRole('link', { name: '下载 12 月账单.pdf' })).toBeVisible();
+});
+
+test('设置：配置 Bark（假服务器）并发送测试消息，成功与失败原因当场显示；保存后 key 不回显，可按类型开关、停用与启用', async ({ page }) => {
+  // 假 Bark 服务器：记录收到的推送；fail 为 true 时按 Bark 的格式回 400
+  const got: Record<string, unknown>[] = [];
+  let fail = false;
+  const server: Server = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      got.push({ path: req.url, ...JSON.parse(raw || '{}') });
+      res.writeHead(fail ? 400 : 200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(fail ? { code: 400, message: 'failed to get device token' } : { code: 200, message: 'success' }));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const KEY = 'E2eBarkDeviceKey42';
+  try {
+    await login(page);
+    await page.goto('/settings');
+    const card = page.locator('[data-notify]');
+    await expect(card.locator('[data-bark="none"]')).toContainText('未配置');
+    await expect(card.getByRole('button', { name: '发送测试消息' })).toHaveCount(0);
+
+    await card.getByLabel('服务器地址').fill(origin);
+    await card.getByLabel(/^device key/).fill(KEY);
+    await card.getByRole('button', { name: '保存' }).click();
+    await expect(card.locator('[data-bark="enabled"]')).toContainText('已启用');
+    // 保存后 key 输入框为空，只显示「已设置」的占位
+    const keyInput = card.getByLabel(/^device key/);
+    await expect(keyInput).toHaveValue('');
+    await expect(keyInput).toHaveAttribute('placeholder', '已设置 · 留空不修改');
+    await page.reload();
+    await expect(card.locator('[data-bark="enabled"]')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText(KEY);
+    expect(await keyInput.inputValue()).toBe('');
+
+    await card.getByRole('button', { name: '发送测试消息' }).click();
+    await expect(card.locator('[data-bark-test] [data-result="ok"]')).toContainText('测试消息已发送');
+    expect(got.at(-1)).toMatchObject({ path: '/push', device_key: KEY, group: '账单订阅' });
+
+    fail = true;
+    await card.getByRole('button', { name: '发送测试消息' }).click();
+    await expect(card.locator('[data-bark-test] [data-result="failed"]')).toContainText('测试消息发送失败：服务器返回 400（failed to get device token）');
+    // 测试失败不计入连续失败，渠道仍是已启用
+    await expect(card.locator('[data-bark="enabled"]')).toBeVisible();
+
+    // 按类型开关：点整行就能切换（手机上点击区 ≥44px）
+    const calibrate = card.getByRole('switch', { name: '余额校准' });
+    await expect(calibrate).toBeChecked();
+    await card.locator('[data-bark-types] label').filter({ hasText: '余额校准' }).click();
+    await expect(calibrate).not.toBeChecked();
+    expect(((await (await page.request.get('/api/notify')).json()).channels.bark.types as Record<string, boolean>).calibrate).toBe(false);
+    await expect(card.getByRole('switch', { name: '备份失败（仅管理员）' })).toBeVisible();
+
+    await card.getByRole('button', { name: '停用' }).click();
+    await expect(card.locator('[data-bark="disabled"]')).toContainText('配置和提醒类型都保留');
+    await card.getByRole('button', { name: '启用' }).click();
+    await expect(card.locator('[data-bark="enabled"]')).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await card.scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const row = await card.locator('[data-bark-types] label').first().boundingBox();
+    expect(row!.height).toBeGreaterThanOrEqual(44);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
 });

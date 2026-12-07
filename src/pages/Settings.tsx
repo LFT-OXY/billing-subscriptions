@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { Bot, ChevronLeft, ChevronRight, Copy, Download, KeyRound, Pencil, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, ChevronLeft, ChevronRight, Copy, Download, KeyRound, Loader2, Pencil, Plus, Send, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -61,9 +61,7 @@ export function Settings() {
           <Fx today={me.data.today} />
           <CatalogEntry />
           <McpAccess />
-          <Card>
-            <Row label={st.notify}><StatusTag tone="neutral" label={st.later} /></Row>
-          </Card>
+          <NotifyChannels />
         </div>
       </div>
       {me.data.user.role === 'admin' && <Admin me={me.data} />}
@@ -364,6 +362,100 @@ function CatalogEntry() {
 }
 
 // ───────── AI 接入（MCP 令牌） ─────────
+const nt = t.ui.notify;
+const NOTIFY_KEY = ['notify'];
+type ChannelStatus = 'enabled' | 'disabled' | 'auto-disabled';
+interface BarkChannel { status: ChannelStatus; server: string; keySet: boolean; failCount: number; types: Record<string, boolean> }
+interface NotifyData { types: string[]; channels: { bark: BarkChannel | null } }
+const CHANNEL_TONE = { none: 'neutral', enabled: 'success', disabled: 'neutral', 'auto-disabled': 'warning' } as const;
+const CHANNEL_ICON = { none: undefined, enabled: 'matched', disabled: 'cancelled', 'auto-disabled': 'missed' } as const;
+/** 与服务端 AUTO_DISABLE_AFTER 一致：连续失败这么多次后自动停用 */
+const AUTO_DISABLE_AFTER = 5;
+
+function NotifyChannels() {
+  const q = useQuery({ queryKey: NOTIFY_KEY, queryFn: () => api.get<NotifyData>('/api/notify') });
+  return (
+    <Card data-notify className="min-w-0">
+      <CardTitle>{nt.title}</CardTitle>
+      <p className="mb-2 text-[14px] text-text-2">{nt.lead}</p>
+      {q.isLoading ? <SkeletonRows rows={2} /> : q.isError ? <ErrorState error={q.error} title={nt.loadFailed} retryLabel={nt.retry} onRetry={() => void q.refetch()} /> : q.data && (
+        <BarkCard key={q.data.channels.bark?.server ?? ""} ch={q.data.channels.bark} types={q.data.types} />
+      )}
+    </Card>
+  );
+}
+
+function BarkCard({ ch, types }: { ch: BarkChannel | null; types: string[] }) {
+  const [server, setServer] = useState(ch?.server ?? '');
+  const [key, setKey] = useState('');
+  const [err, setErr] = useState<Record<string, string>>({});
+  const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null);
+  const onFieldError = (field: string, message: string) => setErr({ [field]: message });
+  const save = useApiMutation(() => api.put<Result>('/api/notify/bark', { server, deviceKey: key }), () => setKey(''), { queryKey: NOTIFY_KEY, onFieldError });
+  const toggle = useApiMutation((enabled: boolean) => api.put<Result>('/api/notify/bark/status', { enabled }), undefined, { queryKey: NOTIFY_KEY, onFieldError });
+  const setType = useApiMutation((x: Record<string, boolean>) => api.put<Result>('/api/notify/bark/types', { types: x }), undefined, { queryKey: NOTIFY_KEY });
+  // 测试结果只显示在按钮旁，不弹轻提示
+  const send = useApiMutation(
+    () => { setTest(null); return api.post<Result>('/api/notify/bark/test').then((r) => { setTest({ ok: true, message: r.message }); return null; }); },
+    undefined,
+    { queryKey: NOTIFY_KEY, onFieldError: (_f, message) => setTest({ ok: false, message }) },
+  );
+  const state = ch?.status ?? 'none';
+  const dirty = !ch || server.trim() !== ch.server || key.trim() !== '';
+  const canSave = dirty && (!!ch?.keySet || key.trim() !== '');
+  const hasErr = Object.keys(err).length > 0;
+  return (
+    <div className="grid gap-4 border-t border-sep pt-4" data-bark={state}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[16px] font-medium">{nt.bark}</p>
+          <p className="text-[13px] text-text-2">{nt.barkLead}</p>
+        </div>
+        <StatusTag tone={CHANNEL_TONE[state]} label={nt.status[state]} status={CHANNEL_ICON[state]} />
+      </div>
+      {state === 'auto-disabled' && <p className="rounded-inner bg-warn-soft px-3 py-2.5 text-[14px] text-warn-text" role="status">{nt.autoDisabledNote(AUTO_DISABLE_AFTER)}</p>}
+      {state === 'disabled' && <p className="text-[13px] text-text-2">{ch?.keySet ? nt.disabledNote : nt.needKeyNote}</p>}
+      <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (canSave && !hasErr) save.mutate(undefined); }}>
+        <div className="grid items-start gap-3 sm:grid-cols-2">
+          <Field label={nt.server} htmlFor="bark-server" hint={nt.serverHint} error={err.server}>
+            <Input id="bark-server" type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder={nt.serverPlaceholder} value={server} aria-invalid={!!err.server} onChange={(e) => { setServer(e.target.value); setErr({}); }} />
+          </Field>
+          <Field label={nt.deviceKey} htmlFor="bark-key" required={!ch?.keySet} hint={ch?.keySet ? nt.deviceKeySetHint : nt.deviceKeyHint} error={err.deviceKey}>
+            <Input id="bark-key" autoComplete="off" spellCheck={false} data-key-set={ch?.keySet ? '' : undefined} className={ch?.keySet ? 'placeholder:text-text-2' : undefined} placeholder={ch?.keySet ? nt.deviceKeySetPlaceholder : undefined} value={key} aria-invalid={!!err.deviceKey} onChange={(e) => { setKey(e.target.value); setErr({}); }} />
+          </Field>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="submit" size="sm" disabled={!canSave || hasErr || save.isPending}>{nt.save}</Button>
+          {ch?.keySet && <Button type="button" size="sm" variant="secondary" disabled={send.isPending} onClick={() => send.mutate(undefined)}><Send aria-hidden />{send.isPending ? nt.testing : nt.test}</Button>}
+          {ch && (state === 'enabled'
+            ? <Button type="button" size="sm" variant="secondary" disabled={toggle.isPending} onClick={() => toggle.mutate(false)}>{nt.disable}</Button>
+            : <Button type="button" size="sm" variant="secondary" disabled={toggle.isPending || !ch.keySet} onClick={() => toggle.mutate(true)}>{nt.enable}</Button>)}
+        </div>
+        <div aria-live="polite" data-bark-test>
+          {send.isPending ? <p className="flex items-center gap-1.5 text-[14px] text-text-2"><Loader2 className="size-4 animate-spin" aria-hidden />{nt.testing}</p>
+            : test && <p className={`flex items-start gap-1.5 text-[14px] ${test.ok ? 'text-ok-text' : 'text-warn-text'}`} data-result={test.ok ? 'ok' : 'failed'}>
+              {test.ok ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />}<span className="min-w-0 break-words">{test.message}</span>
+            </p>}
+        </div>
+      </form>
+      {ch && (
+        <fieldset className="grid gap-1" data-bark-types>
+          <legend className="text-[15px] font-medium">{nt.types}</legend>
+          <p className="mb-1 text-[13px] text-text-2">{nt.typesLead}</p>
+          <div className="grid gap-x-6 sm:grid-cols-2">
+            {types.map((k) => (
+              <label key={k} className="flex min-h-11 cursor-pointer items-center justify-between gap-3 border-t border-sep py-1.5 text-[15px] first:border-t-0 sm:[&:nth-child(2)]:border-t-0">
+                <span className="min-w-0">{nt.typeLabels[k]}</span>
+                <Switch checked={ch.types[k] !== false} disabled={setType.isPending} onCheckedChange={(v) => setType.mutate({ [k]: v })} aria-label={nt.typeLabels[k]} />
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+    </div>
+  );
+}
+
 const mt = t.ui.mcp;
 type McpScope = 'read' | 'submit' | 'confirm';
 interface McpToken { id: string; name: string; scope: McpScope; createdAt: string; lastUsedAt: string | null }
