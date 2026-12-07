@@ -167,3 +167,52 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 5: 流水派加订阅派：14 张工单逐张审查完成并验收归档
+<!-- atw-session: v=2 fp=a93d4121d02ad47d -->
+
+**Date**: 2026-12-08
+**Task**: 流水派加订阅派：14 张工单逐张审查完成并验收归档
+**Branch**: `flow-and-subscriptions`
+
+### Summary
+
+去余额、去核对、来源降为标签：工单 01–10 逐张审查完成；跨模型复查后新增 11–14（统计页空状态、草稿箱订阅设置、撤销跳过与 MCP 混合报错、PRODUCT.md 说法），无人值守在分支 flow-and-subscriptions 上逐张审查完成；日志复查（pi gpt-6.2-astra）要改 5 条已更正或留作等你处理（部署前查 0010/0012 迁移）；用户验收后归档。分支未推送、未合入 main。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `2bd957e` | feat(ui): 组件库补下拉、日期、范围、复选、单选与悬停提示，页面全部换上 feat(filters): 新增切换小标签、可删条件标签与来源分组勾选列表共用组件 test(conventions): src 不出现原生日期、下拉、复选、单选与 title 提示 docs(spec): 组件约定写明这几类控件必须用组件库并指向约定测试 Task: flow-and-subscriptions #01 |
+| `da384f4` | fix(ui): 交易页恢复开始、结束两个日期框，搜索框改用组件库 Input fix(ui): 下拉与日历弹层改用更不透明的毛玻璃，今天加圆点不只靠颜色 fix(filters): 去掉来源列表里规格没有的「清空来源」，搜索改用 Input docs(spec): 规范改指向 categoryItems 与 Select，补日期范围例外与弹层令牌 Task: flow-and-subscriptions #01 |
+| `5bb08f7` | feat(accounts): 账户改称来源，去掉余额、期初、还款日与余额校准 feat(db): 迁移删除来源的期初余额、期初日期、还款日与最近校准日四列 feat(ui): 来源页与表单不再显示余额，总览删除账户余额卡片 feat(mcp): 查询来源只返回名称、类型、币种、卡号后四位与归档 test(migrations): 旧结构库迁移后来源与交易不丢失 test: 删除余额与校准测试，转账改按交易记录断言，种子去掉余额 Task: flow-and-subscriptions #02 |
+| `e0f9bb2` | fix(ui): 手机来源行改用「⋯」菜单，无账单导入标签移到副标题行 test: 迁移查列、来源字段全集与来源归属断言，失效时能报错 docs(spec): 目录与质量规范去掉余额影响与余额派生数据 Task: flow-and-subscriptions #02 |
+| `6134ebf` | feat(ledger): 交易只剩支出、收入、退款，记一笔只能选支出或收入 feat(db): 迁移删除转账与余额调整及转入来源、金额、币种三列 feat(import): 非消费流水导入时直接跳过，预览与结果显示跳过笔数 feat(mcp): 提交交易草稿只收支出、收入、退款，转账给出原因 feat(ui): 导入页加非消费计数与只导支付宝微信的建议 feat(ui): 记一笔、交易与草稿详情去掉转账，统计去掉余额调整 test: 迁移删转账保留三种交易，统计口径与迁移前对照一致 docs(spec): 统计口径与导入跳过规则写入质量规范 Task: flow-and-subscriptions #03 |
+| `f379875` | fix(mcp): 提交交易草稿逐条列出全部不合法条目，查询说明去掉转账 fix(import): 整份非消费流水也能完成导入，导入记录加格式不对计数 fix(db): 迁移只暂存存活交易的附件，新增导入记录格式不对一列 fix(ui): 手机导入记录按钮另起一行，深色分段控件选中块加亮 test: 多条坏草稿全部报出、全非消费导入留记录、临时表已删 docs(spec): AI 提交校验与分段控件选中色写入规范 Task: flow-and-subscriptions #03 |
+| `865cb7a` | feat(subscription): 订阅可设到期自动记一笔与提前提醒天数，期不再核对扣款 feat(db): 迁移按来源无账单导入设自动记账，删核对列、价格变化表与来源列 feat(mcp): 订阅草稿与修改提议收自动记账和提醒天数，查询返回新期状态 feat(ui): 订阅表单主区域放开关与提醒天数，详情去掉匹配规则与手动关联 refactor(ledger): 删除自动匹配、手动关联与按实际扣费更新价格 test: 迁移映射、自动记账、已到期、删改自动那笔、跳过与撤销 docs(spec): 期的派生状态与红色用途按提醒清单改写 Task: flow-and-subscriptions #04 |
+| `061ec2e` | fix(subscription): 重新打开自动记账只记今天及以后到期的期，不补记已到期的 fix(db): 迁移只保留自动记账那笔的关联，原对上与手动关联的期解除关联 fix(ui): 手机每期收成一行，已到期期的跳过改文字按钮，跳过按钮名带日期 fix(ui): 订阅表单自动记账与提醒天数做成等高并排的两张设置卡 test: 重新打开不补记、撤销跳过立刻再记、迁移后删导入交易期仍已记账 docs(spec): 动作接口版本号规则去掉更新价格与关联 Task: flow-and-subscriptions #04 |
+| `7900fd6` | feat(reminder): 即将扣费按每个订阅的提前天数提醒，0 天为今天扣费 feat(notify): 推送类型去掉价格变化、宽限期、还款日与余额校准 feat(db): 迁移删除这几类未读提醒，渠道开关去掉对应条目 test: 提前 N 天、今天扣费、跳过不提醒、自动记账后提醒与迁移 docs(spec): 推送类型名的唯一来源说明按新类型改写 Task: flow-and-subscriptions #05 |
+| `5dd3700` | fix(reminder): 提醒中心与未读数不含已删类型，自动记账提醒带扣费日期 fix(ui): 推送开关「试用转正」改为「试用结束」 test: 已读旧类型提醒不显示、补记两期各一条且可区分 docs(spec): 测试引用行号随新增用例更新 Task: flow-and-subscriptions #05 |
+| `077c78e` | feat(api): 交易查询的来源、类型可传多个，不传为全部 feat(ui): 交易页顶部只留搜索、日期与筛选，其余条件进面板 feat(ui): 来源分组勾选多选，类型多选，已选条件成可删标签 test: 多来源多类型组合查询；来源勾选、标签删除与刷新保留 docs(spec): 测试与实现引用行号随改动更新 Task: flow-and-subscriptions #06 |
+| `ff4674d` | fix(ui): 来源列表有已选时显示「清空来源」，面板底部按钮始终可见 fix(ui): 日期与来源按钮的无障碍名改用 i18n 格式函数 test: 「全部清除」后日期与搜索词保留，已选来源时有「清空来源」 docs(spec): 筛选收拢写明「清空来源」，测试引用行号随改动更新 Task: flow-and-subscriptions #06 |
+| `ce07762` | feat(api): 月度收支与分类占比可按来源筛选，可传多个，不传为全部 feat(ui): 统计页加来源筛选弹层，选择写进网址，点分类跳交易页带上来源 feat(ui): 所选来源没有交易时显示空状态，订阅成本照常显示 refactor(ui): 来源分组勾选列表拆出 SourceList 与 groupSources 供两页共用 test: 统计按来源筛选的服务层、接口与端到端用例 docs(spec): 写明统计来源筛选口径与样式，引用行号随改动更新 Task: flow-and-subscriptions #07 |
+| `74077bc` | fix(api): 选了来源且当前范围内没有交易时月度收支也标记为空 fix(ui): 来源空状态时页头保留时间范围，空状态文案缩短不留孤字 refactor: 多值网址参数读写抽成 getAll、setAll 与服务端 multi test: 范围内无数据、月均按所选来源首笔、退款按自身来源计入 docs(spec): 共用组件表补来源列表与多值参数工具，口径与行号更新 Task: flow-and-subscriptions #07 |
+| `67c62aa` | feat(ui): 设置页桌面左侧分组导航加右侧单列，手机单列加吸附锚点 feat(ui): 当前分组写进网址 section 参数，刷新停在同一组 fix(api): 提醒与推送里的设置页链接带上对应分组 test: 桌面切换分组刷新保留、手机点锚点跳转，原设置用例按分组进入 docs(spec): 设置页分组布局补网址参数、深链与同一棵树的写法 Task: flow-and-subscriptions #08 |
+| `c4e88fb` | fix(ui): 手机锚点随滚动更新当前分组并高亮，网址分组变了就滚过去 fix(ui): 首次定位在上方内容加载撑高时重新对齐，Bark 说明不留孤字 refactor: 设置分组与设置页链接抽到 shared/settings，前后端共用 test: 提醒链接用共享分组，切组输入不丢，锚点不盖住分组标题 docs(spec): 设置页分组布局补高亮、共享定义与测试引用，修正过期行号 Task: flow-and-subscriptions #08 |
+| `9a109c4` | feat(mcp): 新增分类与商户工具，新建、改名、移动分类，设商户分类、加别名 feat(db): 新增 ai_catalog_ops 表记下分类商户工具的幂等键与首次结果 test: 各档位工具清单、五个工具的成功与拒绝、幂等与账本隔离 docs(adr): 0001 补分类与商户直接生效的例外，修正过期行号 docs(spec): 规则表补 AI 管理分类与商户一行 Task: flow-and-subscriptions #09 |
+| `28399c0` | fix(api): 分类同一层不能重名，新建、改名、移动时拒绝并给原因 fix(api): 分类名最多 20 字、别名最多 60 字，网页与 MCP 共用 fix(mcp): 新建子分类给了与大类相反的收支类型时拒绝 test: 重名、名称与别名长度、子分类收支类型、恢复后清空幂等记录 docs(spec): 规则表补重名与长度规则、注明档位再核对不可达 docs(spec): 数据库约定补幂等结果里的 id 不随删除同步 Task: flow-and-subscriptions #09 |
+| `49277e9` | fix(ui): 弹窗、弹层、菜单、提示与手机顶栏统一用不透明一档的毛玻璃 fix(ui): 试用转正统一叫试用结束，手机汇率数字不再被标签挤成省略号 fix(ui): 分段控件未选项文字加深到 4.5:1，提醒未读带读屏文字 fix(ui): 订阅列表桌面各列上下对齐，手机两个标签上下叠放 test: 消息目录禁用旧说法、毛玻璃面板约定，手机汇率不截断 docs: PRODUCT 与 README 改为流水统计加订阅提醒清单 docs(spec): 毛玻璃分工、未选项文字令牌、列表对齐与未读读屏 Task: flow-and-subscriptions #10 |
+| `9cebc2b` | fix(ui): 试用状态统一用橙色，草稿行标签与按钮顺序一致，分段数量不写死灰色 fix(ui): 设置页分类与商户的分组小标题只给读屏，不与卡片标题重复 refactor: 试用结束那期的字段与消息键改叫 endsTrial、trialEndsIn test: 手机汇率断言补量数字本身，设置分组小标题只给读屏 docs: PRODUCT 注明分类商户整理例外、统计以支出为主、转给他人的消费 docs(spec): 同步试用叫法、两条约定测试与未读读屏，补页面间统一规则 Task: flow-and-subscriptions #10 |
+| `652ae72` | feat(pwa): 加应用图标与 manifest，可添加到主屏幕独立打开 |
+| `fd97f7a` | fix(reports): 月度收支为空时只换掉月度收支卡，分类占比照常按自己的时段显示 test(e2e): 所选来源只在今年有交易、月度范围切到去年时分类占比仍显示数据 Task: flow-and-subscriptions #11 |
+| `0de7b5a` | fix(drafts): 订阅草稿与修改提议显示到期自动记一笔、提前几天提醒 refactor(subs): 订阅这两项的默认值改由共享常量定义，服务端与草稿箱共用 test(e2e): 草稿箱订阅设置显示中文名与值，不露英文键与布尔值 Task: flow-and-subscriptions #12 |
+| `2f96386` | refactor(drafts): 提醒天数沿用通用文案「N 天」，不另加重复的消息 Task: flow-and-subscriptions #12 |
+| `a2a705e` | fix(drafts): 订阅卡设置行与标题列左缘对齐，冒号文案改走消息目录 refactor(subs): 订阅表单的自动记账与提醒天数初始值改用共享默认值 Task: flow-and-subscriptions #12 |
+| `1107b69` | fix(subs): 用户撤销跳过的那一期立刻记账，不受重开自动记账日期限制 fix(mcp): 提交交易草稿把参数类型错与规则错误一起逐条报出 test(subs): 重开自动记账后撤销跳过立刻记一笔 test(mcp): 一批里转账与金额类型错同时报出且一条不写 docs(spec): 规则表更新订阅自动记账与 AI 提交校验两行 Task: flow-and-subscriptions #13 |
+| `540834d` | fix(subs): 撤销跳过只豁免原为已跳过的那一期，缺汇率时拒绝并保持已跳过 refactor(ai): 合并提交交易草稿上方的两段注释 test(subs): 从未跳过的期撤销跳过不补记；外币缺汇率撤销跳过被拒 docs(spec): 规则表订阅自动记账一行补豁免条件与缺汇率拒绝 Task: flow-and-subscriptions #13 |
+| `7b69f52` | docs(product): 退款改为导入时关联原支出，交易币种跟随来源币种 Task: flow-and-subscriptions #14 |
+
+### Status
+
+[OK] **Completed**
