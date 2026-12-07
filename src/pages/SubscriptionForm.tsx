@@ -11,6 +11,7 @@ import { api, ApiError, type Result } from '@/lib/api';
 import { CURRENCIES, CURRENCY_CODES, t, toMajor, toMinor, type Currency } from '@/lib/i18n';
 import { useAccounts, useCategories, useLedgerAction, useMe } from '@/lib/queries';
 import type { Subscription } from '@/lib/types';
+import { SUB_DEFAULTS } from '@shared/subscription.ts';
 
 const f = t.ui.subForm;
 type Unit = 'day' | 'week' | 'month' | 'year';
@@ -39,8 +40,8 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
   const [categoryId, setCategoryId] = useState(edit?.categoryId ?? '');
   const [trialEnd, setTrialEnd] = useState(edit?.trialEnd ?? '');
   const [trialAmount, setTrialAmount] = useState(edit && edit.trialEnd ? String(toMajor(edit.trialAmount, edit.currency)) : '');
-  const [autoPost, setAutoPost] = useState(edit?.autoPost ?? true);
-  const [remindDays, setRemindDays] = useState(String(edit?.remindDays ?? 3));
+  const [autoPost, setAutoPost] = useState<boolean>(edit?.autoPost ?? SUB_DEFAULTS.autoPost);
+  const [remindDays, setRemindDays] = useState(String(edit?.remindDays ?? SUB_DEFAULTS.remindDays));
   const [errors, setErrors] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!accountId && accs[0]) setAccountId(accs[0].id);
