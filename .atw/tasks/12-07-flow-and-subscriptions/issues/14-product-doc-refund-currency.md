@@ -2,7 +2,7 @@
 
 **What to build:** PRODUCT.md 不再写「退款可从原支出发起」「交易币种可改」这类现在没有的能力，与 PRD 用户故事 4、5（D18 修订）一致。
 
-**Impl:** ready
+**Impl:** done
 
 **Blocked by:** None — can start immediately
 

@@ -3,7 +3,7 @@
   "name": "flow-and-subscriptions",
   "title": "改为流水派加订阅派：去余额、去核对、账户降为来源标签",
   "description": "按用户实际需求把项目从账户派+订阅核对，简化为消费流水统计+订阅提醒清单",
-  "status": "implement",
+  "status": "accept",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -23,7 +23,7 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "implementation_base_sha": "6782b1c21b7bf132126d130b2755bdd523ac2595",
-    "whole_task_base_sha": "6782b1c21b7bf132126d130b2755bdd523ac2595"
+    "implementation_base_sha": "309caabfb68a088aec35fa90f5303330be648012",
+    "whole_task_base_sha": "309caabfb68a088aec35fa90f5303330be648012"
   }
 }
