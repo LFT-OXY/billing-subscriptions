@@ -25,7 +25,7 @@
 - 服务启动时 `openDatabase()` 自动执行迁移；构建脚本把迁移目录复制到 `dist-server/server/db/migrations`。
 - 已推送（`origin` 上有）或已部署的迁移文件不再修改，改动另写新迁移：迁移器只按 `_journal.json` 的时间戳判断是否执行过，不校验文件内容，跑过的库不会重跑改过的文件。未推送的迁移可以原地改（12-07 工单 03 改 `0010` 前已核对 `origin/main` 不含它）。
 - 迁移在事务里执行，迁移文件里的 `PRAGMA foreign_keys=OFF` 不生效；drizzle 用「建新表 → 拷数据 → 删旧表」重建父表时，`ON DELETE CASCADE` 的子表行会被级联删掉。重建前把要保留的子表行（只取存活父行的）暂存到临时表，重建后放回并删掉临时表；迁移测试断言子表行还在、临时表已不存在。范例 `server/db/migrations/0010_three_tx_kinds.sql:7`–`:47`、`tests/migrations.test.ts:114`。
-- 删列 / 删表的迁移要有迁移测试：在上一版结构的库上执行迁移，用 `PRAGMA table_info(<表>)` 断言实际列——drizzle 查询只读 schema 里的列，迁移漏掉某条 `DROP` 时经 `listAccounts` 之类的查询照样通过。「只接受保留字段」的测试同理：drizzle 插入会静默丢掉多余字段，`not.toHaveProperty` 永远通过，要断言返回对象的完整键集合。范例 `tests/migrations.test.ts:38`、`tests/ledger.test.ts`（`SOURCE_KEYS`）。
+- 删列 / 删表的迁移要有迁移测试：在上一版结构的库上执行迁移，用 `PRAGMA table_info(<表>)` 断言实际列——drizzle 查询只读 schema 里的列，迁移漏掉某条 `DROP` 时经 `listAccounts` 之类的查询照样通过。「只接受保留字段」的测试同理：drizzle 插入会静默丢掉多余字段，`not.toHaveProperty` 永远通过，要断言返回对象的完整键集合。范例 `tests/migrations.test.ts:39`、`tests/ledger.test.ts`（`SOURCE_KEYS`）。
 
 > **注意**：`merchant_merges`（商户合并记录，工单 07）把撤销所需的数据存成 JSON 快照（被并入商户原始行、原别名、原规则、被迁移交易与草稿 ID、新加别名 ID），不进全量导出（导出 / 恢复说明写明「合并历史不随导出迁移」），`keep_id` 不加外键（保留商户之后可能被删或被并入，撤销时由 `mergeKeepGone` 拒绝）。快照里的 ID 不在 `REF_KEYS` 管辖内，所以凡是会让快照里的引用失效的操作都要同步改写快照：目前是 `deleteCategory`（有目标改指、无目标清空默认分类并丢规则，`server/services/ledger.ts:314`）。给快照新增引用字段，或新增会删 / 改分类、商户的操作时，要同步检查这里。行为由 `tests/merchant-merge.test.ts:247`、`:305` 兜底。
 

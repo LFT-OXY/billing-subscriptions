@@ -389,7 +389,7 @@ export const zhCN = {
     dueSoon: (name: string, n: number, money: string) => `${name} ${n} 天后扣费 ${money}`,
     dueToday: (name: string, money: string) => `${name} 今天扣费 ${money}`,
     trial: (name: string, date: string) => `${name} 试用将于 ${date} 转正`,
-    autoPosted: (name: string, money: string) => `${name} 已自动记账 ${money}`,
+    autoPosted: (name: string, date: string, money: string) => `${name} ${date} 已自动记账 ${money}`,
     fxFailed: '今天的汇率拉取失败，外币金额暂用最近一天的汇率',
     backupFailed: (err: string) => `整库备份失败：${err}`,
     pushFailed: (channel: string, retries: number, err: string) => `${channel} 推送失败（已重试 ${retries} 次）：${err}`,

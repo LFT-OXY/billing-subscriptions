@@ -1,7 +1,7 @@
 // 账本服务：一个账本内的全部业务操作。领域规则来自 server/domain 的纯函数，这里负责持久化与编排。
 // 约定：每个修改操作都在一个 SQLite 事务里完成，并在结束前调用 settle()（生成扣费期、到期自动记账）。
 import { createHash, randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { alias, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { addDays, dayOfMonth, diffDays, isIsoDate, isValidTimeZone, monthEnd, monthOf } from '../../shared/dates.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
@@ -194,6 +194,8 @@ const EDITABLE_TX = ['date', 'time', 'amount', 'merchantName', 'categoryId', 'no
 const HORIZON_DAYS = 90;
 /** 提前几天提醒的上限：只生成未来 90 天内的期 */
 const REMIND_DAYS_MAX = HORIZON_DAYS;
+/** 已删除的提醒类型：迁移 0013 只删了未读的，已读的留在库里，提醒中心列表与未读数不再显示 */
+const REMOVED_REMINDER_KINDS = ['price-change', 'grace', 'missed', 'repayment', 'calibrate'];
 /** 批量写入、删除汇率的单次上限 */
 const FX_BATCH_MAX = 366;
 /** 恢复时视为引用、需要改写的字段（表列与草稿负载、标记里的同名字段）；平台单号等普通字符串不在其中 */
@@ -2054,7 +2056,7 @@ export class LedgerService {
         note: t.autoPostNote, source: 'subscription-auto', originalAmount: p.currency !== acc.currency ? p.expected : null, originalCurrency: p.currency !== acc.currency ? p.currency : null,
       }).returning().get();
       this.db.update(subscriptionPeriods).set({ state: 'paid', matchedTxId: tx.id }).where(eq(subscriptionPeriods.id, p.id)).run();
-      this.remind('auto-posted', `auto-post:${p.id}`, t.reminder.autoPosted(s.name, formatMoney(tx.amount, tx.currency)), `/subscriptions/${s.id}`, 'success');
+      this.remind('auto-posted', `auto-post:${p.id}`, t.reminder.autoPosted(s.name, t.date.md(p.due), formatMoney(tx.amount, tx.currency)), `/subscriptions/${s.id}`, 'success');
     }
   }
 
@@ -2197,10 +2199,10 @@ export class LedgerService {
     });
   }
   listReminders(limit = 100) {
-    return this.db.select().from(reminders).where(eq(reminders.userId, this.scope.userId)).orderBy(desc(reminders.createdAt), sql`rowid desc`).limit(limit).all();
+    return this.db.select().from(reminders).where(and(eq(reminders.userId, this.scope.userId), notInArray(reminders.kind, REMOVED_REMINDER_KINDS))).orderBy(desc(reminders.createdAt), sql`rowid desc`).limit(limit).all();
   }
   unreadReminders() {
-    return this.db.select({ n: sql<number>`count(*)` }).from(reminders).where(and(eq(reminders.userId, this.scope.userId), isNull(reminders.readAt))).get()!.n;
+    return this.db.select({ n: sql<number>`count(*)` }).from(reminders).where(and(eq(reminders.userId, this.scope.userId), notInArray(reminders.kind, REMOVED_REMINDER_KINDS), isNull(reminders.readAt))).get()!.n;
   }
   markReminderRead(id: string | 'all') {
     this.db.update(reminders).set({ readAt: nowIso() }).where(and(eq(reminders.userId, this.scope.userId), isNull(reminders.readAt), id === 'all' ? undefined : eq(reminders.id, id))).run();

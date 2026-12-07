@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { toMinor } from '../shared/money.ts';
 import { RuleError } from '../server/services/errors.ts';
 import { LedgerService } from '../server/services/ledger.ts';
+import { reminders } from '../server/db/schema.ts';
 import { createUserWithLedger } from '../server/services/users.ts';
 import type { StandardRow } from '../server/domain/types.ts';
 import { createTestEnv, type TestEnv } from './fixtures/env.ts';
@@ -343,7 +344,7 @@ describe('订阅提醒清单', () => {
     expect(period()).toMatchObject({ status: 'paid', label: '已记账', tone: 'success', matchedTxId: tx.id });
     L.runDaily();
     expect(L.listTransactions({}).filter((x) => x.source === 'subscription-auto')).toHaveLength(1);
-    expect(L.listReminders().filter((r) => r.kind === 'auto-posted').map((r) => r.title)).toEqual(['ChatGPT Plus 已自动记账 ¥144.00']);
+    expect(L.listReminders().filter((r) => r.kind === 'auto-posted').map((r) => r.title)).toEqual(['ChatGPT Plus 12月5日 已自动记账 ¥144.00']);
   });
   it('关掉自动记账：到期只显示今天扣费、不记账，过了扣费日显示「已到期」；同来源同名的支出也不会被拿去对上', () => {
     const env = createTestEnv('2026-12-05');
@@ -499,6 +500,26 @@ describe('提醒中心', () => {
     L.runDaily();
     expect(L.listReminders().length).toBe(again); // 同一件事不重复提醒
   });
+  it('一次补记两期时各提醒一次，文案带那一期的扣费日期以便区分', () => {
+    const env = createTestEnv('2026-12-05');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    L.addSubscription({ name: '房租', amount: 320000, currency: 'CNY', accountId: a.cash, startDate: '2026-11-01', cycle: { unit: 'month', every: 1 } });
+    L.runDaily();
+    L.runDaily();
+    expect(L.listReminders().filter((r) => r.kind === 'auto-posted').map((r) => r.title).sort()).toEqual(['房租 11月1日 已自动记账 ¥3,200.00', '房租 12月1日 已自动记账 ¥3,200.00']);
+  });
+  it('提醒中心列表与未读数不含已删除类型的旧提醒（迁移保留的已读历史也不显示）', () => {
+    const env = createTestEnv('2026-12-05');
+    const L = env.ledger;
+    env.db.insert(reminders).values([
+      { id: 'old-read', userId: env.user.id, kind: 'grace', refKey: 'old:1', title: '已读的宽限期', readAt: '2026-12-01T00:00:00.000Z' },
+      { id: 'old-unread', userId: env.user.id, kind: 'calibrate', refKey: 'old:2', title: '未读的余额校准' },
+      { id: 'kept', userId: env.user.id, kind: 'fx-failed', refKey: 'old:3', title: '汇率拉取失败' },
+    ]).run();
+    expect(L.listReminders().map((r) => r.id)).toEqual(['kept']);
+    expect(L.unreadReminders()).toBe(1);
+  });
   const dueTitles = (L: LedgerService) => L.listReminders().filter((r) => r.kind === 'due-tomorrow').map((r) => r.title).sort();
   it('即将扣费按每个订阅的提前天数提醒（默认 3 天，可超过 7 天）；关掉自动记账的订阅照常提醒，同一期只提醒一次', () => {
     const env = createTestEnv('2026-12-01');
@@ -549,7 +570,7 @@ describe('提醒中心', () => {
     expect(dueTitles(L)).toEqual(['iCloud 3 天后扣费 ¥21.00']);
     env.clock.set('2026-12-06');
     L.runDaily();
-    expect(L.listReminders().map((r) => [r.kind, r.title])).toEqual([['auto-posted', 'iCloud 已自动记账 ¥21.00'], ['due-tomorrow', 'iCloud 3 天后扣费 ¥21.00']]);
+    expect(L.listReminders().map((r) => [r.kind, r.title])).toEqual([['auto-posted', 'iCloud 12月6日 已自动记账 ¥21.00'], ['due-tomorrow', 'iCloud 3 天后扣费 ¥21.00']]);
   });
 });
 
