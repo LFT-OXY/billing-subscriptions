@@ -130,10 +130,13 @@ export const ui = {
     setup: '接入配置', setupLead: '先在启动 AI 客户端的环境里设置 BILLING_MCP_TOKEN，再把下面的配置粘进客户端。',
     tabs: { json: 'JSON', toml: 'TOML' } as Record<string, string>, tabClients: { json: 'Claude Code / pi / omp', toml: 'Codex' } as Record<string, string>, tabsLabel: '配置格式', copyConfig: '复制配置',
     notes: {
-      json: 'Claude Code 写进 .mcp.json 或 ~/.claude.json；pi 写进 ~/.pi/agent/mcp.json，并在 billing 下加上 "exposure": "direct"，否则工具不会直接交给模型；omp 写进 ~/.omp/agent/mcp.json。',
-      toml: '写进 ~/.codex/config.toml。',
-      url: '地址直接填最终的 https 地址，不要填会被反向代理跳转的地址，否则 Codex 会连不上。',
-    },
+      json: [
+        'Claude Code：写进 .mcp.json 或 ~/.claude.json。',
+        'pi：写进 ~/.pi/agent/mcp.json，在 billing 下加上 "exposure": "direct"，否则工具不会直接交给模型；地址直接填最终的 https 地址，不要填会被反向代理跳转的地址。',
+        'omp：写进 ~/.omp/agent/mcp.json。',
+      ],
+      toml: ['写进 ~/.codex/config.toml。地址直接填最终的 https 地址：被反向代理跳转的地址 Codex 会连不上。'],
+    } as Record<'json' | 'toml', string[]>,
   },
   reports: {
     title: '统计', subtitle: (range: string) => `${range} · 折合人民币`, emptySubtitle: '还没有可统计的交易',

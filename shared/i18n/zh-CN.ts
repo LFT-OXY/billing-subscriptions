@@ -266,6 +266,7 @@ export const zhCN = {
       tokenRevoked: (name: string) => `已吊销令牌：${name}`,
       tooManyRequests: (n: number) => `这个令牌每分钟最多请求 ${n} 次，请稍后再试`,
       forbiddenOrigin: '请求来源不被信任',
+      forbiddenHost: '请求的主机名与部署地址不一致',
       badDate: '日期要写成 YYYY-MM-DD，且是存在的日期',
     },
     notFound: '找不到这条记录',

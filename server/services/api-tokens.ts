@@ -47,14 +47,16 @@ export function revokeAllApiTokens(db: DB, userId: string, now: Date) {
   return db.update(apiTokens).set({ revokedAt: now.toISOString() }).where(active(userId)).run().changes;
 }
 
-/** 校验明文令牌：未吊销、账号正常才算有效；有效时记下最后使用时间 */
-export function authenticateApiToken(db: DB, token: string, now: Date) {
+/** 查明文令牌：未吊销、账号正常才算有效；只读不写，限流通过后再用 touchApiToken 记最后使用时间 */
+export function findApiToken(db: DB, token: string) {
   const row = db.select({ id: apiTokens.id, userId: apiTokens.userId, ledgerId: apiTokens.ledgerId, name: apiTokens.name, scope: apiTokens.scope, status: users.status })
     .from(apiTokens).innerJoin(users, eq(users.id, apiTokens.userId))
     .where(and(eq(apiTokens.tokenHash, hashToken(token)), isNull(apiTokens.revokedAt))).get();
   if (!row || row.status !== 'active') return null;
-  db.update(apiTokens).set({ lastUsedAt: now.toISOString() }).where(eq(apiTokens.id, row.id)).run();
   const { status: _s, ...info } = row;
   return info;
 }
-export type ApiTokenInfo = NonNullable<ReturnType<typeof authenticateApiToken>>;
+export type ApiTokenInfo = NonNullable<ReturnType<typeof findApiToken>>;
+export function touchApiToken(db: DB, id: string, now: Date) {
+  db.update(apiTokens).set({ lastUsedAt: now.toISOString() }).where(eq(apiTokens.id, id)).run();
+}

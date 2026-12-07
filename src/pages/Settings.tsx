@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { Bot, ChevronLeft, ChevronRight, Copy, Download, KeyRound, Pencil, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -18,17 +18,21 @@ import { addMonths } from '@shared/dates.ts';
 const st = t.ui.settings;
 const TIMEZONES = ['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Tokyo', 'Asia/Singapore', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Australia/Sydney', 'UTC'];
 
-function useApiMutation<V>(fn: (v: V) => Promise<unknown>, after?: () => void) {
+/** 非账本接口的写操作。queryKey 只刷新这一类数据（不写时全部刷新）；onFieldError 接管带字段的报错，显示在字段旁而不弹轻提示 */
+function useApiMutation<V>(fn: (v: V) => Promise<unknown>, after?: () => void, opts: { queryKey?: QueryKey; onFieldError?: (field: string, message: string) => void } = {}) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
     onSuccess: (r) => {
       const m = (r as { message?: string })?.message;
       if (m) toast(m, 'success');
-      void qc.invalidateQueries();
+      void qc.invalidateQueries(opts.queryKey ? { queryKey: opts.queryKey } : undefined);
       after?.();
     },
-    onError: (e) => toast(e instanceof Error ? e.message : String(e), 'warning'),
+    onError: (e) => {
+      if (opts.onFieldError && e instanceof ApiError && e.field) opts.onFieldError(e.field, e.message);
+      else toast(e instanceof Error ? e.message : String(e), 'warning');
+    },
   });
 }
 /** note 是说明的第二句，单独成行，免得一长句把右侧按钮挤到下一行 */
@@ -365,16 +369,16 @@ type McpScope = 'read' | 'submit' | 'confirm';
 interface McpToken { id: string; name: string; scope: McpScope; createdAt: string; lastUsedAt: string | null }
 interface McpTokenList { items: McpToken[]; limit: number; endpoint: string }
 const MCP_SCOPES: McpScope[] = ['read', 'submit', 'confirm'];
-const MCP_SCOPE_TONE = { read: 'neutral', submit: 'accent', confirm: 'warning' } as const;
+const MCP_TOKENS_KEY = ['mcp-tokens'];
 const mcpJson = (url: string) => JSON.stringify({ mcpServers: { billing: { type: 'http', url, headers: { Authorization: 'Bearer ${BILLING_MCP_TOKEN}' } } } }, null, 2);
 const mcpToml = (url: string) => `[mcp_servers.billing]\nurl = "${url}"\nbearer_token_env_var = "BILLING_MCP_TOKEN"`;
 const copyText = (text: string) => navigator.clipboard?.writeText(text).then(() => toast(mt.copied, 'success'));
 
 function McpAccess() {
-  const q = useQuery({ queryKey: ['mcp-tokens'], queryFn: () => api.get<McpTokenList>('/api/mcp-tokens') });
+  const q = useQuery({ queryKey: MCP_TOKENS_KEY, queryFn: () => api.get<McpTokenList>('/api/mcp-tokens') });
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState<McpToken | null>(null);
-  const revoke = useLedgerAction((id: string) => api.del<Result>(`/api/mcp-tokens/${id}`), { invalidate: [['mcp-tokens']], onDone: () => setRevoking(null) });
+  const revoke = useApiMutation((id: string) => api.del<Result>(`/api/mcp-tokens/${id}`), () => setRevoking(null), { queryKey: MCP_TOKENS_KEY });
   const items = q.data?.items ?? [];
   const full = !!q.data && items.length >= q.data.limit;
   const createButton = (
@@ -394,7 +398,7 @@ function McpAccess() {
                 {items.map((k) => (
                   <li key={k.id} className="flex items-center gap-3 border-t border-sep py-3 first:border-t-0">
                     <div className="min-w-0 flex-1">
-                      <p className="flex flex-wrap items-center gap-2"><span className="min-w-0 font-medium break-all">{k.name}</span><StatusTag tone={MCP_SCOPE_TONE[k.scope]} label={mt.scopes[k.scope]} /></p>
+                      <p className="flex flex-wrap items-center gap-2"><span className="min-w-0 font-medium break-all">{k.name}</span><StatusTag tone="neutral" label={mt.scopes[k.scope]} /></p>
                       <p className="num text-[13px] text-text-2">{mt.createdAt(dateTime(k.createdAt))} · {k.lastUsedAt ? mt.lastUsed(dateTime(k.lastUsedAt)) : mt.neverUsed}</p>
                     </div>
                     <Button size="sm" variant="destructive" onClick={() => setRevoking(k)}>{mt.revoke}</Button>
@@ -425,16 +429,17 @@ function McpSetup({ endpoint }: { endpoint: string }) {
         <p className="text-[16px] font-medium">{mt.setup}</p>
         <p className="text-[13px] text-text-2">{mt.setupLead}</p>
       </div>
-      <Segmented label={mt.tabsLabel} value={tab} onChange={setTab} className="flex w-full" options={(['json', 'toml'] as const).map((k) => ({
+      {/* 深色下选中块（--card）比底槽（--fill 叠在卡片上）还暗；改用 --wcard 混入次文字色提亮一档 */}
+      <Segmented label={mt.tabsLabel} value={tab} onChange={setTab} className="flex w-full dark:[&_[aria-checked=true]]:bg-[color-mix(in_srgb,var(--wcard)_70%,var(--text-2))]" options={(['json', 'toml'] as const).map((k) => ({
         value: k, label: <><span className="block">{mt.tabs[k]}</span><span className="block text-[13px] font-normal whitespace-normal">{mt.tabClients[k]}</span></>,
       }))} />
       <div className="relative min-w-0 rounded-inner bg-inset">
-        <pre className="overflow-x-auto p-3 pr-12 font-mono text-[13px] leading-relaxed" data-mcp-config={tab}><code>{code}</code></pre>
+        {/* 窄屏长行（地址、请求头）就地折行，内容完整可读 */}
+        <pre className="p-3 pr-12 font-mono text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" data-mcp-config={tab}><code>{code}</code></pre>
         <Button size="icon-sm" variant="ghost" className="absolute top-1.5 right-1.5" aria-label={mt.copyConfig} onClick={() => void copyText(code)}><Copy aria-hidden /></Button>
       </div>
-      <ul className="grid gap-1 text-[13px] text-text-2">
-        <li>{mt.notes[tab]}</li>
-        <li>{mt.notes.url}</li>
+      <ul className="grid gap-1 text-[13px] text-text-2" data-mcp-notes>
+        {mt.notes[tab].map((n) => <li key={n}>{n}</li>)}
       </ul>
     </div>
   );
@@ -446,20 +451,11 @@ function McpCreateDialog({ open, onClose }: { open: boolean; onClose: () => void
   const [err, setErr] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState(false);
   const [token, setToken] = useState<string | null>(null);
-  const qc = useQueryClient();
-  const create = useMutation({
-    mutationFn: () => api.post<{ token: string }>('/api/mcp-tokens', { name, scope }),
-    onSuccess: (r) => {
-      setConfirming(false);
-      setToken(r.token);
-      void qc.invalidateQueries({ queryKey: ['mcp-tokens'] });
-    },
-    onError: (e) => {
-      setConfirming(false);
-      if (e instanceof ApiError && e.field) setErr({ [e.field]: e.message });
-      else toast(e instanceof Error ? e.message : String(e), 'warning');
-    },
-  });
+  const create = useApiMutation(
+    () => api.post<{ token: string }>('/api/mcp-tokens', { name, scope }).then((r) => { setToken(r.token); return r; }).finally(() => setConfirming(false)),
+    undefined,
+    { queryKey: MCP_TOKENS_KEY, onFieldError: (field, message) => setErr({ [field]: message }) },
+  );
   const close = () => {
     // 明文只留在这个弹窗里，关闭即丢弃
     setToken(null);
@@ -506,8 +502,8 @@ function McpCreateDialog({ open, onClose }: { open: boolean; onClose: () => void
             <fieldset className="grid gap-2">
               <legend className="mb-1.5 text-[14px] font-medium">{mt.scope}</legend>
               {MCP_SCOPES.map((s) => (
-                <label key={s} className={`flex cursor-pointer items-start gap-3 rounded-inner border p-3 transition-colors duration-150 ${scope === s ? 'border-accent bg-accent-soft/40' : 'border-sep'}`}>
-                  <input type="radio" name="mcp-scope" value={s} checked={scope === s} onChange={() => { setScope(s); setErr({}); }} className="mt-1 size-4 accent-[var(--accent)]" />
+                <label key={s} className={`flex cursor-pointer items-start gap-3 rounded-inner border p-3 transition-colors duration-150 ${scope === s ? 'border-accent-c bg-accent-soft/40' : 'border-sep'}`}>
+                  <input type="radio" name="mcp-scope" value={s} checked={scope === s} onChange={() => { setScope(s); setErr({}); }} className="mt-0.5 grid size-5 shrink-0 appearance-none place-content-center rounded-full border-2 border-text-2/60 before:size-2.5 before:scale-0 before:rounded-full before:bg-accent-c before:transition-transform before:duration-150 before:content-[''] checked:border-accent-c checked:before:scale-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-c" />
                   <span className="min-w-0"><span className="block text-[15px] font-medium">{mt.scopes[s]}</span><span className="block text-[13px] text-text-2">{mt.scopeHints[s]}</span></span>
                 </label>
               ))}

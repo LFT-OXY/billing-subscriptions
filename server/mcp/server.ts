@@ -6,7 +6,7 @@ import { isIsoDate } from '../../shared/dates.ts';
 import { toMajor, type Currency } from '../../shared/money.ts';
 import type { DB } from '../db/index.ts';
 import { logger } from '../logger.ts';
-import { authenticateApiToken, type ApiTokenInfo } from '../services/api-tokens.ts';
+import { findApiToken, touchApiToken, type ApiTokenInfo } from '../services/api-tokens.ts';
 import type { LedgerService } from '../services/ledger.ts';
 import { msg } from '../services/messages.ts';
 
@@ -99,7 +99,7 @@ export function createMcpRoute(deps: McpRouteDeps) {
   const gate = requireBearerAuth({
     verifier: {
       async verifyAccessToken(token): Promise<AuthInfo> {
-        const info = authenticateApiToken(deps.db, token, deps.now());
+        const info = findApiToken(deps.db, token);
         if (!info) throw new OAuthError(OAuthErrorCode.InvalidToken, 'invalid token');
         // 令牌不过期；SDK 要求 expiresAt 必填并用真实时钟比较，给一个一小时后的值（每次请求都重新校验）
         return { token, clientId: info.id, scopes: [info.scope], expiresAt: Math.floor(Date.now() / 1000) + 3600, extra: { info } };
@@ -112,13 +112,20 @@ export function createMcpRoute(deps: McpRouteDeps) {
     onerror: (err) => logger.warn('mcp request rejected', { error: err.message }),
   });
 
-  return async (request: Request, expectedOrigin: string): Promise<globalThis.Response> => {
+  /**
+   * expectedOrigin：部署地址（配置了 PUBLIC_ORIGIN 时即它）。expectedHost 只在配置了 PUBLIC_ORIGIN 时给出，
+   * 此时请求的 Host（信任代理时取 X-Forwarded-Host）必须与它一致，防 DNS 重绑定。
+   */
+  return async (request: Request, check: { expectedOrigin: string; expectedHost?: string; requestHost?: string }): Promise<globalThis.Response> => {
+    if (check.expectedHost && check.requestHost?.toLowerCase() !== check.expectedHost.toLowerCase()) return rpcError(403, msg.mcp.forbiddenHost);
     const origin = request.headers.get('origin');
-    if (origin && origin !== expectedOrigin) return rpcError(403, msg.mcp.forbiddenOrigin);
+    if (origin && origin !== check.expectedOrigin) return rpcError(403, msg.mcp.forbiddenOrigin);
     const auth = await gate(request);
     if (auth instanceof Response) return auth;
     const info = auth.extra!.info as ApiTokenInfo;
     if (!allow(info.id, deps.now().getTime())) return rpcError(429, msg.mcp.tooManyRequests(MCP_RATE_PER_MINUTE), { 'retry-after': '60' });
+    // 被限流的请求不算使用
+    touchApiToken(deps.db, info.id, deps.now());
     return handler.fetch(request, { authInfo: auth });
   };
 }

@@ -233,6 +233,29 @@ describe('/mcp 鉴权', () => {
     expect((await mcp(token, 'tools/list')).status).toBe(200);
   });
 
+  it('配置了部署地址时 Host 不一致返回 403；未配置时不校验 Host', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const { token } = await newToken(a);
+    expect((await mcp(token, 'tools/list', {}, { host: 'evil.example' })).status).toBe(200);
+    app = createApp({ ...deps, config: { ...deps.config, publicOrigin: 'https://billing.example.com' } });
+    expect((await mcp(token, 'tools/list', {}, { host: 'evil.example' })).status).toBe(403);
+    expect((await mcp(token, 'tools/list', {}, { host: 'billing.example.com:8443' })).status).toBe(403);
+    expect((await mcp(token, 'tools/list', {}, { host: 'billing.example.com' })).status).toBe(200);
+    expect((await mcp(token, 'tools/list', {}, { host: 'billing.example.com', origin: 'https://billing.example.com' })).status).toBe(200);
+  });
+
+  it('被限流的请求不更新最后使用时间', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const { token } = await newToken(a);
+    const lastOk = new Date(nowMs).toISOString();
+    for (let i = 0; i < 60; i++) expect((await mcp(token, 'tools/list')).status).toBe(200);
+    nowMs += 10_000;
+    expect((await mcp(token, 'tools/list')).status).toBe(429);
+    expect((await a.get('/api/mcp-tokens')).data.items[0].lastUsedAt).toBe(lastOk);
+  });
+
   it('令牌被使用后列表里的最后使用时间更新', async () => {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');

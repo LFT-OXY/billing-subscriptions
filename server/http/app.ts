@@ -471,7 +471,10 @@ export function createApp(deps: AppDeps) {
 
   // ───────── MCP 端点：Bearer 令牌鉴权，不走会话与 /api 的 CSRF、64 KB 上限 ─────────
   const mcp = createMcpRoute({ db, now, ledgerFor, maxUploadBytes: config.maxUploadBytes });
-  app.all('/mcp', (c) => mcp(c.req.raw, expectedOrigin(c)));
+  const publicHost = config.publicOrigin ? new URL(config.publicOrigin).host : undefined;
+  app.all('/mcp', (c) => mcp(c.req.raw, {
+    expectedOrigin: expectedOrigin(c), expectedHost: publicHost, requestHost: forwarded(c, 'x-forwarded-host') ?? c.req.header('host') ?? new URL(c.req.url).host,
+  }));
   return app;
 }
 
