@@ -8,6 +8,7 @@
 | 用户 A 的任何接口拿不到用户 B 的数据；管理员接口只有账号字段 | test | `tests/http.test.ts`「用户隔离」 | 12-06-billing-p1-core | — |
 | 订阅自动记账：关联交易只用于自动记的那一笔（迁移解除原对上 / 手动关联）；那笔被删→期转已跳过、系统不再补记，用户撤销跳过→立刻再记；关掉后重新打开只记 `autoPostFrom`（打开当天）及以后到期的期，之前已过扣费日的保持已到期（用户 2026-12-07 拍板） | test | `tests/ledger.test.ts:383`、`:403`；`tests/migrations.test.ts:145`；实现 `server/services/ledger.ts` 自动记账循环的 `autoPostFrom` 判断 | 12-07-flow-and-subscriptions 工单 04 审查 | — |
 | 提醒中心列表与未读数不显示已删除的提醒类型（价格变化、宽限期、可能漏扣、还款日、余额校准；迁移 0013 只删未读，已读的历史留在库里）；推送类型开关保留三类订阅提醒与汇率拉取失败、备份失败两个系统告警（用户 2026-12-07 拍板） | test | `tests/ledger.test.ts:512`；实现 `server/services/ledger.ts` 的 `REMOVED_REMINDER_KINDS` | 12-07-flow-and-subscriptions 工单 05 审查 | — |
+| 设置页分组 id 与设置页链接只在 `shared/settings.ts` 定义（`settingsLink`）：服务端提醒与推送不手写 `/settings?section=`，前端设置页不另写分组列表 | test | `tests/settings-sections.test.ts:20`、`:26` | 12-07-flow-and-subscriptions 工单 08 审查 | — |
 | 已推送或已部署的迁移文件不修改，另写新迁移 | Docs only | database-guidelines.md「迁移」（迁移器不校验文件内容，无检查） | 12-07-flow-and-subscriptions 工单 03 审查 | — |
 | 重建父表的迁移先暂存级联子表行再放回，测试断言子表行保留、临时表已删 | test（按迁移逐个写，无通用检查） | `tests/migrations.test.ts:114`；范例 `server/db/migrations/0010_three_tx_kinds.sql:7` | 12-07-flow-and-subscriptions 工单 03 | — |
 | 删列迁移的测试用 `PRAGMA table_info` 查实际列，保留字段测试断言完整键集合 | test（按迁移逐个写，无通用检查） | `tests/migrations.test.ts:39`、`tests/ledger.test.ts`（`SOURCE_KEYS`）；写法见 database-guidelines.md「迁移」 | 12-07-flow-and-subscriptions 工单 02 审查 | — |
