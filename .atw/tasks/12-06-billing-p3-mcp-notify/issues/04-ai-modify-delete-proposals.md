@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 - [ ] 提议修改工具：指定目标记录与新内容；目标不存在或不属于本账本返回可读错误。
 - [ ] 提议删除工具：同上。

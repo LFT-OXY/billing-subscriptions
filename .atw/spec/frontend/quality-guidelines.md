@@ -20,4 +20,5 @@
 | 蓝色操作色用 `accent-c` / `accent-text`，不用 Tailwind 的 `accent`（映射到灰色 `--fill`） | Docs only | design-system.md「令牌落地」注意；下一次再犯就加进 `tests/conventions.test.ts` | 12-06-billing-p3-mcp-notify 工单 01 | — |
 | 组件里不另写 `useMutation`：账本写操作用 `useLedgerAction`，非账本写操作用设置页 `useApiMutation`（带 `queryKey` 只刷新本类数据） | Docs only（未实现检查；当前唯一的 `useMutation(` 在 `src/pages/Settings.tsx:24` 的 `useApiMutation` 内） | state-management.md「写操作」 | 12-06-billing-p3-mcp-notify 工单 01 审查（已有文档规则被违反一次） | — |
 | 草稿批次的整批确认/丢弃：显示的条数与实际处理范围都按整批待处理草稿算、不受筛选影响（`listDrafts` 返回 `batchPending`/`batchClean`，`server/services/ledger.ts:1337`）；整批丢弃用危险样式并经 `ConfirmDialog` 写明条数 | test | `tests/mcp.test.ts:691`、`e2e/flows.spec.ts:1145`（确认框 :1180） | 12-06-billing-p3-mcp-notify 工单 03 审查 | — |
+| 草稿箱提议的确认按钮按动作写：修改提议「确认修改」，删除提议「确认删除」（危险样式 + `ConfirmDialog`），对比表头「将删除的记录」；「确认入账」只用于新交易/订阅草稿；AI 提议的返回文案说「确认后才会生效/删除」不说「入账」 | Docs only（截图核对，无测试） | `src/pages/Drafts.tsx`；文案 `shared/i18n/zh-CN-ui.ts`、`shared/i18n/zh-CN.ts`（`aiProposedModify`/`aiProposedDelete`） | 12-06-billing-p3-mcp-notify 工单 04 审查 | — |
 | 1440 与 390 视口对照视觉基线 | Docs only | 取证用 atw-ui 截图工具 `--compare`，尚未做成自动化测试 | PRD 测试决策、P1 评审复核遗留 | — |
