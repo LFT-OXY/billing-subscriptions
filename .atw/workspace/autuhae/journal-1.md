@@ -115,3 +115,55 @@
 
 - 决定是否把分支 billing-p2-reports 合入 main
 - 需要时补做 /atw-cross-model-review 日志复查
+
+
+## Session 4: 账单订阅 P3：MCP 接入与 Telegram/Bark 通知（实现、补完与验收）
+<!-- atw-session: v=2 fp=cc39197cf14aef1b -->
+
+**Date**: 2026-12-07
+**Task**: 账单订阅 P3：MCP 接入与 Telegram/Bark 通知（实现、补完与验收）
+**Branch**: `main`
+
+### Summary
+
+逐张审查实现工单 01–09（MCP 令牌与工具、AI 草稿与确认、附件、Bark/Telegram 通知与草稿汇总）；首次验收后按用户要求补开 10–15（README 部署说明、Bark 出站锁定 IP 防 DNS 重绑定、草稿可处理判断与通知常量单一来源、开关关闭态对比度、早期 MCP 工具中文错误、补 390 截图）并逐张审查关单；第二次验收 prd 44 条满足，prd 三处改为恢复时保留已有渠道；任务已归档。后续待办：补 ADR、conventions 测试加 useMutation 与 accent 两条检查。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `431671f` | feat(mcp): 新增 MCP 令牌服务与 /mcp 只读查询端点 feat(settings): 设置页新增「AI 接入」令牌管理与接入配置示例 test(mcp): 覆盖令牌接口、鉴权、限流、档位与查询工具 Task: billing-p3-mcp-notify #01 |
+| `2f6f49b` | fix(mcp): 配置部署地址时校验 Host，被限流的请求不再记最后使用时间 fix(settings): AI 接入改用 useApiMutation，示例折行并写明 pi 要求 test(mcp): 补 Host 校验与限流不记最后使用时间的用例 Task: billing-p3-mcp-notify #01 |
+| `54b36b3` | feat(mcp): 新增交易分页查询与订阅各期核对状态两个只读工具 test(mcp): 覆盖交易筛选、分页上限、参数错误、订阅状态与网页一致 Task: billing-p3-mcp-notify #02 |
+| `eb31caf` | fix(mcp): 交易与订阅工具参数类型不对或参数名不认识时返回中文错误 test(mcp): 补参数类型错误、未知参数的可读错误与参数说明类型用例 Task: billing-p3-mcp-notify #02 |
+| `ae3936b` | feat(mcp): 提交档 AI 可批量提交交易、订阅草稿并查询 AI 草稿状态 feat(drafts): 幂等键防重复提交，草稿记令牌名快照、来源说明与批次 feat(drafts): 草稿箱显示「AI · 令牌名 · 来源说明」并可整批确认或丢弃 test(mcp): 覆盖提交上限、参数错误、幂等、档位、批次处理与导出恢复 Task: billing-p3-mcp-notify #03 |
+| `9de48ff` | fix(drafts): 批次行按整批计数，丢弃整批二次确认，同批草稿浅底分组 fix(drafts): 批次确认改次级样式，手机按钮点击区 44px，分隔点不孤立 fix(mcp): AI 提交转账时转入账户已归档则拒绝 test(mcp): 补转入账户归档、筛选下整批计数与整批丢弃确认的用例 Task: billing-p3-mcp-notify #03 |
+| `271fc0f` | feat(mcp): 提交档 AI 可对交易或订阅提议修改、对交易提议删除 feat(drafts): AI 提议遵守幂等键、来源说明、令牌名快照与批次 feat(drafts): 订阅修改提议按版本号确认，冲突时拒绝并可重新生成对比 feat(drafts): 提议对比显示账户名、原币种金额与订阅周期字段 test(mcp): 覆盖提议的对比、冲突、幂等、目标不存在与订阅不可删 Task: billing-p3-mcp-notify #04 |
+| `db983c1` | fix(mcp): 修改与删除提议返回各自的说明，不再说「入账」 fix(drafts): 删除提议改为红色「确认删除」并经二次确认，表头改为将删除的记录 fix(drafts): 修改提议的确认按钮改为「确认修改」 test(mcp): 补修改、删除提议返回说明的用例 Task: billing-p3-mcp-notify #04 |
+| `23c68b4` | feat(mcp): 提交档 AI 可给待处理草稿上传截图或 PDF，按内容识别类型 feat(drafts): 附件以 BLOB 存库，确认后转挂到生成或被修改的交易、订阅 feat(drafts): 丢弃草稿、确认删除提议、删除交易时附件一并删除 feat(drafts): 草稿、交易、订阅详情显示附件缩略图与 PDF 下载 feat(export): 全量导出带附件 base64，恢复时校验内容与类型 test(mcp): 覆盖附件上限、类型、幂等、转挂、隔离、导出备份与日志 test(e2e): 经 MCP 上传附件后在草稿详情查看与下载 Task: billing-p3-mcp-notify #05 |
+| `bac7e3a` | fix(export): 恢复上限随上传上限放大，超限时返回中文 JSON 错误 fix(mcp): 校验 base64 改用不回溯的写法，几 MB 的附件不再栈溢出 fix(drafts): 缩略图加描边与底色并从顶部裁切，附件大小文字加深 fix(drafts): 附件预览用不透明底盖住手机标签栏，下载按钮手机 44px test(mcp): 补大附件导出能恢复、恢复超限返回中文错误的用例 test(e2e): 补手机附件点击区与预览不透明底的检查 Task: billing-p3-mcp-notify #05 |
+| `62a83b6` | feat(mcp): 确认档 AI 可一次确认最多 50 条无阻碍项的交易、订阅草稿 feat(mcp): 提议、有阻碍项、已处理或不存在的草稿逐条拒绝并说明原因 test(mcp): 对比网页确认结果，覆盖档位、逐条拒绝、缺汇率、上限与附件 Task: billing-p3-mcp-notify #06 |
+| `93b25d9` | fix(mcp): AI 确认只收 AI 或手动来源的草稿，导入草稿逐条拒绝并提示去网页 fix(mcp): 确认工具执行时按本次请求的令牌档位再核对一次 test(mcp): 补导入草稿被拒、手动草稿照常确认的用例 Task: billing-p3-mcp-notify #06 |
+| `8344db6` | feat(notify): 用户可配置 Bark 服务器与 device key，key 不回显、不进日志 feat(notify): 发送测试消息当场返回成功或可读原因，不计入连续失败 feat(notify): 新提醒按渠道和类型开关推送一次，失败重试 3 次后记提醒 feat(notify): 连续失败 5 次自动停用渠道，成功或重新启用时清零计数 feat(export): 导出带渠道类型开关不含 key，恢复后 Bark 停用待重填 test(notify): 用假 Bark 服务器与调度器覆盖配置、投递、重试、导出 Task: billing-p3-mcp-notify #07 |
+| `72f13c9` | feat(settings): 设置页新增「通知渠道」Bark 卡片，含四种状态与类型开关 feat(settings): 测试消息在按钮旁显示发送中、成功或失败原因 test(e2e): 用假 Bark 服务器配置并发送测试消息，检查 key 不回显 Task: billing-p3-mcp-notify #07 |
+| `a2a6230` | fix(notify): 不补推的水位改用不复用的提醒序号，删账号后新提醒照常推送 fix(notify): 发送异常按一次失败处理并记日志，一个渠道出错不影响整轮 fix(notify): Bark 服务器默认拒绝内网地址，保存与每次发送前按 IP 检查 fix(export): 恢复时已有 Bark 只合并类型开关，保留 key、地址与状态 feat(settings): 管理区新增「允许内网 Bark 服务器」开关，默认关 feat(settings): Bark 卡片注明不支持 Basic Auth，停用时类型开关淡化 test(notify): 补内网拦截、DNS 重绑定、序号复用、发送异常与恢复合并用例 Task: billing-p3-mcp-notify #07 |
+| `8f47247` | feat(notify): 管理员可保存 Telegram bot token，用 getMe 校验，不回显不记日志 feat(notify): 清空 token 停用所有 Telegram 渠道；换 bot 作废绑定并提醒重绑 feat(notify): 用户生成 10 分钟一次性绑定码，私聊 /start 绑定，可解绑 feat(notify): 长轮询 getUpdates 持久化 offset，重启不重复处理更新 feat(notify): Telegram 接入投递核心，HTML 转义、≤4096 字符、遇 429 等待 feat(export): 导出不含 bot token 与绑定，恢复后 Telegram 未绑定并提示 test(notify): 用假 Telegram 服务器覆盖配置、绑定、轮询、推送与导出 Task: billing-p3-mcp-notify #08 |
+| `0a89488` | feat(settings): 管理区新增「Telegram 机器人」卡片，可测试连接与清空 feat(settings): 通知渠道新增 Telegram 卡片，覆盖未配置到自动停用各状态 refactor(settings): Bark 与 Telegram 共用测试结果与类型开关组件 test(e2e): 未配置 bot 时管理区显示未配置，用户卡片没有绑定按钮 Task: billing-p3-mcp-notify #08 |
+| `8443a4c` | fix(notify): getUpdates 与绑定回复遇 429 按 retry_after 等待后重试 fix(notify): retry_after 超过 60 秒不等待，这次推送或轮询按失败处理 fix(notify): 处理一批更新时每条先核对 bot，中途换 bot 就停，不写旧 offset fix(notify): 换 bot 或恢复作废的绑定标记需重绑，与自己解绑区分 fix(notify): 私聊 /start 不带码时提示到网页生成绑定链接 fix(settings): 自己解绑后显示普通未绑定说明，解绑改为灰底次级按钮 fix(settings): 保存 bot token 后只刷新 Telegram 管理与通知渠道数据 test(notify): 补 429 重试、等待上限、中途换 bot、解绑原因与无码回复用例 Task: billing-p3-mcp-notify #08 |
+| `2b4e9d8` | feat(notify): 绑定 Telegram 的用户可设每日草稿汇总时间与开关，默认 20:00 feat(notify): 调度器按用户时区到点发汇总，有待处理草稿才发，每天最多一条 feat(notify): 汇总列各来源条数与最多 10 条可按钮处理的草稿，其余附草稿箱链接 feat(notify): 按钮回调按发送者绑定校验归属，重新检查后走网页同一确认路径 feat(notify): 按钮执行后应答回调并编辑原消息，逐行显示已确认、已丢弃或原因 refactor(ledger): AI 确认的可处理检查抽成 aiDraftProblem，供按钮复用 test(notify): 用假 Telegram 覆盖汇总设置、调度、内容、按钮回调与归属拒绝 Task: billing-p3-mcp-notify #09 |
+| `5e7d4d8` | feat(settings): Telegram 已绑定时显示每日草稿汇总的开关与发送时间 Task: billing-p3-mcp-notify #09 |
+| `dba81a8` | fix(notify): 汇总处理出错时日志先抹掉 bot token 再记 fix(notify): 汇总记录补 ledger_id，解绑、换 bot、账号被接走时删除 fix(notify): 调度器清理超过 7 天的汇总记录 fix(settings): 保存汇总时间后按钮旁显示已保存与发送时间 fix(settings): Telegram 停用时汇总区块降一档并说明暂不发送 test(notify): 补汇总日志脱敏、记录清理与删除账号级联用例 Task: billing-p3-mcp-notify #09 |
+| `1b4f2d0` | docs(readme): 补 MCP 接入、通知与导出秘密的部署说明 Task: billing-p3-mcp-notify #10 |
+| `de32600` | docs(readme): 更正 MCP 档位工具、确认范围与 Host 校验说明 Task: billing-p3-mcp-notify #10 |
+| `f8ac419` | fix(notify): Bark 发送时连接锁定到检查通过的 IP，封住 DNS 重绑定间隙 test(notify): 补重绑定间隙、锁定地址连接、SNI 与跳转超时用例 docs(spec): 出站地址校验一行去掉重绑定剩余风险并指向新测试 Task: billing-p3-mcp-notify #11 |
+| `d4d54ec` | fix(notify): Bark 出站改用单独的 barkFetch 注入点，不再从 fetchImpl 回退 test(notify): 补生产默认接线的重绑定组合用例与允许内网时不锁定地址断言 docs(spec): 出站地址校验一行更新注入点说明与测试行号 Task: billing-p3-mcp-notify #11 |
+| `c35f290` | refactor(drafts): 草稿汇总列出范围改为复用 AI 确认的同一判断 refactor(notify): 重试与自动停用次数、9 类提醒标签前后端各只定义一处 test(notify): 补汇总与 AI 确认范围一致用例，断言推送失败文案次数 docs(spec): 目录结构补 shared/notify.ts Task: billing-p3-mcp-notify #12 |
+| `e56e150` | refactor(notify): 重试次数由延迟表长度推出，不再另写一份 refactor(i18n): 9 类提醒名移到前后端共用的 zh-CN-notify.ts docs(spec): 目录结构补 zh-CN-notify.ts 与重试延迟说明 Task: billing-p3-mcp-notify #12 |
+| `d17f67a` | fix(ui): 开关关闭态轨道改用实色令牌，浅深主题对比度均达 3:1 test(e2e): 设置页断言关闭态开关轨道与卡片底对比度不低于 3:1 docs(spec): 色表新增 --ctl-off，规则表开关对比度一行改为已修复 Task: billing-p3-mcp-notify #13 |
+| `3209adf` | fix(settings): 渠道停用时只淡化类型标签，开关不降透明度，关闭态仍达 3:1 test(e2e): 开关对比度计入祖先透明度并覆盖渠道停用态 docs(spec): 开关令牌说明只留实测对比度，规则表补停用态 Task: billing-p3-mcp-notify #13 |
+| `5a5070b` | fix(mcp): 账户、分类、商户、汇率查询工具参数出错也回中文并指明参数名 test(mcp): 四个早期查询工具补类型错误、未知参数与参数说明的用例 docs(spec): 规则表 MCP 工具参数一行改为查询工具已全部覆盖 Task: billing-p3-mcp-notify #14 |
+| `80c4808` | fix(mcp): 必填参数传了但不合法时报类型或可选值错误，不再说必填 test(mcp): 补币种非法值与缺参区分、包含已归档账户的用例 docs(spec): 规则表 MCP 工具参数一行补 toolArgs 约定并更新行号 Task: billing-p3-mcp-notify #14 |
+
+### Status
+
+[OK] **Completed**
