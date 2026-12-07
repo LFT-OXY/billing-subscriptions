@@ -204,6 +204,8 @@ export const zhCN = {
     ruleDeleted: (merchant: string) => `已删除「${merchant}」的规则，已入账交易的分类不变`,
     categoryMoved: (name: string, parent: string) => `已把「${name}」移到「${parent}」`,
     aiSubmitted: (n: number) => `已提交 ${n} 条草稿到草稿箱，等用户确认后才会入账`,
+    aiProposedModify: '已提交修改提议到草稿箱，等用户在网页上确认后才会生效',
+    aiProposedDelete: '已提交删除提议到草稿箱，等用户在网页上确认后才会删除',
     batchDiscarded: (n: number) => `已丢弃这批 ${n} 条草稿`,
     confirmAll: (ok: number, left: number) => `批量确认 ${ok} 条${left ? `；${left} 条有问题要单独处理，仍在草稿箱` : ''}`,
     discarded: (title: string) => `已丢弃：${title}`,

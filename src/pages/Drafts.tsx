@@ -291,6 +291,7 @@ const FIELD_LABEL: Record<string, string> = {
 };
 function ProposalDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: Category[] }) {
   const p = d.payload;
+  const [asking, setAsking] = useState(false);
   const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, {}));
   const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/discard`));
   const refresh = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/refresh`));
@@ -318,7 +319,7 @@ function ProposalDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; c
           : d.target ? `${d.target.merchantName} · ${mdw(d.target.date)} · ${formatMoney(d.target.amount, d.target.currency)}` : dr.targetGone}</p>
         {d.flags.conflict && <p className="mt-2 flex items-start gap-1.5 rounded-inner bg-warn-soft px-3 py-2 text-[14px] font-medium text-warn-text"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />{d.blockers[0]?.message}</p>}
         <table className="mt-3 w-full max-w-[560px] text-[14px]">
-          <thead><tr className="text-left text-text-2"><th className="py-1 pr-3 font-medium" /><th className="py-1 pr-3 font-medium">{dr.before}</th>{d.kind === 'modify' && <th className="py-1 font-medium">{dr.after}</th>}</tr></thead>
+          <thead><tr className="text-left text-text-2"><th className="py-1 pr-3 font-medium" /><th className="py-1 pr-3 font-medium">{d.kind === 'modify' ? dr.before : dr.toDelete}</th>{d.kind === 'modify' && <th className="py-1 font-medium">{dr.after}</th>}</tr></thead>
           <tbody>
             {keys.map((k) => (
               <tr key={k} className="border-t border-sep">
@@ -334,8 +335,15 @@ function ProposalDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; c
       <div className="flex flex-wrap gap-2 sm:w-[200px] sm:flex-col">
         <Button variant="secondary" size="sm" className={TAP} onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
         {d.flags.conflict && !d.flags.conflict.deleted && <Button variant="secondary" size="sm" className={TAP} onClick={() => refresh.mutate(undefined)}><RefreshCw aria-hidden />{dr.refresh}</Button>}
-        {!d.flags.conflict && <Button size="sm" className={TAP} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirm}</Button>}
+        {/* 删除提议按危险操作处理：红色按钮，经二次确认才删除 */}
+        {!d.flags.conflict && (d.kind === 'delete'
+          ? <Button variant="destructive" size="sm" className={TAP} onClick={() => setAsking(true)}>{dr.confirmDelete}</Button>
+          : <Button size="sm" className={TAP} disabled={confirm.isPending} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirmModify}</Button>)}
       </div>
+      {d.kind === 'delete' && (
+        <ConfirmDialog open={asking} onOpenChange={setAsking} title={dr.deleteProposalTitle(d.target?.merchantName || d.title)} body={dr.deleteProposalBody} confirmLabel={dr.deleteProposalConfirm}
+          busy={confirm.isPending} onConfirm={() => confirm.mutate(undefined, { onSettled: () => setAsking(false) })} />
+      )}
     </div>
   );
 }

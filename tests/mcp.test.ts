@@ -747,6 +747,8 @@ describe('AI 修改 / 删除提议', () => {
     });
     expect(typeof r.batchId).toBe('string');
     expect(r.draftIds).toHaveLength(1);
+    // 提议有自己的说法：不是「入账」，而是用户在网页上确认后才生效
+    expect(r.message).toBe('已提交修改提议到草稿箱，等用户在网页上确认后才会生效');
     expect(await pending(a)).toHaveLength(1);
     const [d] = await pending(a);
     expect(d).toMatchObject({ id: r.draftIds[0], kind: 'modify', source: 'ai', batchId: r.batchId, tokenName: 'Claude Code', sourceNote: '招行 12 月账单截图', status: 'pending' });
@@ -771,6 +773,7 @@ describe('AI 修改 / 删除提议', () => {
   it('提议删除交易：进草稿箱显示原内容；账本不变；网页确认后删除', async () => {
     const { a, tx, token } = await setup();
     const r = await callTool(token, 'propose_delete', { idempotencyKey: KEY, sourceNote: '对账发现重复', targetType: 'transaction', targetId: tx.id, reason: '同一笔记了两次' });
+    expect(r.message).toBe('已提交删除提议到草稿箱，等用户在网页上确认后才会删除');
     expect(await pending(a)).toHaveLength(1);
     const [d] = await pending(a);
     expect(d).toMatchObject({ id: r.draftIds[0], kind: 'delete', source: 'ai', batchId: r.batchId, tokenName: 'Claude Code', sourceNote: '对账发现重复' });
@@ -888,6 +891,7 @@ describe('AI 修改 / 删除提议', () => {
       idempotencyKey: KEY, sourceNote: 'Netflix 涨价邮件', targetType: 'subscription', targetId: sub.id,
       changes: { amount: 78, accountId: cash.id, cycleUnit: 'year', cycleEvery: 1, name: 'Netflix 高级' }, reason: '12 月起涨价',
     });
+    expect(r.message).toBe('已提交修改提议到草稿箱，等用户在网页上确认后才会生效');
     expect(await pending(a)).toHaveLength(1);
     const [d] = await pending(a);
     expect(d).toMatchObject({ id: r.draftIds[0], kind: 'modify', source: 'ai', batchId: r.batchId, tokenName: 'Claude Code', sourceNote: 'Netflix 涨价邮件' });

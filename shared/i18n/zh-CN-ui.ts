@@ -58,6 +58,8 @@ export const ui = {
     confirm: '确认入账', discard: '丢弃', keepBoth: '两条都保留', discardThis: '丢弃这条', category: '分类', account: '账户', toAccount: '转入账户', note: '备注', kind: '类型',
     existing: (s: string) => `账本里已有：${s}`, refundOf: (s: string) => `退款将关联：${s}`, refundUnlinked: '没找到原支出，确认后作为单独的退款记录',
     proposalModify: '修改提议', proposalDelete: '删除提议', before: '修改前', after: '修改后', reason: '理由', refresh: '按最新内容重新生成对比', targetGone: '原记录已被删除',
+    confirmModify: '确认修改', confirmDelete: '确认删除', toDelete: '将删除的记录',
+    deleteProposalTitle: (who: string) => `删除「${who}」？`, deleteProposalBody: '按这条提议从账本里删除原记录，删除后不能恢复。', deleteProposalConfirm: '删除',
     subDraft: '订阅草稿', confirmSub: '确认添加订阅', doneTitle: '都处理完了', doneLead: '草稿箱是空的。下次导入的账单会先放在这里等你确认。', emptyFilter: '这个筛选下没有草稿',
     pickCategory: '选择分类…', needsManual: '需人工处理',
     aiSource: (token: string) => `AI · ${token}`, batchCount: (n: number) => `这一批 ${n} 条`,

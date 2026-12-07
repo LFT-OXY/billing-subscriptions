@@ -1633,7 +1633,7 @@ export class LedgerService {
    * AI 一次提交的幂等处理：同一账本内，幂等键记在本批第一条草稿上，连同请求内容指纹。
    * 同键同内容 → 返回首次结果（不新建、不更新）；同键不同内容 → 拒绝。键与说明不合法时整次拒绝。
    */
-  private aiSubmission(meta: AiSubmitMeta, content: unknown, create: (batchId: string, cols: (first: boolean) => AiDraftColumns) => string[]): Result<AiSubmitResult> {
+  private aiSubmission(meta: AiSubmitMeta, content: unknown, create: (batchId: string, cols: (first: boolean) => AiDraftColumns) => string[], done: (n: number) => string = t.result.aiSubmitted): Result<AiSubmitResult> {
     const key = meta.idempotencyKey;
     if (typeof key !== 'string' || key.length < IDEMPOTENCY_KEY_MIN || key.length > IDEMPOTENCY_KEY_MAX) rule(t.rule.idempotencyKeyInvalid(IDEMPOTENCY_KEY_MIN, IDEMPOTENCY_KEY_MAX), 'idempotencyKey');
     const note = typeof meta.sourceNote === 'string' ? meta.sourceNote.trim() : '';
@@ -1645,11 +1645,11 @@ export class LedgerService {
       if (first) {
         if (first.requestHash !== hash || !first.batchId) rule(t.rule.idempotencyKeyReused, 'idempotencyKey');
         const ids = this.db.select({ id: drafts.id }).from(drafts).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.batchId, first.batchId!))).orderBy(sql`rowid`).all().map((x) => x.id);
-        return { ok: true, message: t.result.aiSubmitted(ids.length), data: { batchId: first.batchId!, draftIds: ids, message: t.result.aiSubmitted(ids.length) } };
+        return { ok: true, message: done(ids.length), data: { batchId: first.batchId!, draftIds: ids, message: done(ids.length) } };
       }
       const batchId = randomUUID();
       const ids = create(batchId, (isFirst) => ({ tokenName: meta.tokenName, sourceNote: note, ...(isFirst ? { idempotencyKey: key as string, requestHash: hash } : {}) }));
-      return { ok: true, message: t.result.aiSubmitted(ids.length), data: { batchId, draftIds: ids, message: t.result.aiSubmitted(ids.length) } };
+      return { ok: true, message: done(ids.length), data: { batchId, draftIds: ids, message: done(ids.length) } };
     });
   }
   /** 主单位金额 → 最小单位；小数位超过币种精度或不大于 0 时拒绝 */
@@ -1746,7 +1746,7 @@ export class LedgerService {
       const before = Object.fromEntries(Object.keys(after).map((k) => [k, (target as Record<string, unknown>)[k]]));
       if (Object.keys(after).every((k) => (before[k] ?? null) === (after[k] ?? null))) rule(t.rule.aiChangesSame, 'changes');
       return [this.insertProposal('modify', { targetType: x.targetType, targetId: target.id, targetVersion: target.version, before, after, reason: x.reason?.trim() ?? '' }, batchId, cols(true))];
-    });
+    }, () => t.result.aiProposedModify);
   }
   /** AI 提议删除：只收交易；订阅不能经 AI 删除（P1 没有删除订阅，只有不续费与退订） */
   proposeAiDelete(meta: AiSubmitMeta, x: AiProposal): Result<AiSubmitResult> {
@@ -1755,7 +1755,7 @@ export class LedgerService {
       const tx = this.getTransaction(x.targetId) ?? notFound(t.rule.aiTargetNotFound('交易', 'list_transactions'));
       const before = Object.fromEntries(PICK_KEYS.map((k) => [k, tx[k]]));
       return [this.insertProposal('delete', { targetType: 'transaction', targetId: tx.id, targetVersion: tx.version, before, reason: x.reason?.trim() ?? '' }, batchId, cols(true))];
-    });
+    }, () => t.result.aiProposedDelete);
   }
   private insertProposal(kind: 'modify' | 'delete', payload: ProposalPayload, batchId: string, cols: AiDraftColumns) {
     return this.db.insert(drafts).values({ id: randomUUID(), ledgerId: this.ledgerId, kind, source: 'ai', batchId, status: 'pending', flags: {}, payload, ...cols }).returning().get().id;
