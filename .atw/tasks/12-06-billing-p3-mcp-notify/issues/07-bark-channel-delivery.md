@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 - [ ] Bark 渠道配置：服务器地址（默认 `https://api.day.app`，可填自建）+ device key；key 明文存库、接口不回显、日志不记录。
 - [ ] "发送测试消息"当场返回成功或失败原因；测试失败不计入连续失败次数。
