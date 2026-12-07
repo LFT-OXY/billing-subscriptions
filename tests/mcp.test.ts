@@ -87,6 +87,15 @@ async function mcp(token: string | null, method: string, params: Record<string, 
 }
 const initialize = (token: string, headers?: Record<string, string>) =>
   mcp(token, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } }, headers);
+/** 调用工具并期望返回可读错误，返回错误文字 */
+async function callToolError(token: string, name: string, args: Record<string, unknown>) {
+  const r = await mcp(token, 'tools/call', { name, arguments: args });
+  expect(r.status).toBe(200);
+  expect(r.body?.result?.isError).toBe(true);
+  const text = r.body.result.content?.[0]?.text;
+  expect(typeof text).toBe('string');
+  return text as string;
+}
 async function callTool(token: string, name: string, args: Record<string, unknown> = {}) {
   const r = await mcp(token, 'tools/call', { name, arguments: args });
   expect(r.status).toBe(200);
@@ -95,7 +104,7 @@ async function callTool(token: string, name: string, args: Record<string, unknow
   expect(typeof text).toBe('string');
   return JSON.parse(text);
 }
-const QUERY_TOOLS = ['get_fx_rate', 'list_accounts', 'list_categories', 'list_merchants'];
+const QUERY_TOOLS = ['get_fx_rate', 'list_accounts', 'list_categories', 'list_merchants', 'list_subscriptions', 'list_transactions'];
 
 describe('MCP 令牌接口', () => {
   it('创建返回一次性明文；列表只有名称、档位、创建时间、最后使用时间；库里只有哈希', async () => {
@@ -346,6 +355,117 @@ describe('/mcp 协议与工具', () => {
     expect(fx).toMatchObject({ date: '2026-12-01', currency: 'USD', rate: 7.1, rateDate: '2026-12-01' });
     const missing = await callTool(token, 'get_fx_rate', { date: '2026-12-01', currency: 'JPY' });
     expect(missing).toMatchObject({ currency: 'JPY', rate: null });
+  });
+
+  it('查询交易：按日期范围、账户、分类（含二级）、商户、关键词筛选；只返回令牌所属用户的交易', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const b = await userVia(admin, 'bob');
+    const cash = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 100000 })).data.data;
+    const card = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
+    const food = (await a.post('/api/categories', { name: '餐饮', kind: 'expense' })).data.data;
+    const coffee = (await a.post('/api/categories', { name: '咖啡', parentId: food.id })).data.data;
+    const add = async (x: Record<string, unknown>) => (await a.post('/api/transactions', { kind: 'expense', ...x })).data.data;
+    const t1 = await add({ amount: 3200, accountId: cash.id, merchantName: '星巴克', categoryId: coffee.id, date: '2026-11-03', note: '拿铁' });
+    const t2 = await add({ amount: 2800, accountId: card.id, merchantName: '瑞幸', categoryId: coffee.id, date: '2026-11-20' });
+    const t3 = await add({ amount: 5600, accountId: card.id, merchantName: '海底捞', categoryId: food.id, date: '2026-11-28' });
+    const t4 = await add({ amount: 3000, accountId: cash.id, merchantName: '星巴克', categoryId: coffee.id, date: '2026-12-02' });
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 现金', type: 'cash', currency: 'CNY', openingBalance: 1000 })).data.data;
+    await b.post('/api/transactions', { kind: 'expense', amount: 999, accountId: bobAcc.id, merchantName: '星巴克', date: '2026-11-10' });
+    const { token } = await newToken(a);
+    const ids = (r: { items: { id: string }[] }) => r.items.map((x) => x.id);
+
+    const all = await callTool(token, 'list_transactions');
+    expect(ids(all)).toEqual([t4.id, t3.id, t2.id, t1.id]);
+    expect(all.hasMore).toBe(false);
+    expect(all.items[3]).toMatchObject({ date: '2026-11-03', kind: 'expense', amount: '32.00', currency: 'CNY', accountId: cash.id, accountName: '现金', merchantName: '星巴克', categoryId: coffee.id, note: '拿铁' });
+    expect(all.items[3].categoryLabel).toContain('咖啡');
+
+    expect(ids(await callTool(token, 'list_transactions', { from: '2026-11-01', to: '2026-11-30' }))).toEqual([t3.id, t2.id, t1.id]);
+    expect(ids(await callTool(token, 'list_transactions', { accountId: card.id }))).toEqual([t3.id, t2.id]);
+    expect(ids(await callTool(token, 'list_transactions', { categoryId: coffee.id }))).toEqual([t4.id, t2.id, t1.id]);
+    // 按一级分类筛选包含其下二级分类
+    expect(ids(await callTool(token, 'list_transactions', { categoryId: food.id }))).toEqual([t4.id, t3.id, t2.id, t1.id]);
+    const sbux = (await a.get('/api/merchants')).data.items.find((x: { name: string }) => x.name === '星巴克');
+    expect(ids(await callTool(token, 'list_transactions', { merchantId: sbux.id }))).toEqual([t4.id, t1.id]);
+    expect(ids(await callTool(token, 'list_transactions', { keyword: '拿铁' }))).toEqual([t1.id]);
+    expect(ids(await callTool(token, 'list_transactions', { keyword: '瑞幸', from: '2026-11-01', to: '2026-11-30', accountId: card.id }))).toEqual([t2.id]);
+    // 他人账户的 id 查不到任何东西
+    expect(ids(await callTool(token, 'list_transactions', { accountId: bobAcc.id }))).toEqual([]);
+  });
+
+  it('查询交易分页：limit / offset / hasMore，每页最多 200 条', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const made: string[] = [];
+    for (let d = 1; d <= 5; d++) made.unshift((await a.post('/api/transactions', { kind: 'expense', amount: 100 * d, accountId: acc.id, merchantName: `店${d}`, date: `2026-11-0${d}` })).data.data.id);
+    const { token } = await newToken(a);
+    const p1 = await callTool(token, 'list_transactions', { limit: 2 });
+    expect(p1.items.map((x: { id: string }) => x.id)).toEqual(made.slice(0, 2));
+    expect(p1).toMatchObject({ limit: 2, offset: 0, hasMore: true });
+    const p3 = await callTool(token, 'list_transactions', { limit: 2, offset: 4 });
+    expect(p3.items.map((x: { id: string }) => x.id)).toEqual(made.slice(4));
+    expect(p3.hasMore).toBe(false);
+    // 正好取完时 hasMore 为 false
+    expect((await callTool(token, 'list_transactions', { limit: 5 })).hasMore).toBe(false);
+    expect((await callTool(token, 'list_transactions', { limit: 200 })).items).toHaveLength(5);
+  });
+
+  it('查询交易参数非法时返回可读错误', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const { token } = await newToken(a);
+    expect(await callToolError(token, 'list_transactions', { limit: 201 })).toContain('200');
+    expect(await callToolError(token, 'list_transactions', { limit: 0 })).toContain('200');
+    expect(await callToolError(token, 'list_transactions', { limit: 2.5 })).toContain('200');
+    expect(await callToolError(token, 'list_transactions', { offset: -1 })).toMatch(/offset/);
+    expect(await callToolError(token, 'list_transactions', { from: '2026-13-01' })).toContain('YYYY-MM-DD');
+    expect(await callToolError(token, 'list_transactions', { to: '11/30' })).toContain('YYYY-MM-DD');
+    expect(await callToolError(token, 'list_transactions', { from: '2026-12-01', to: '2026-11-01' })).toMatch(/开始.*结束|结束.*开始/);
+  });
+
+  it('列出订阅及各期核对状态，与网页订阅详情一致；只看到令牌所属用户的订阅', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const b = await userVia(admin, 'bob');
+    // 今天 2026-12-05
+    const acc = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
+    await a.post('/api/transactions', { kind: 'expense', amount: 2100, accountId: acc.id, merchantName: 'iCloud', date: '2026-11-06' });
+    const icloud = (await a.post('/api/subscriptions', { name: 'iCloud', amount: 2100, currency: 'CNY', accountId: acc.id, startDate: '2026-11-06', cycle: { unit: 'month', every: 1 } })).data.data;
+    const netflix = (await a.post('/api/subscriptions', { name: 'Netflix', amount: 6800, currency: 'CNY', accountId: acc.id, startDate: '2026-12-03', cycle: { unit: 'month', every: 1 } })).data.data;
+    const spotify = (await a.post('/api/subscriptions', { name: 'Spotify', amount: 1500, currency: 'CNY', accountId: acc.id, startDate: '2026-11-20', cycle: { unit: 'month', every: 1 } })).data.data;
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
+    await b.post('/api/subscriptions', { name: 'Bob 的会员', amount: 100, currency: 'CNY', accountId: bobAcc.id, startDate: '2026-11-20', cycle: { unit: 'month', every: 1 } });
+    const { token } = await newToken(a);
+
+    const r = await callTool(token, 'list_subscriptions');
+    expect(r.items.map((x: { name: string }) => x.name)).toEqual(['iCloud', 'Netflix', 'Spotify']);
+    const byId = (id: string) => r.items.find((x: { id: string }) => x.id === id);
+    expect(byId(icloud.id)).toMatchObject({ status: 'active', amount: '21.00', currency: 'CNY', accountName: '招行信用卡' });
+    const periodOn = (id: string, due: string) => byId(id).periods.find((p: { due: string }) => p.due === due);
+    expect(periodOn(icloud.id, '2026-11-06')).toMatchObject({ status: 'matched', label: '已对上' });
+    expect(periodOn(netflix.id, '2026-12-03')).toMatchObject({ status: 'grace', label: '宽限期中，已过 2 天' });
+    expect(periodOn(spotify.id, '2026-11-20')).toMatchObject({ status: 'missed', label: '可能漏扣，已过 15 天' });
+
+    // 与网页订阅详情逐期一致
+    for (const s of [icloud, netflix, spotify]) {
+      const web = (await a.get(`/api/subscriptions/${s.id}`)).data;
+      const pick = (ps: { due: string; status: string; label: string }[]) => ps.map((p) => [p.due, p.status, p.label]);
+      expect(pick(byId(s.id).periods)).toEqual(pick(web.periods));
+    }
+  });
+
+  it('列订阅默认不含已取消的，includeCancelled 时包含', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const acc = (await a.post('/api/accounts', { name: '卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
+    const sub = (await a.post('/api/subscriptions', { name: '旧会员', amount: 1000, currency: 'CNY', accountId: acc.id, startDate: '2026-12-10', cycle: { unit: 'month', every: 1 } })).data.data;
+    expect((await a.post(`/api/subscriptions/${sub.id}/status`, { status: 'cancelled', version: sub.version })).status).toBe(200);
+    const { token } = await newToken(a);
+    expect((await callTool(token, 'list_subscriptions')).items).toEqual([]);
+    const all = await callTool(token, 'list_subscriptions', { includeCancelled: true });
+    expect(all.items.map((x: { name: string; status: string }) => [x.name, x.status])).toEqual([['旧会员', 'cancelled']]);
   });
 
   it('请求体上限按上传上限的 base64 膨胀放大', async () => {

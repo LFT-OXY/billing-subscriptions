@@ -21,7 +21,11 @@ export interface McpRouteDeps {
   maxUploadBytes: number;
 }
 
+const TX_PAGE_MAX = 200;
+const TX_PAGE_DEFAULT = 50;
+
 const json = (data: unknown): CallToolResult => ({ content: [{ type: 'text', text: JSON.stringify(data) }] });
+const fail = (text: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text }] });
 const amount = (minor: number, cur: Currency) => toMajor(minor, cur).toFixed(cur === 'JPY' ? 0 : 2);
 
 /** 查询工具：三档令牌都可见 */
@@ -55,6 +59,58 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
     annotations: { readOnlyHint: true },
   }, () => json({
     items: ledger.listMerchants().map((m) => ({ id: m.id, name: m.name, aliases: m.aliases.map((a) => a.alias), categoryId: m.autoCategoryId, categoryLabel: m.autoCategoryLabel })),
+  }));
+
+  server.registerTool('list_transactions', {
+    description: '按条件分页查询交易，按日期从新到旧。条件可组合：日期范围（含两端）、账户（含转入该账户的转账）、分类（一级分类包含其下二级）、商户、关键词（匹配商户名、备注、对方）。'
+      + '金额为交易币种的金额字符串，amountCNY 为按交易日汇率折合的人民币。hasMore 为 true 时用 offset + limit 取下一页。',
+    inputSchema: z.object({
+      from: z.string().optional().describe('开始日期，YYYY-MM-DD'),
+      to: z.string().optional().describe('结束日期，YYYY-MM-DD'),
+      accountId: z.string().optional().describe('账户 id（list_accounts）'),
+      categoryId: z.string().optional().describe('分类 id（list_categories）'),
+      merchantId: z.string().optional().describe('商户 id（list_merchants）'),
+      keyword: z.string().optional().describe('关键词'),
+      limit: z.number().optional().describe(`每页条数，1–${TX_PAGE_MAX}，默认 ${TX_PAGE_DEFAULT}`),
+      offset: z.number().optional().describe('跳过前多少条，默认 0'),
+    }),
+    annotations: { readOnlyHint: true },
+  }, (q) => {
+    const limit = q.limit ?? TX_PAGE_DEFAULT;
+    const offset = q.offset ?? 0;
+    if (!Number.isInteger(limit) || limit < 1 || limit > TX_PAGE_MAX) return fail(msg.mcp.badPageLimit(TX_PAGE_MAX));
+    if (!Number.isInteger(offset) || offset < 0) return fail(msg.mcp.badOffset);
+    if ((q.from && !isIsoDate(q.from)) || (q.to && !isIsoDate(q.to))) return fail(msg.mcp.badDate);
+    if (q.from && q.to && q.from > q.to) return fail(msg.mcp.badRange);
+    // 多取一条判断是否还有下一页
+    const rows = ledger.listTransactions({
+      from: q.from || undefined, to: q.to || undefined, accountId: q.accountId || undefined, categoryId: q.categoryId || undefined,
+      merchantId: q.merchantId || undefined, keyword: q.keyword || undefined, limit: limit + 1, offset,
+    });
+    return json({
+      items: rows.slice(0, limit).map((x) => ({
+        id: x.id, date: x.date, time: x.time, kind: x.kind, kindLabel: x.kindLabel, amount: amount(x.amount, x.currency), currency: x.currency, amountCNY: amount(x.amountCNY, 'CNY'),
+        accountId: x.accountId, accountName: x.accountName, toAccountId: x.toAccountId, toAccountName: x.toAccountName,
+        merchantId: x.merchantId, merchantName: x.merchantName, counterparty: x.counterparty, categoryId: x.categoryId, categoryLabel: x.categoryLabel,
+        note: x.note, sourceLabel: x.sourceLabel, subscriptionId: x.subscriptionId, subscriptionName: x.subscriptionName, refundOf: x.refundOf,
+      })),
+      limit, offset, hasMore: rows.length > limit,
+    });
+  });
+
+  server.registerTool('list_subscriptions', {
+    description: '列出订阅及其各期扣费的核对状态（与网页订阅详情一致，各期从新到旧，含未来 90 天内的计划期）。'
+      + 'period.status：matched 已对上、changed 金额变化、grace 宽限期中、missed 可能漏扣、due 今天扣费、upcoming 未到期、skipped 已跳过、trial 试用中；label 为网页上显示的文字。',
+    inputSchema: z.object({ includeCancelled: z.boolean().optional().describe('是否包含已取消的订阅，默认不包含') }),
+    annotations: { readOnlyHint: true },
+  }, ({ includeCancelled }) => json({
+    items: ledger.listSubscriptions({ includeCancelled: !!includeCancelled }).map((s) => ({
+      id: s.id, name: s.name, status: s.status, statusLabel: s.statusLabel, amount: amount(s.amount, s.currency), currency: s.currency, cycleLabel: s.cycleLabel,
+      accountId: s.accountId, accountName: s.accountName, categoryId: s.categoryId, startDate: s.startDate, trialEnd: s.trialEnd, endsOn: s.endsOn,
+      periods: ledger.subscriptionPeriodViews(s.id).map((p) => ({
+        id: p.id, due: p.due, expected: amount(p.expected, p.currency), currency: p.currency, status: p.status, label: p.label, matchedTxId: p.matchedTxId,
+      })),
+    })),
   }));
 
   server.registerTool('get_fx_rate', {

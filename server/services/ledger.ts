@@ -1904,11 +1904,15 @@ export class LedgerService {
     }));
     return { asOf: this.today, ...subscriptionCosts(input, rates, this.today) };
   }
+  /** 某订阅的各期及核对状态（新到旧），与订阅详情页同一口径 */
+  subscriptionPeriodViews(id: string) {
+    return this.periodViews(eq(subscriptionPeriods.subscriptionId, id), 'desc');
+  }
   subscriptionDetail(id: string) {
     const x = this.listSubscriptions({ includeCancelled: true }).find((s) => s.id === id);
     if (!x) return null;
     return {
-      ...x, periods: this.periodViews(eq(subscriptionPeriods.subscriptionId, id), 'desc'),
+      ...x, periods: this.subscriptionPeriodViews(id),
       priceChanges: this.db.select().from(priceChanges).where(and(eq(priceChanges.ledgerId, this.ledgerId), eq(priceChanges.subscriptionId, id))).orderBy(desc(priceChanges.onDate), desc(priceChanges.createdAt)).all(),
     };
   }
