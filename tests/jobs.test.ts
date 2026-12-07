@@ -10,6 +10,7 @@ import { fetchRates } from '../server/services/fx-fetch.ts';
 import { createUserWithLedger } from '../server/services/users.ts';
 import { LedgerService } from '../server/services/ledger.ts';
 import { createScheduler } from '../server/jobs/scheduler.ts';
+import { settingsLink } from '../shared/settings.ts';
 
 let db: DB;
 let dir: string;
@@ -48,6 +49,9 @@ describe('汇率拉取', () => {
     await fetchRates(db, new Date('2026-12-05T03:00:00Z'), { fetchImpl: fail });
     const rs = db.select().from(reminders).all().filter((x) => x.userId === user.id);
     expect(rs.map((x) => [x.kind, x.title])).toEqual([['fx-failed', '今天的汇率拉取失败，外币金额暂用最近一天的汇率']]);
+    // 点提醒直接到设置页「汇率」组
+    expect(rs[0].link).toBe('/settings?section=fx');
+    expect(rs[0].link).toBe(settingsLink('fx'));
   });
 });
 
@@ -76,6 +80,8 @@ describe('整库备份', () => {
     expect(r.ok).toBe(false);
     const rs = db.select().from(reminders).all();
     expect(rs.filter((x) => x.userId === admin.id).map((x) => [x.kind, x.title])).toEqual([['backup-failed', '整库备份失败：磁盘已满']]);
+    expect(rs.find((x) => x.userId === admin.id)!.link).toBe('/settings?section=admin');
+    expect(rs.find((x) => x.userId === admin.id)!.link).toBe(settingsLink('admin'));
     expect(rs.filter((x) => x.userId === other.id)).toEqual([]);
   });
 });

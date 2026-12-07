@@ -165,7 +165,7 @@ export const ui = {
     title: '通知渠道', lead: '提醒中心一出现新提醒，就推送到你开启的渠道。每条提醒每个渠道只推一次。',
     loadFailed: '通知渠道没能加载', retry: '重试加载通知渠道',
     bark: 'Bark', barkLead: 'iPhone 上的推送 App。在 Bark 里复制推送地址，填入服务器和 device key。',
-    basicAuthNote: '暂不支持开启了 Basic Auth 的自建服务器。', typesInactive: '渠道已停用，以下设置暂不生效，可以先改好。',
+    basicAuthNote: '暂不支持开启了 Basic\u00a0Auth 的自建服务器。', typesInactive: '渠道已停用，以下设置暂不生效，可以先改好。',
     adminTitle: '推送通知', adminLead: '全站设置，对所有成员生效', allowPrivate: '允许内网 Bark 服务器', allowPrivateHint: '打开后，成员可以把 Bark 服务器填成内网或本机地址（例如自建在内网的 bark-server）。服务器会替成员向这些地址发请求，只在信任所有成员时打开。',
     status: { none: '未配置', enabled: '已启用', disabled: '已停用', 'auto-disabled': '已自动停用' } as Record<string, string>,
     autoDisabledNote: (n: number) => `连续 ${n} 次推送失败，已自动停用。检查服务器地址和 device key，发一条测试消息确认后再启用。`,

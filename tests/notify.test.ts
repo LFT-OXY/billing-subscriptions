@@ -14,6 +14,7 @@ import { LedgerService } from '../server/services/ledger.ts';
 import { createApp } from '../server/http/app.ts';
 import { createScheduler } from '../server/jobs/scheduler.ts';
 import { pinnedFetch } from '../server/services/notify-bark.ts';
+import { settingsLink } from '../shared/settings.ts';
 
 const ORIGIN = 'http://localhost';
 const KEY = 'SecretDeviceKey123456';
@@ -124,7 +125,7 @@ const bark$ = async (c: Client) => {
 const remindersOf = async (c: Client) => {
   const r = await c.get('/api/reminders');
   expect(r.status).toBe(200);
-  return r.data.items as { kind: string; title: string }[];
+  return r.data.items as { kind: string; title: string; link: string | null }[];
 };
 const USER_TYPES = ['due', 'trial', 'auto-posted', 'fx-failed'];
 
@@ -303,6 +304,9 @@ describe('失败重试与自动停用', () => {
     expect(rs.filter((r) => r.kind === 'push-failed')).toHaveLength(1);
     expect(rs.find((r) => r.kind === 'push-failed')!.title).toContain('Bark');
     expect(rs.find((r) => r.kind === 'push-failed')!.title).toContain('已重试 3 次');
+    // 点提醒直接到设置页「通知」组
+    expect(rs.find((r) => r.kind === 'push-failed')!.link).toBe('/settings?section=notify');
+    expect(rs.find((r) => r.kind === 'push-failed')!.link).toBe(settingsLink('notify'));
     expect(await bark$(u)).toMatchObject({ status: 'enabled', failCount: 1 });
     bark.mode = 'ok';
     bark.pushes = [];
@@ -331,6 +335,7 @@ describe('失败重试与自动停用', () => {
     expect(bark.pushes.some((p) => p.body.body === '再失败 5')).toBe(false);
     const rs = await remindersOf(u);
     expect(rs.filter((r) => r.kind === 'channel-auto-disabled')).toHaveLength(1);
+    expect(rs.find((r) => r.kind === 'channel-auto-disabled')!.link).toBe(settingsLink('notify'));
     bark.mode = 'ok';
     bark.pushes = [];
     await s.tick();

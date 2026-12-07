@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, eq, gt, sql } from 'drizzle-orm';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import { AUTO_DISABLE_AFTER, MAX_RETRIES, RETRY_DELAYS_MS } from '../../shared/notify.ts';
+import { settingsLink } from '../../shared/settings.ts';
 import type { DB } from '../db/index.ts';
 import { CHANNEL_TYPES, notifyChannels, notifyDeliveries, reminders, users, type ChannelType } from '../db/schema.ts';
 import { logger } from '../logger.ts';
@@ -148,7 +149,7 @@ export async function sendTest(db: DB, user: User, typeParam: string, deps: Deli
   if (problem) rule(type === 'bark' ? m.notConfigured : problem.message);
   const ctx = sendContext(db, deps);
   const body = type === 'telegram' ? m.tgTestBody : m.testBody;
-  const r = await safeSend(ADAPTERS[type], ch, { title: m.testTitle, body, group: m.group, url: link(deps.publicOrigin, '/settings?section=notify') }, ctx);
+  const r = await safeSend(ADAPTERS[type], ch, { title: m.testTitle, body, group: m.group, url: link(deps.publicOrigin, settingsLink('notify')) }, ctx);
   if (!r.ok) {
     logger.warn('notify test failed', { user: user.id, channel: type });
     throw new RuleError(m.testFailed(r.error), 'test', 502);
@@ -178,7 +179,7 @@ async function sendWithRetry(adapter: ChannelAdapter, ch: Channel, message: Push
 }
 
 export function remindUser(db: DB, userId: string, kind: string, refKey: string, title: string) {
-  db.insert(reminders).values({ id: randomUUID(), userId, ledgerId: null, kind, refKey, title, link: '/settings?section=notify', tone: 'warning' }).onConflictDoNothing().run();
+  db.insert(reminders).values({ id: randomUUID(), userId, ledgerId: null, kind, refKey, title, link: settingsLink('notify'), tone: 'warning' }).onConflictDoNothing().run();
 }
 
 /**

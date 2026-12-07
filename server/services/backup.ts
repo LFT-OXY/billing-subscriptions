@@ -5,6 +5,7 @@ import { removeUnder } from './files.ts';
 import path from 'node:path';
 import { desc, eq, sql } from 'drizzle-orm';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
+import { settingsLink } from '../../shared/settings.ts';
 import type { DB } from '../db/index.ts';
 import { backups, reminders, users } from '../db/schema.ts';
 import { getAppSetting, setAppSetting } from './accounts-admin.ts';
@@ -67,7 +68,7 @@ export async function runBackup(db: DB, dataDir: string, now: Date, keep = getBa
     const id = randomUUID();
     db.insert(backups).values({ id, fileName: null, status: 'failed', error, createdAt: now.toISOString() }).run();
     for (const a of db.select().from(users).where(eq(users.role, 'admin')).all()) {
-      db.insert(reminders).values({ id: randomUUID(), userId: a.id, ledgerId: null, kind: 'backup-failed', refKey: `backup:${id}`, title: t.reminder.backupFailed(error), link: '/settings?section=admin', tone: 'danger' }).onConflictDoNothing().run();
+      db.insert(reminders).values({ id: randomUUID(), userId: a.id, ledgerId: null, kind: 'backup-failed', refKey: `backup:${id}`, title: t.reminder.backupFailed(error), link: settingsLink('admin'), tone: 'danger' }).onConflictDoNothing().run();
     }
     return { ok: false as const, error };
   }

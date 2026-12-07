@@ -986,14 +986,37 @@ test('设置（手机）：单列长页，顶部分组锚点吸附、可横向�
     await expect(page.getByRole('heading', { name: '分类与商户', exact: true })).toHaveCount(1);
     await expect(page.getByRole('heading', { name: '管理', exact: true })).toHaveCount(1);
 
-    await anchors.getByRole('button', { name: '通知', exact: true }).click();
+    // 初始在最上面：当前锚点是「个人」，有高亮
+    const anchor = (name: string) => anchors.getByRole('button', { name, exact: true });
+    await expect(anchor('个人')).toHaveAttribute('aria-current', 'true');
+    await anchor('通知').click();
     const notify = page.locator('[data-settings-group="notify"]');
-    // 跳到对应分组：分组顶部落在吸附的锚点条下方附近
-    await expect.poll(async () => {
+    // 跳到对应分组：分组顶部落在吸附的锚点条下方附近，不被锚点条盖住
+    const gap = async () => {
       const [g, a] = [await notify.boundingBox(), await anchors.boundingBox()];
       return Math.round(g!.y - (a!.y + a!.height));
-    }).toBeLessThanOrEqual(24);
-    expect((await notify.boundingBox())!.y).toBeGreaterThan(0);
+    };
+    await expect.poll(gap).toBeLessThanOrEqual(24);
+    expect(await gap()).toBeGreaterThanOrEqual(0);
+    await expect(notify.getByRole('heading', { name: '通知渠道' })).toBeInViewport();
+    await expect(anchor('通知')).toHaveAttribute('aria-current', 'true');
+    await expect(anchor('个人')).not.toHaveAttribute('aria-current', 'true');
+    // 当前锚点高亮：--accent-soft 底、--accent-text 字
+    const tone = await anchor('通知').evaluate((el) => { const cs = getComputedStyle(el); return [cs.backgroundColor, cs.color]; });
+    const ref = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.cssText = 'background: var(--accent-soft); color: var(--accent-text)';
+      document.body.append(probe);
+      const cs = getComputedStyle(probe);
+      const r = [cs.backgroundColor, cs.color];
+      probe.remove();
+      return r;
+    });
+    expect(tone).toEqual(ref);
+    // 手动滚到「汇率」组：当前锚点随滚动更新
+    await page.locator('[data-settings-group="fx"]').evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 130));
+    await expect(anchor('汇率')).toHaveAttribute('aria-current', 'true');
+    await expect(anchor('通知')).not.toHaveAttribute('aria-current', 'true');
     // 锚点条吸附在顶栏下，仍在视口里
     await expect(anchors).toBeInViewport();
     expect((await anchors.boundingBox())!.y).toBeLessThan(80);
@@ -1587,16 +1610,17 @@ test('设置：配置 Bark（假服务器）并发送测试消息，成功与失
     await card.getByRole('button', { name: '保存' }).click();
     await expect(card.getByText(/不能用内网、本机或链路本地地址作 Bark 服务器/)).toBeVisible();
     await expect(card.locator('[data-bark="none"]')).toBeVisible();
-    // 管理员到「管理」分组放行内网地址，回「通知」分组再保存（桌面一次只显示一组，切组后表单重填）
+    // 管理员到「管理」分组放行内网地址，回「通知」分组再保存（桌面一次只显示一组；切组只是隐藏，刚填的 key 还在）
     const groups = page.getByRole('navigation', { name: '设置分组' });
     await groups.getByRole('button', { name: '管理', exact: true }).click();
+    await expect(card).toBeHidden();
     const allow = page.locator('[data-notify-admin]').getByRole('switch', { name: '允许内网 Bark 服务器' });
     await expect(allow).not.toBeChecked();
     await allow.click();
     await expect(allow).toBeChecked();
     await groups.getByRole('button', { name: '通知', exact: true }).click();
+    await expect(card.getByLabel(/^device key/)).toHaveValue(KEY);
     await card.getByLabel('服务器地址').fill(`${origin}/`);
-    await card.getByLabel(/^device key/).fill(KEY);
     await card.getByRole('button', { name: '保存' }).click();
     await expect(card.locator('[data-bark="enabled"]')).toContainText('已启用');
     // 保存后 key 输入框为空，只显示「已设置」的占位
