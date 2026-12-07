@@ -57,6 +57,8 @@ const GROUP_ICONS: Record<SettingsSection, LucideIcon> = {
   personal: UserRound, security: ShieldCheck, data: Database, fx: Coins, catalog: FolderTree, ai: Bot, notify: Bell, admin: UsersRound,
 };
 const NEEDS_HEADING = new Set<SettingsSection>(['catalog', 'admin']);
+// 「分类与商户」卡片的行标题就是组名：小标题只给读屏，画面上不重复
+const SR_ONLY_HEADING = new Set<SettingsSection>(['catalog']);
 
 function GroupContent({ id, me }: { id: SettingsSection; me: Me }) {
   switch (id) {
@@ -168,7 +170,7 @@ export function Settings() {
           {groups.map((g) => (
             <div key={g} id={`settings-${g}`} data-settings-group={g} className={cn('grid min-w-0 scroll-mt-[120px] grid-cols-1 gap-5', g !== current && 'md:hidden')}>
               {/* 这两组的卡片没有自带标题，补一个分组小标题；其余分组卡片标题就是组名，不重复 */}
-              {NEEDS_HEADING.has(g) && <h2 className="px-1 text-[13px] font-semibold tracking-wide text-text-2">{st.groups[g]}</h2>}
+              {NEEDS_HEADING.has(g) && <h2 className={cn('px-1 text-[13px] font-semibold tracking-wide text-text-2', SR_ONLY_HEADING.has(g) && 'sr-only')}>{st.groups[g]}</h2>}
               <GroupContent id={g} me={me.data!} />
             </div>
           ))}

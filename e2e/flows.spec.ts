@@ -984,6 +984,8 @@ test('设置（手机）：单列长页，顶部分组锚点吸附、可横向�
     // 卡片自带标题的分组不再加小标题：「个人」只出现一次
     await expect(page.getByRole('heading', { name: '个人', exact: true })).toHaveCount(1);
     await expect(page.getByRole('heading', { name: '分类与商户', exact: true })).toHaveCount(1);
+    // 「分类与商户」卡片的行标题就是组名，小标题只给读屏，画面上不重复
+    await expect(page.getByRole('heading', { name: '分类与商户', exact: true })).toHaveClass(/sr-only/);
     await expect(page.getByRole('heading', { name: '管理', exact: true })).toHaveCount(1);
 
     // 初始在最上面：当前锚点是「个人」，有高亮
@@ -1104,7 +1106,8 @@ test('设置：汇率按币种和月份看每天的来源；范围填写、逐�
   expect(await day('07').evaluate((li) => {
     // 只看最里层写着汇率的那个 span，量它所在格子有没有被截断
     const rate = [...li.querySelectorAll('span')].filter((x) => !x.children.length && x.textContent === '7.25');
-    return rate.length === 1 && rate.every((x) => { const box = x.parentElement!; return box.scrollWidth <= box.clientWidth && x.getBoundingClientRect().right <= box.getBoundingClientRect().right + 0.5; });
+    // 数字本身不溢出（旧写法数字就在 truncate 的格子里，会被截成「7…」），所在格子也不溢出
+    return rate.length === 1 && rate.every((x) => { const box = x.parentElement!; return x.scrollWidth <= x.clientWidth && box.scrollWidth <= box.clientWidth && x.getBoundingClientRect().right <= box.getBoundingClientRect().right + 0.5; });
   })).toBe(true);
   await expect(day('07').getByText(/^用 /)).toBeVisible();
   // 顶部「1 USD = … CNY」不折行

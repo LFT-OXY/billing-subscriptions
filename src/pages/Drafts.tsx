@@ -54,7 +54,7 @@ export function Drafts() {
           <Button disabled={!clean || confirmAll.isPending} onClick={() => confirmAll.mutate(undefined)}><Check aria-hidden />{dr.confirmAll(clean)}</Button>
         </>} />
       <Segmented<Filter> label={dr.title} value={filter} onChange={(f) => setParams(f === 'all' ? {} : { filter: f }, { replace: true })} className="mb-4 max-w-full overflow-x-auto"
-        options={(['all', 'problems', 'import', 'ai'] as const).map((k) => ({ value: k, label: <>{dr.filters[k]} <span className="ml-1 font-medium text-text-2">{counts?.[k] ?? ''}</span></> }))} />
+        options={(['all', 'problems', 'import', 'ai'] as const).map((k) => ({ value: k, label: <>{dr.filters[k]} <span className="ml-1 font-medium">{counts?.[k] ?? ''}</span></> }))} />
       {q.data && q.data.unmapped.length > 0 && <UnmappedBanner items={q.data.unmapped} accounts={accs} />}
       {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card> : q.isPending ? <Card><SkeletonRows rows={5} /></Card> : !q.data.items.length ? (
         <Card className="flex flex-col items-center py-12 text-center">
@@ -121,7 +121,7 @@ function UnmappedBanner({ items, accounts }: { items: { platform: string; raw: s
 function CategorySelect({ value, onChange, cats, kind, invalid }: { value: string; onChange: (v: string) => void; cats: Category[]; kind: 'expense' | 'income'; invalid?: boolean }) {
   const list = cats.filter((c) => c.kind === kind);
   return (
-    <Select aria-label={dr.category} className="h-9 w-auto min-w-[150px] text-base md:text-[15px]" value={value} onValueChange={onChange} invalid={invalid}
+    <Select aria-label={dr.category} className="h-9 w-[168px] text-base md:text-[15px]" value={value} onValueChange={onChange} invalid={invalid}
       items={[{ value: '', label: dr.pickCategory }, ...categoryItems(list, { selected: value, placeholder: dr.pickCategory })]} />
   );
 }
@@ -212,8 +212,9 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
             <Select aria-label={dr.kind} className="h-9 w-auto text-base md:text-[15px]" value="" onValueChange={(v) => v && update.mutate({ kind: v })}
               items={[{ value: '', label: `${dr.needsManual}：${t.kind[p.kind]}?` }, ...(['expense', 'income', 'refund'] as const).map((k) => ({ value: k, label: t.kind[k] }))]} />
           )}
-          <span className="inline-flex items-center gap-1.5"><CreditCard className="size-4" aria-hidden />
-            <Select aria-label={dr.account} className="h-9 w-auto min-w-[140px] text-base md:text-[15px]" value={p.accountId ?? ''} invalid={!p.accountId} onValueChange={pickAccount}
+          {/* 来源与分类同一种写法：文字标签 + 等宽下拉 */}
+          <span className="inline-flex items-center gap-1.5">{dr.account}
+            <Select aria-label={dr.account} className="h-9 w-[168px] text-base md:text-[15px]" value={p.accountId ?? ''} invalid={!p.accountId} onValueChange={pickAccount}
               items={[...(!p.accountId ? [{ value: '', label: d.flags.unmappedPayMethod ? `「${d.flags.unmappedPayMethod}」→ ${dr.selectAccount}` : dr.selectAccount }] : []), ...accounts.map((a) => ({ value: a.id, label: a.name }))]} />
           </span>
           <span className="inline-flex items-center gap-1.5">{dr.category}<CategorySelect value={categoryId} onChange={(v) => { setCategoryId(v); setCategoryError(''); }} cats={cats} kind={p.kind === 'income' ? 'income' : 'expense'} invalid={!!categoryError || (!!d.flags.unknownMerchant && !categoryId) || (categoryId === (p.categoryId ?? '') && d.blockers.some((b) => b.code === 'categoryInvalid'))} /></span>
@@ -321,12 +322,12 @@ function ProposalDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; c
         <Attachments items={d.attachments} className="mt-3" />
       </div>
       <div className="flex flex-wrap gap-2 sm:w-[200px] sm:flex-col">
-        <Button variant="secondary" size="sm" className={TAP} onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
+        {/* 与普通草稿一致：主操作在前，丢弃在后；删除提议按危险操作处理：红色按钮，经二次确认才删除 */}
         {d.flags.conflict && !d.flags.conflict.deleted && <Button variant="secondary" size="sm" className={TAP} onClick={() => refresh.mutate(undefined)}><RefreshCw aria-hidden />{dr.refresh}</Button>}
-        {/* 删除提议按危险操作处理：红色按钮，经二次确认才删除 */}
         {!d.flags.conflict && (d.kind === 'delete'
           ? <Button variant="destructive" size="sm" className={TAP} onClick={() => setAsking(true)}>{dr.confirmDelete}</Button>
           : <Button size="sm" className={TAP} disabled={confirm.isPending} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirmModify}</Button>)}
+        <Button variant="secondary" size="sm" className={TAP} onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
       </div>
       {d.kind === 'delete' && (
         <ConfirmDialog open={asking} onOpenChange={setAsking} title={dr.deleteProposalTitle(d.target?.merchantName || d.title)} body={dr.deleteProposalBody} confirmLabel={dr.deleteProposalConfirm}

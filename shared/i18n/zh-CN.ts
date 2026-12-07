@@ -46,7 +46,7 @@ export const zhCN = {
     paid: '已记账',
     tomorrow: '明天扣费',
     inDays: (n: number) => `${n} 天后`,
-    trialConvertsIn: (n: number) => `${n} 天后试用结束`,
+    trialEndsIn: (n: number) => `${n} 天后试用结束`,
     today: '今天扣费',
     expired: '已到期',
   },

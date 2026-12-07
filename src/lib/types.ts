@@ -15,7 +15,7 @@ export interface Account {
 export interface PeriodView {
   id: string; subscriptionId: string; name: string; icon: string; due: string; expected: number; currency: Currency; expectedCNY: number; fxFallback: boolean; accountName: string;
   state: 'scheduled' | 'paid' | 'skipped' | 'trial'; matchedTxId: string | null;
-  status: 'trial' | 'skipped' | 'paid' | 'upcoming' | 'due' | 'expired'; label: string; tone: Tone; daysUntil?: number; convertsFromTrial?: boolean;
+  status: 'trial' | 'skipped' | 'paid' | 'upcoming' | 'due' | 'expired'; label: string; tone: Tone; daysUntil?: number; endsTrial?: boolean;
 }
 export interface Subscription {
   id: string; name: string; icon: string; amount: number; currency: Currency; accountId: string; accountName: string; cycle: { unit: 'day' | 'week' | 'month' | 'year'; every: number };

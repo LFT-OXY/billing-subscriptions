@@ -2132,7 +2132,7 @@ export class LedgerService {
   }
   /** 需要处理：7 天内试用结束 */
   attention() {
-    return this.upcoming(7).filter((v) => v.convertsFromTrial);
+    return this.upcoming(7).filter((v) => v.endsTrial);
   }
   listSubscriptions(opts: { includeCancelled?: boolean } = {}) {
     const subs = this.db.select().from(subscriptions).where(and(eq(subscriptions.ledgerId, this.ledgerId), opts.includeCancelled ? undefined : ne(subscriptions.status, 'cancelled'))).orderBy(asc(subscriptions.createdAt), sql`rowid`).all();
@@ -2193,7 +2193,7 @@ export class LedgerService {
       };
     });
   }
-  /** 月度统计：转账不算收支，退款冲减支出（冲减到原支出分类），余额调整单列；外币按交易日汇率折合 */
+  /** 月度统计：只有支出、收入、退款，退款冲减支出（冲减到原支出分类）；外币按交易日汇率折合 */
   monthSummary(ym = monthOf(this.today)) {
     const [m] = summarizeByMonth(this.statItems(`${ym}-01`, monthEnd(ym)), [ym]);
     // 总览与 /stats/month 的返回形状保持不变：分类只给名称和金额（分类 ID 只在趋势里用于跳转）
@@ -2242,7 +2242,7 @@ export class LedgerService {
         const title = n === 0 ? t.reminder.dueToday(v.name, money) : n === 1 ? t.reminder.tomorrow(v.name, money) : t.reminder.dueSoon(v.name, n, money);
         this.remind('due-tomorrow', `due:${v.id}`, title, `/subscriptions/${v.subscriptionId}`, 'accent');
       }
-      if (v.convertsFromTrial && n <= 7) this.remind('trial', `trial:${v.id}`, t.reminder.trial(v.name, t.date.md(v.due)), `/subscriptions/${v.subscriptionId}`, 'warning');
+      if (v.endsTrial && n <= 7) this.remind('trial', `trial:${v.id}`, t.reminder.trial(v.name, t.date.md(v.due)), `/subscriptions/${v.subscriptionId}`, 'warning');
     }
   }
   runDaily() {

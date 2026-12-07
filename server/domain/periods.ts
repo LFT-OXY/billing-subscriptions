@@ -9,14 +9,14 @@ export function periodStatus(
   sub: Pick<SubscriptionRule, 'startDate' | 'anchorDay' | 'cycle' | 'trialEnd' | 'remindDays'>,
   today: string,
 ): PeriodStatusView {
-  if (p.state === 'trial') return { status: 'trial', label: t.period.trial, tone: 'neutral' };
+  if (p.state === 'trial') return { status: 'trial', label: t.period.trial, tone: 'warning' };
   if (p.state === 'skipped') return { status: 'skipped', label: t.period.skipped, tone: 'neutral' };
   if (p.state === 'paid') return { status: 'paid', label: t.period.paid, tone: 'success' };
   const days = diffDays(p.due, today);
-  const converts = !!sub.trialEnd && p.due === firstDueFrom(sub, sub.trialEnd);
+  const endsTrial = !!sub.trialEnd && p.due === firstDueFrom(sub, sub.trialEnd);
   if (days > 0) {
-    const label = days === 1 ? t.period.tomorrow : converts ? t.period.trialConvertsIn(days) : t.period.inDays(days);
-    return { status: 'upcoming', label, tone: days <= sub.remindDays || converts ? 'accent' : 'neutral', daysUntil: days, convertsFromTrial: converts };
+    const label = days === 1 ? t.period.tomorrow : endsTrial ? t.period.trialEndsIn(days) : t.period.inDays(days);
+    return { status: 'upcoming', label, tone: endsTrial ? 'warning' : days <= sub.remindDays ? 'accent' : 'neutral', daysUntil: days, endsTrial };
   }
   if (days === 0) return { status: 'due', label: t.period.today, tone: 'accent', daysUntil: 0 };
   return { status: 'expired', label: t.period.expired, tone: 'neutral' };

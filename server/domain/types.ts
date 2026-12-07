@@ -34,7 +34,7 @@ export interface PeriodStatusView {
   label: string;
   tone: Tone;
   daysUntil?: number;
-  convertsFromTrial?: boolean;
+  endsTrial?: boolean;
 }
 
 /** 草稿上的问题标记；「阻止确认的问题」由它们派生 */
