@@ -4,7 +4,7 @@
 
 **Blocked by:** 03, 04
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 - [ ] 上传附件工具（提交档及以上）：只收 PNG、JPEG、WebP、PDF（按内容判断，不按扩展名）；单个 ≤`MAX_UPLOAD_MB`；每条草稿 ≤5 个；只能挂到本账本的待处理草稿；遵守幂等键规则。超限、类型不符、他人账本、已处理草稿均返回可读错误。
 - [ ] 附件内容以 BLOB 存 SQLite。
