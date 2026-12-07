@@ -6,7 +6,7 @@
 |------|-------------|-------|--------|---------|
 | 业务规则以原型逻辑模块为准，6 个演练场景结果与原型一致 | test | `tests/scenarios.test.ts` | 12-06-billing-p1-core | — |
 | 用户 A 的任何接口拿不到用户 B 的数据；管理员接口只有账号字段 | test | `tests/http.test.ts`「用户隔离」 | 12-06-billing-p1-core | — |
-| 订阅自动记账：关联交易只用于自动记的那一笔（迁移解除原对上 / 手动关联）；那笔被删→期转已跳过、系统不再补记，用户撤销跳过→立刻再记；关掉后重新打开时系统只补记 `autoPostFrom`（打开当天）及以后到期的期，之前已过扣费日的保持已到期（用户 2026-12-07 拍板）；用户主动撤销跳过的那一期不受 `autoPostFrom` 限制、立刻记（D18） | test | `tests/ledger.test.ts:383`、`:403`、`:416`；`tests/migrations.test.ts:145`；实现 `server/services/ledger.ts` 的 `unskipPeriod` 与 `settle(unskippedPeriodId)` 里的 `autoPostFrom` 判断 | 12-07-flow-and-subscriptions 工单 04 审查；工单 13 | — |
+| 订阅自动记账：关联交易只用于自动记的那一笔（迁移解除原对上 / 手动关联）；那笔被删→期转已跳过、系统不再补记，用户撤销跳过→立刻再记；关掉后重新打开时系统只补记 `autoPostFrom`（打开当天）及以后到期的期，之前已过扣费日的保持已到期（用户 2026-12-07 拍板）；用户主动撤销跳过的那一期（原状态须为已跳过）不受 `autoPostFrom` 限制、立刻记，该记却缺汇率时拒绝、仍为已跳过（D18） | test | `tests/ledger.test.ts:383`、`:403`、`:416`、`:433`、`:446`；`tests/migrations.test.ts:145`；实现 `server/services/ledger.ts` 的 `unskipPeriod` 与 `settle(unskippedPeriodId)` 里的 `autoPostFrom` 判断 | 12-07-flow-and-subscriptions 工单 04 审查；工单 13 | — |
 | 提醒中心列表与未读数不显示已删除的提醒类型（价格变化、宽限期、可能漏扣、还款日、余额校准；迁移 0013 只删未读，已读的历史留在库里）；推送类型开关保留三类订阅提醒与汇率拉取失败、备份失败两个系统告警（用户 2026-12-07 拍板） | test | `tests/ledger.test.ts:512`；实现 `server/services/ledger.ts` 的 `REMOVED_REMINDER_KINDS` | 12-07-flow-and-subscriptions 工单 05 审查 | — |
 | 设置页分组 id 与设置页链接只在 `shared/settings.ts` 定义（`settingsLink`）：服务端提醒与推送不手写 `/settings?section=`，前端设置页不另写分组列表 | test | `tests/settings-sections.test.ts:20`、`:26` | 12-07-flow-and-subscriptions 工单 08 审查 | — |
 | 已推送或已部署的迁移文件不修改，另写新迁移 | Docs only | database-guidelines.md「迁移」（迁移器不校验文件内容，无检查） | 12-07-flow-and-subscriptions 工单 03 审查 | — |

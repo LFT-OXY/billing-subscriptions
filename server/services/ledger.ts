@@ -1653,8 +1653,10 @@ export class LedgerService {
       merchantName: x.merchantName!.trim(), categoryId: x.categoryId ?? null, note: x.note?.trim() ?? '',
     };
   }
-  /** AI 提交交易草稿：一次 ≤50 条、共享一个批次；任意一条不合法则整次拒绝，错误逐条列出第几条与原因 */
-  /** paramErrors：调用方已查出的逐条参数错误（下标对应 items），与本处的规则错误合并报出 */
+  /**
+   * AI 提交交易草稿：一次 ≤50 条、共享一个批次；任意一条不合法则整次拒绝，错误逐条列出第几条与原因。
+   * paramErrors：调用方已查出的逐条参数错误（下标对应 items），与本处的规则错误合并报出
+   */
   submitAiTransactionDrafts(meta: AiSubmitMeta, items: AiTxItem[], paramErrors: readonly (string | null)[] = []): Result<AiSubmitResult> {
     if (!items.length) rule(t.rule.aiItemsEmpty, 'items');
     if (items.length > AI_SUBMIT_MAX) rule(t.rule.aiItemsTooMany(AI_SUBMIT_MAX, items.length), 'items');
@@ -2074,17 +2076,24 @@ export class LedgerService {
   unskipPeriod(periodId: string): Result {
     return this.atomic(() => {
       const p = this.period(periodId) ?? notFound(t.rule.periodNotFound);
-      if (p.state === 'skipped') this.db.update(subscriptionPeriods).set({ state: 'scheduled' }).where(eq(subscriptionPeriods.id, p.id)).run();
-      // 用户主动撤销跳过：这一期不受「重开自动记账只记今天及以后」的限制
-      this.settle(p.id);
+      if (p.state !== 'skipped') {
+        this.settle();
+        return { ok: true, message: t.result.done };
+      }
+      this.db.update(subscriptionPeriods).set({ state: 'scheduled' }).where(eq(subscriptionPeriods.id, p.id)).run();
+      // 用户主动撤销跳过：这一期不受「重开自动记账只记今天及以后」的限制；该记却缺汇率时拒绝（事务回滚，仍是已跳过）
+      const missing = this.settle(p.id).get(p.id);
+      if (missing) rule(t.rule.unskipFxMissing(t.currency[missing]));
       return { ok: true, message: t.result.done };
     });
   }
   /**
    * 生成各期扣费；打开自动记账的订阅，已到期、未跳过的期记一笔支出。
-   * 重开自动记账前已过扣费日的期不补记，unskippedPeriodId（用户刚撤销跳过的那一期）除外
+   * 重开自动记账前已过扣费日的期不补记，unskippedPeriodId（用户刚撤销跳过的那一期）除外。
+   * 返回因缺汇率这次没记的期（期 id → 缺的币种）
    */
-  settle(unskippedPeriodId?: string) {
+  settle(unskippedPeriodId?: string): Map<string, Currency> {
+    const fxMissing = new Map<string, Currency>();
     const today = this.today;
     const horizon = addDays(today, HORIZON_DAYS);
     const subs = this.db.select().from(subscriptions).where(and(eq(subscriptions.ledgerId, this.ledgerId), ne(subscriptions.status, 'cancelled'))).all();
@@ -2107,7 +2116,10 @@ export class LedgerService {
       const acc = s && accs.get(s.accountId);
       if (!s?.autoPost || !acc || acc.archived || (s.autoPostFrom && p.due < s.autoPostFrom && p.id !== unskippedPeriodId)) continue;
       const c = this.convertBetween(p.expected, p.currency, acc.currency, p.due);
-      if ('missing' in c) continue; // 没汇率：这期先不记，等有汇率的那次每日处理再记
+      if ('missing' in c) { // 没汇率：这期先不记，等有汇率的那次每日处理再记
+        fxMissing.set(p.id, c.missing);
+        continue;
+      }
       const amount = c.value;
       const tx = this.db.insert(transactions).values({
         id: randomUUID(), ledgerId: this.ledgerId, kind: 'expense', date: p.due, amount, currency: acc.currency, accountId: acc.id, merchantName: s.name, categoryId: s.categoryId,
@@ -2116,6 +2128,7 @@ export class LedgerService {
       this.db.update(subscriptionPeriods).set({ state: 'paid', matchedTxId: tx.id }).where(eq(subscriptionPeriods.id, p.id)).run();
       this.remind('auto-posted', `auto-post:${p.id}`, t.reminder.autoPosted(s.name, t.date.md(p.due), formatMoney(tx.amount, tx.currency)), `/subscriptions/${s.id}`, 'success');
     }
+    return fxMissing;
   }
 
   private periodView(p: PeriodRow, s: SubRow, accs: Map<string, AccountRow>) {

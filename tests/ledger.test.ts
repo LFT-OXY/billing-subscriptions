@@ -430,6 +430,32 @@ describe('订阅提醒清单', () => {
     expect(again.map((x) => [x.date, x.amount])).toEqual([['2026-12-05', 320000]]);
     expect(period()).toMatchObject({ state: 'paid', label: '已记账', matchedTxId: again[0].id });
   });
+  it('重开自动记账后，对从未跳过、停在「已到期」的期调撤销跳过：不会补记，仍是已到期', () => {
+    const env = createTestEnv('2026-12-05');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    const sub = L.addSubscription({ name: '健身房', amount: 19900, currency: 'CNY', accountId: a.cash, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 }, autoPost: false }).data!;
+    env.clock.set('2026-12-07');
+    L.updateSubscription(sub.id, { autoPost: true }, L.subscriptionDetail(sub.id)!.version);
+    const period = () => L.subscriptionPeriodViews(sub.id).find((p) => p.due === '2026-12-05')!;
+    expect(period().label).toBe('已到期');
+    L.unskipPeriod(period().id);
+    expect(L.listTransactions({})).toEqual([]);
+    expect(period()).toMatchObject({ state: 'scheduled', label: '已到期' });
+  });
+  it('外币订阅撤销跳过时没有该币种汇率：拒绝并说明缺哪种汇率，这一期仍是已跳过、不记账', () => {
+    const env = createTestEnv('2026-12-05');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    const sub = L.addSubscription({ name: 'ChatGPT Plus', amount: 2000, currency: 'USD', accountId: a.cash, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 }, autoPost: false }).data!;
+    const period = () => L.subscriptionPeriodViews(sub.id).find((p) => p.due === '2026-12-05')!;
+    L.skipPeriod(period().id);
+    env.clock.set('2026-12-07');
+    L.updateSubscription(sub.id, { autoPost: true }, L.subscriptionDetail(sub.id)!.version);
+    expect(() => L.unskipPeriod(period().id)).toThrow(/美元汇率/);
+    expect(period()).toMatchObject({ state: 'skipped', label: '已跳过' });
+    expect(L.listTransactions({})).toEqual([]);
+  });
   it('撤销自动记账（交易详情里的按钮）：删掉那一笔，这一期转为已跳过', () => {
     const env = createTestEnv('2026-12-05');
     const a = basicAccounts(env);

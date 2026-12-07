@@ -86,6 +86,7 @@ export const zhCN = {
     subscriptionNotFound: '订阅不存在',
     periodNotFound: '找不到这一期',
     onlyScheduledSkip: '只有还没记账的一期可以跳过',
+    unskipFxMissing: (cur: string) => `还没有${cur}汇率，没法记这一期：先在设置里手动填一个${cur}汇率，或等汇率拉取成功后再撤销跳过`,
     archiveBlocked: (n: number, name: string) => `还有 ${n} 条草稿用到「${name}」，先处理完再归档`,
     versionConflict: '这条记录刚被别处改过，请刷新后再改',
     nameRequired: '请填写名称',
