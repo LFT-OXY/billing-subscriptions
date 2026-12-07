@@ -4,7 +4,7 @@
 
 **Blocked by:** 07
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 - [ ] 管理区填写 bot token，存 `app_settings`、接口不回显、日志不记录；"测试连接"调用 `getMe` 显示 bot 用户名或失败原因。
 - [ ] 清空 token → 所有用户 Telegram 渠道停用、轮询停止；换成不同 bot（`getMe` 的 id 不同）→ 所有绑定作废，曾绑定的用户各收到一条"需重新绑定"提醒（只进提醒中心）；重填同一个 bot 不影响绑定。
