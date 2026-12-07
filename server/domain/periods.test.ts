@@ -11,12 +11,12 @@ describe('一期的派生状态：只有未到期、今天扣费、已记账、�
     expect(periodStatus(p('2026-12-06', 'skipped'), sub, '2026-12-20')).toMatchObject({ status: 'skipped', label: '已跳过', tone: 'neutral' });
     expect(periodStatus(p('2026-12-01', 'paid'), sub, '2026-12-05')).toMatchObject({ status: 'paid', label: '已记账', tone: 'success' });
   });
-  it('未到期：明天扣费、N 天后（提醒天数内高亮）、试用转正那期', () => {
+  it('未到期：明天扣费、N 天后（提醒天数内高亮）、试用结束那期', () => {
     expect(periodStatus(p('2026-12-06'), sub, '2026-12-05')).toMatchObject({ status: 'upcoming', label: '明天扣费', tone: 'accent', daysUntil: 1 });
     expect(periodStatus(p('2026-12-08'), sub, '2026-12-05')).toMatchObject({ status: 'upcoming', label: '3 天后', tone: 'accent', daysUntil: 3 });
     expect(periodStatus(p('2026-12-09'), sub, '2026-12-05')).toMatchObject({ label: '4 天后', tone: 'neutral' });
     const trialSub = { ...sub, startDate: '2026-11-28', anchorDay: 28, trialEnd: '2026-12-28' };
-    expect(periodStatus(p('2026-12-28'), trialSub, '2026-12-05')).toMatchObject({ label: '23 天后试用转正', convertsFromTrial: true });
+    expect(periodStatus(p('2026-12-28'), trialSub, '2026-12-05')).toMatchObject({ label: '23 天后试用结束', convertsFromTrial: true });
   });
   it('今天扣费；过了扣费日还没记账显示中性的「已到期」，不再有宽限期与可能漏扣', () => {
     expect(periodStatus(p('2026-12-05'), sub, '2026-12-05')).toMatchObject({ status: 'due', label: '今天扣费', tone: 'accent', daysUntil: 0 });

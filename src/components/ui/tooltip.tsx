@@ -17,7 +17,7 @@ function Tooltip({ content, children, side = "top", className }: { content?: Rea
         <TooltipPrimitive.Positioner side={side} sideOffset={6} className="isolate z-50">
           <TooltipPrimitive.Popup
             data-slot="tooltip-content"
-            className={cn("glass max-w-72 origin-(--transform-origin) rounded-[10px] px-2.5 py-1.5 text-[13px] leading-snug text-text shadow-pop hairline", className)}
+            className={cn("glass glass-pop max-w-72 origin-(--transform-origin) rounded-[10px] px-2.5 py-1.5 text-[13px] leading-snug text-text shadow-pop hairline", className)}
           >
             {content}
           </TooltipPrimitive.Popup>

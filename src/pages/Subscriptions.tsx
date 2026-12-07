@@ -40,7 +40,8 @@ export function Subscriptions() {
             <section key={label} className="mb-6">
               <h2 className="mb-2 px-1 text-[15px] font-semibold text-text-2">{label}</h2>
               <Card className="px-5 py-1">
-                <ul>{list.map((x) => <SubRow key={x.id} x={x} />)}</ul>
+                {/* 桌面各行共用一套列宽（子网格），来源、下次扣费、金额各列上下对齐 */}
+                <ul className="md:grid md:grid-cols-[auto_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto_auto] md:gap-x-4">{list.map((x) => <SubRow key={x.id} x={x} />)}</ul>
               </Card>
             </section>
           ))}
@@ -56,8 +57,8 @@ export function Subscriptions() {
 
 function SubRow({ x }: { x: Subscription }) {
   return (
-    <li className="border-t border-sep first:border-t-0">
-      <Link to={`/subscriptions/${x.id}`} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-4 gap-y-1 py-3.5 md:grid-cols-[auto_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto_auto]">
+    <li className="border-t border-sep first:border-t-0 md:col-span-full md:grid md:grid-cols-subgrid">
+      <Link to={`/subscriptions/${x.id}`} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-4 gap-y-1 py-3.5 md:col-span-full md:grid-cols-subgrid">
         <SubIcon name={x.name} icon={x.icon} size={40} />
         <span className="grid min-w-0">
           <span className="truncate text-[16px] font-medium">{x.name}</span>
@@ -66,7 +67,8 @@ function SubRow({ x }: { x: Subscription }) {
         <span className="hidden min-w-0 md:grid"><span className="text-[13px] text-text-2">{s.account}</span><span className="truncate text-[15px]">{x.accountName}</span></span>
         <span className="hidden min-w-0 md:grid"><span className="text-[13px] text-text-2">{s.next}</span><span className="num truncate text-[15px]">{x.next ? mdw(x.next.due) : '—'}</span></span>
         <span className="hidden min-w-0 md:grid"><span className="num text-[15px]">{s.monthly(formatMoney(x.monthlyCNY))}</span><span className="num text-[13px] text-text-2">{s.yearly(formatMoney(x.yearlyCNY))}</span></span>
-        <span className="col-start-3 row-start-1 flex flex-wrap justify-end gap-1.5 md:col-start-auto md:row-start-auto">
+        {/* 手机上两个标签上下叠放，给名称留出宽度 */}
+        <span className="col-start-3 row-start-1 flex flex-col items-end gap-1 md:col-start-auto md:row-start-auto md:flex-row md:flex-wrap md:justify-end md:gap-1.5">
           <StatusTag tone="neutral" label={x.statusLabel} status={x.status} />
           {x.next && <PeriodTag v={x.next} />}
         </span>

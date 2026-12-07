@@ -190,7 +190,7 @@ function DateButton({ from, to, onChange }: { from: string; to: string; onChange
         <span className="num truncate">{label}</span>
         <ChevronDown className="size-4 shrink-0 text-text-2" aria-hidden />
       </PopoverTrigger>
-      <PopoverContent align="end" className="glass-pop w-[300px] gap-3 p-3">
+      <PopoverContent align="end" className="w-[300px] gap-3 p-3">
         <ToggleChips label={x.dateRange} value={preset ?? ('' as Preset)} className="grid grid-cols-2 [&>button]:justify-center"
           options={PRESETS.map((p) => ({ value: p, label: x.presets[p] }))}
           onChange={(p) => { const [f, e] = presetRange(p, today); onChange(f, e); setOpen(false); }} />
@@ -230,7 +230,7 @@ function FilterPanel({ count, onClear, children }: { count: number; onClear: () 
     return (
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger aria-label={label} className={triggerClass}>{trigger}</PopoverTrigger>
-        <PopoverContent align="end" className="glass-pop max-h-[calc(100dvh-120px)] w-[380px] gap-4 overflow-hidden p-4">
+        <PopoverContent align="end" className="max-h-[calc(100dvh-120px)] w-[380px] gap-4 overflow-hidden p-4">
           {body}
           {footer}
         </PopoverContent>

@@ -1099,6 +1099,14 @@ test('设置：汇率按币种和月份看每天的来源；范围填写、逐�
   expect(Math.min(pickBox.width, pickBox.height)).toBeGreaterThanOrEqual(44);
   const editBox = (await page.getByRole('button', { name: `编辑 ${p('02')} 的汇率` }).boundingBox())!;
   expect(Math.min(editBox.width, editBox.height)).toBeGreaterThanOrEqual(44);
+  // 缺失那天的汇率数字完整显示，不被标签挤成「7…」；手机上标签只写「用 某日」
+  await expect(day('07')).toContainText('7.25');
+  expect(await day('07').evaluate((li) => {
+    // 只看最里层写着汇率的那个 span，量它所在格子有没有被截断
+    const rate = [...li.querySelectorAll('span')].filter((x) => !x.children.length && x.textContent === '7.25');
+    return rate.length === 1 && rate.every((x) => { const box = x.parentElement!; return box.scrollWidth <= box.clientWidth && x.getBoundingClientRect().right <= box.getBoundingClientRect().right + 0.5; });
+  })).toBe(true);
+  await expect(day('07').getByText(/^用 /)).toBeVisible();
   // 顶部「1 USD = … CNY」不折行
   const rateLine = page.getByText(/^1 USD = .* CNY$/).first();
   expect((await rateLine.boundingBox())!.height).toBeLessThan(30);

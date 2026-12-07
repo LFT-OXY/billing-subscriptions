@@ -448,11 +448,11 @@ describe('订阅提醒清单', () => {
     expect(L.periodsOf(old.id).map((p) => p.due)).toEqual(['2026-12-10', '2027-01-10', '2027-02-10']);
     expect(L.listTransactions({ keyword: '很早' })).toEqual([]);
   });
-  it('试用转正前 7 天内出现在需要处理', () => {
+  it('试用结束前 7 天内出现在需要处理', () => {
     const env = createSeedEnv();
     env.clock.set('2026-12-21');
     env.ledger.runDaily();
-    expect(env.ledger.attention().some((v) => v.name === 'Notion Plus' && v.due === '2026-12-28' && v.label === '7 天后试用转正')).toBe(true);
+    expect(env.ledger.attention().some((v) => v.name === 'Notion Plus' && v.due === '2026-12-28' && v.label === '7 天后试用结束')).toBe(true);
   });
   it('不续费后服务到期日之后不再生成扣费期；退订删除未来未对上的期，恢复后重新生成', () => {
     const env = createSeedEnv();
@@ -481,16 +481,18 @@ describe('汇率', () => {
 });
 
 describe('提醒中心', () => {
-  it('包含明天扣费、试用转正，不再有金额变化、宽限期、可能漏扣、还款日与余额校准；每条有链接，可标为已读', () => {
+  it('包含明天扣费、试用结束，不再有金额变化、宽限期、可能漏扣、还款日与余额校准；每条有链接，可标为已读', () => {
     const env = createSeedEnv();
     const L = env.ledger;
     L.runDaily(); // 12-05：明天扣费
     env.clock.set('2026-12-08');
     L.runDaily();
     env.clock.set('2026-12-22');
-    L.runDaily(); // Notion 12-28 试用转正前 7 天内
+    L.runDaily(); // Notion 12-28 试用结束前 7 天内
     const kinds = new Set(L.listReminders().map((r) => r.kind));
     for (const k of ['due-tomorrow', 'trial']) expect(kinds).toContain(k);
+    // 叫法与推送开关「试用结束」一致，不再说「转正」
+    expect(L.listReminders().find((x) => x.kind === 'trial')!.title).toBe('Notion Plus 试用将于 12月28日 结束');
     for (const k of ['price-change', 'grace', 'missed', 'repayment', 'calibrate']) expect(kinds).not.toContain(k);
     const r = L.listReminders()[0];
     expect(r.link).toMatch(/^\//);

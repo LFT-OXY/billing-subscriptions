@@ -20,7 +20,7 @@ type Channel = typeof notifyChannels.$inferSelect;
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 const m = msg.notify;
 
-/** 推送开关的粒度：订阅的 3 类提醒（即将扣费、试用转正、已自动记账）加系统的汇率拉取失败、备份失败；「备份失败」只对管理员 */
+/** 推送开关的粒度：订阅的 3 类提醒（即将扣费、试用结束、已自动记账）加系统的汇率拉取失败、备份失败；「备份失败」只对管理员 */
 export const NOTIFY_TYPES = ['due', 'trial', 'auto-posted', 'fx-failed', 'backup-failed'] as const;
 export type NotifyType = (typeof NOTIFY_TYPES)[number];
 const ADMIN_ONLY: NotifyType[] = ['backup-failed'];

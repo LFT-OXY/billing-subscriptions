@@ -31,6 +31,36 @@ describe('界面文字全部来自消息目录（shared/i18n/zh-CN*.ts）', () =
   });
 });
 
+describe('消息目录里没有旧模型的说法（流水统计 + 订阅提醒清单）', () => {
+  it('shared/i18n 不出现余额、期初、校准、可能漏扣、无账单导入、转正；转账只出现在 MCP 拒收旧类型的说明里', () => {
+    const OLD = /余额|期初|校准|可能漏扣|无账单导入|转正|转账/;
+    const hits: string[] = [];
+    for (const f of files(path.join(root, 'shared/i18n'), /\.ts$/)) {
+      stripComments(readFileSync(f, 'utf8')).split('\n').forEach((line, i) => {
+        // 「余额宝」是支付宝的产品名；aiKindRemoved 是 AI 提交转账时的拒收原因，要点名被删的类型
+        const s = line.replace(/余额宝/g, '');
+        if (!OLD.test(s) || /^\s*aiKindRemoved:/.test(line)) return;
+        hits.push(`${rel(f)}:${i + 1}  ${line.trim().slice(0, 80)}`);
+      });
+    }
+    expect(hits).toEqual([]);
+  });
+});
+
+describe('毛玻璃面板一律用不透明一档的 glass-pop，只有垫着渐隐底衬的两条导航用 glass', () => {
+  it('src/ 里写了 glass 的地方都同时写了 glass-pop，桌面顶部胶囊与手机底部标签栏（aria-label={n.main}）除外', () => {
+    const hits: string[] = [];
+    for (const f of files(path.join(root, 'src'), /\.tsx$/)) {
+      stripComments(readFileSync(f, 'utf8')).split('\n').forEach((line, i) => {
+        if (!/['"` ]glass[ '"`]/.test(line) || line.includes('glass-pop')) return;
+        if (rel(f) === 'src/components/Shell.tsx' && line.includes('aria-label={n.main}')) return;
+        hits.push(`${rel(f)}:${i + 1}  ${line.trim().slice(0, 80)}`);
+      });
+    }
+    expect(hits).toEqual([]);
+  });
+});
+
 describe('红色（danger 令牌）只用于危险操作', () => {
   it('只在状态色映射、按钮危险变体与提示色映射里引用 danger', () => {
     // 这几处把「状态 → 颜色」集中定义一次，页面只能通过 tone / variant="destructive" 使用

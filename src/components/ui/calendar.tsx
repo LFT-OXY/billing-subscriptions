@@ -118,7 +118,7 @@ function DatePicker({
         >
           <CalendarIcon className="size-[18px]" aria-hidden />
         </PopoverTrigger>
-        <PopoverContent align="end" className="glass-pop w-auto p-3">
+        <PopoverContent align="end" className="w-auto p-3">
           <Calendar
             mode="single"
             selected={selected}
@@ -173,7 +173,7 @@ function DateRangePicker({
         <CalendarIcon className="size-[18px] shrink-0 text-text-2" aria-hidden />
         <span className={cn("num min-w-0 flex-1 truncate", !(from || to) && "text-text-2")}>{label}</span>
       </PopoverTrigger>
-      <PopoverContent align="start" className="glass-pop w-auto p-3">
+      <PopoverContent align="start" className="w-auto p-3">
         <Calendar
           mode="range"
           selected={range}

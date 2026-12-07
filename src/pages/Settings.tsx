@@ -354,11 +354,17 @@ function FxMonth({ currency, today }: { currency: FxCur; today: string }) {
                   {d.source === 'manual' && <Checkbox aria-label={st.fxSelect(d.date)} checked={sel.includes(d.date)} onCheckedChange={() => setPicked(sel.includes(d.date) ? sel.filter((x) => x !== d.date) : [...sel, d.date])} />}
                 </label>
                 <span className="num w-[4.5rem] shrink-0">{t.date.md(d.date)}</span>
-                <span className="num min-w-0 flex-1 truncate">
-                  {d.rate ?? '—'}
-                  {d.source === 'manual' && d.autoRate != null && <span className="ml-2 text-[13px] text-text-2">{st.fxAutoWas(d.autoRate)}</span>}
+                {/* 汇率数字不截断，只让「自动 x」让位；手机上缺失标签只写「用 某日」，给汇率留出位置 */}
+                <span className="num flex min-w-0 flex-1 items-baseline gap-2">
+                  <span className="shrink-0">{d.rate ?? '—'}</span>
+                  {d.source === 'manual' && d.autoRate != null && <span className="min-w-0 truncate text-[13px] text-text-2">{st.fxAutoWas(d.autoRate)}</span>}
                 </span>
-                <StatusTag tone={FX_TONE[d.source]} label={d.source === 'missing' && d.rateDate ? `${st.fxSource.missing} · ${st.fxUsing(t.date.md(d.rateDate))}` : st.fxSource[d.source]} />
+                {d.source === 'missing' && d.rateDate ? (
+                  <>
+                    <StatusTag tone={FX_TONE.missing} label={`${st.fxSource.missing} · ${st.fxUsing(t.date.md(d.rateDate))}`} className="max-md:hidden" />
+                    <StatusTag tone={FX_TONE.missing} label={st.fxUsing(t.date.md(d.rateDate))} className="md:hidden" />
+                  </>
+                ) : <StatusTag tone={FX_TONE[d.source]} label={st.fxSource[d.source]} />}
                 <Button size="icon-sm" variant="ghost" aria-label={st.fxEdit(d.date)} className="-mr-2 size-11" onClick={() => setEditing(d.date)}><Pencil aria-hidden /></Button>
               </li>
             ))}

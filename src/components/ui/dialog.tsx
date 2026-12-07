@@ -52,7 +52,7 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "glass fixed z-50 grid w-full gap-4 p-5 text-[15px] text-text shadow-pop hairline outline-none max-h-[calc(100dvh-24px)] overflow-y-auto md:top-1/2 md:left-1/2 md:max-w-[560px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[22px] max-md:inset-x-0 max-md:bottom-0 max-md:rounded-t-[22px] max-md:pb-[max(20px,env(safe-area-inset-bottom))]",
+          "glass glass-pop fixed z-50 grid w-full gap-4 p-5 text-[15px] text-text shadow-pop hairline outline-none max-h-[calc(100dvh-24px)] overflow-y-auto md:top-1/2 md:left-1/2 md:max-w-[560px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[22px] max-md:inset-x-0 max-md:bottom-0 max-md:rounded-t-[22px] max-md:pb-[max(20px,env(safe-area-inset-bottom))]",
           className
         )}
         {...props}

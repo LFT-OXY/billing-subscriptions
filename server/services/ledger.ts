@@ -2130,7 +2130,7 @@ export class LedgerService {
   recentChecks(days = 40) {
     return this.periodViews(and(ne(subscriptionPeriods.state, 'trial'), sql`${subscriptionPeriods.due} < ${this.today}`, gte(subscriptionPeriods.due, addDays(this.today, -days))), 'desc');
   }
-  /** 需要处理：7 天内试用转正 */
+  /** 需要处理：7 天内试用结束 */
   attention() {
     return this.upcoming(7).filter((v) => v.convertsFromTrial);
   }
@@ -2229,7 +2229,7 @@ export class LedgerService {
   private remind(kind: string, refKey: string, title: string, link: string | null, tone = 'neutral') {
     this.db.insert(reminders).values({ id: randomUUID(), userId: this.scope.userId, ledgerId: this.ledgerId, kind, refKey, title, link, tone }).onConflictDoNothing().run();
   }
-  /** 即将扣费按订阅的提前天数提醒（0 为扣费当天），试用转正前 7 天内提醒；同一期各提醒一次（refKey 去重）。
+  /** 即将扣费按订阅的提前天数提醒（0 为扣费当天），试用结束前 7 天内提醒；同一期各提醒一次（refKey 去重）。
    * 只看未记账、未跳过的期：打开自动记账的期在扣费当天已先由 settle 记账，那天改为「已自动记账」提醒 */
   generateReminders() {
     const remindDays = new Map(this.db.select({ id: subscriptions.id, n: subscriptions.remindDays }).from(subscriptions).where(eq(subscriptions.ledgerId, this.ledgerId)).all().map((x) => [x.id, x.n]));

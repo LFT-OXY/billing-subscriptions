@@ -18,11 +18,13 @@
   --fill: rgba(118, 118, 128, 0.12);
   --fill-2: rgba(118, 118, 128, 0.18);
   --seg-on: #ffffff;
+  /* 分段控件未选项文字：比 --text-2 深一档，叠在 --fill 底槽上也 ≥4.5:1（13px 副标签同样达标） */
+  --seg-off: #5e5e62;
   /* 开关关闭态轨道：实色，与卡片、内凹区底色都 ≥3:1（非文字对比度） */
   --ctl-off: #86868b;
   --glass: rgba(244, 244, 249, 0.72);
   --glass-solid: #f4f4f9;
-  /* 下拉、日历这类压在表单上的弹层：更不透明，后面的按钮和小字不透出来 */
+  /* 弹出层、对话框、手机顶栏等毛玻璃面板：更不透明，后面的按钮和小字不透出来；只有垫着渐隐底衬的桌面胶囊与手机标签栏用 --glass */
   --glass-pop: rgba(244, 244, 249, 0.95);
   --accent-c: #0a84ff;
   /* 小号白字压在蓝底上（角标）时用的深一档蓝，保证 4.5:1 */
@@ -85,6 +87,7 @@
   --fill: rgba(118, 118, 128, 0.24);
   --fill-2: rgba(118, 118, 128, 0.32);
   --seg-on: #636366;
+  --seg-off: #ababaf;
   --ctl-off: #8e8e93;
   --glass: rgba(28, 28, 30, 0.74);
   --glass-solid: #1c1c1e;
@@ -118,6 +121,7 @@
   --color-fill: var(--fill);
   --color-fill-2: var(--fill-2);
   --color-seg-on: var(--seg-on);
+  --color-seg-off: var(--seg-off);
   --color-ctl-off: var(--ctl-off);
   --color-glass: var(--glass);
   --color-accent-c: var(--accent-c);
@@ -188,7 +192,7 @@
 
 @layer utilities {
   .num { font-variant-numeric: tabular-nums; }
-  /* 毛玻璃只用于顶部胶囊、底部标签栏和弹出层；不支持时退回纯色 */
+  /* 毛玻璃只用于顶部胶囊、底部标签栏和弹出层；不支持时退回纯色。除两条导航外都与 .glass-pop 同用 */
   .glass { background: var(--glass-solid); }
   @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .glass { background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); }

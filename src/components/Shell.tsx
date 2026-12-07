@@ -75,7 +75,7 @@ function Reminders() {
               <button className="flex w-full items-start gap-2.5 rounded-[12px] px-2 py-2.5 text-left hover:bg-fill" onClick={() => { if (!x.readAt) read.mutate(x.id); if (x.link) navigate(x.link); }}>
                 <span className={cn('mt-1.5 size-2 shrink-0 rounded-full', x.readAt ? 'bg-transparent' : 'bg-accent-c')} aria-hidden />
                 <span className="min-w-0 flex-1">
-                  <span className={cn('block text-[15px]', !x.readAt && 'font-medium')}>{x.title}</span>
+                  <span className={cn('block text-[15px]', !x.readAt && 'font-medium')}>{!x.readAt && <span className="sr-only">{t.ui.reminders.unreadMark}</span>}{x.title}</span>
                   <span className="num mt-0.5 block text-[13px] text-text-2">{new Date(x.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
                 </span>
               </button>
@@ -183,7 +183,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </header>
       {/* 手机：顶部大标题在页面内；滚动后出现居中小标题 */}
-      <header className={cn('sticky top-0 z-40 flex h-14 items-center justify-between px-4 transition-[background-color] duration-[240ms] md:hidden', scrolled && 'glass hairline')}>
+      <header className={cn('sticky top-0 z-40 flex h-14 items-center justify-between px-4 transition-[background-color] duration-[240ms] md:hidden', scrolled && 'glass glass-pop hairline')}>
         <span className="w-[84px]" />
         <span className={cn('text-[17px] font-semibold transition-opacity duration-[240ms]', scrolled ? 'opacity-100' : 'opacity-0')} aria-hidden={!scrolled}>{pageName}</span>
         <div className="flex w-[84px] items-center justify-end gap-1">

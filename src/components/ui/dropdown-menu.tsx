@@ -40,7 +40,7 @@ function DropdownMenuContent({
       >
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
-          className={cn("glass z-50 max-h-(--available-height) min-w-[208px] origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-2xl p-1.5 text-text shadow-pop hairline outline-none data-closed:overflow-hidden", className )}
+          className={cn("glass glass-pop z-50 max-h-(--available-height) min-w-[208px] origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-2xl p-1.5 text-text shadow-pop hairline outline-none data-closed:overflow-hidden", className )}
           {...props}
         />
       </MenuPrimitive.Positioner>

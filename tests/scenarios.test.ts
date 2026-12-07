@@ -123,7 +123,7 @@ describe('场景：订阅到期与自动记账', () => {
     const rent = L().listTransactions({ from: '2026-12-18', to: '2026-12-18' }).find((x) => x.source === 'subscription-auto')!;
     expect([sourceKey(rent.accountId), rent.amount, rent.categoryId]).toEqual(['ccb', 320000, env.cat('housing-rent')]);
     expect(periodLabel('Nintendo', '2026-12-20')).toBe('今天扣费');
-    expect(periodLabel('Notion', '2026-12-28')).toBe('8 天后试用转正');
+    expect(periodLabel('Notion', '2026-12-28')).toBe('8 天后试用结束');
     expect(L().skipPeriod(L().subscriptionDetail(env.subs[0].id)!.periods.find((p) => p.due === '2026-12-06')!.id).message).toBe('已跳过 iCloud+ 200GB 12月6日 这一期');
     expect(periodLabel('iCloud', '2026-12-06')).toBe('已跳过');
     // 只有自动记的房租算进本月订阅支出；导入的订阅扣款照常算支出

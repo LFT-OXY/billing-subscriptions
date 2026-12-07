@@ -106,7 +106,7 @@ function SourceFilter({ value, onChange }: { value: string[]; onChange: (ids: st
         <span className="truncate">{summary}</span>
         <ChevronDown className="size-4 shrink-0 text-text-2" aria-hidden />
       </PopoverTrigger>
-      <PopoverContent align="end" className="glass-pop w-[min(320px,calc(100vw-32px))] p-2">
+      <PopoverContent align="end" className="w-[min(320px,calc(100vw-32px))] p-2">
         <SourceList groups={groups} value={value} onChange={onChange} label={r.sources} />
       </PopoverContent>
     </Popover>

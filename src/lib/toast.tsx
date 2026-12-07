@@ -30,7 +30,7 @@ export function Toaster() {
           const Icon = ICON[x.tone];
           return (
             <motion.div key={x.id} layout initial={{ opacity: 0, y: 12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
-              className="glass pointer-events-auto flex max-w-[560px] items-start gap-2.5 rounded-2xl px-4 py-3 text-[15px] shadow-pop hairline" role={x.tone === 'danger' || x.tone === 'warning' ? 'alert' : 'status'}>
+              className="glass glass-pop pointer-events-auto flex max-w-[560px] items-start gap-2.5 rounded-2xl px-4 py-3 text-[15px] shadow-pop hairline" role={x.tone === 'danger' || x.tone === 'warning' ? 'alert' : 'status'}>
               <Icon className={`mt-0.5 size-[18px] shrink-0 ${COLOR[x.tone]}`} aria-hidden />
               <span className="min-w-0 flex-1">{x.message}</span>
               {x.action && (

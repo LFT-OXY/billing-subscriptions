@@ -384,7 +384,7 @@ describe('订阅成本：服务层', () => {
     env.clock.set('2026-12-27');
     expect(L.subscriptionCostReport()).toMatchObject({ items: [], totals: { count: 0, monthlyCNY: 0, yearlyCNY: 0 } });
   });
-  it('试用中的按转正价计，并标试用中', () => {
+  it('试用中的按正价计，并标试用中', () => {
     const { L, add } = costLedger();
     add('网易云音乐', 1500, 'CNY', { trialEnd: '2026-12-20', trialAmount: 0 });
     expect(L.subscriptionCostReport().items[0]).toMatchObject({ monthlyCNY: 1500, yearlyCNY: 18000, trial: true });

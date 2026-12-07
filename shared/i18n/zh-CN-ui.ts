@@ -32,7 +32,7 @@ export const ui = {
   },
   overview: {
     title: '总览', upcoming: '即将扣费', next30: '未来 30 天', countOf: (n: number) => `共 ${n} 笔`, fxNote: '外币按扣费日汇率折合人民币', allSubs: '全部订阅',
-    attention: '需要处理', attentionEmpty: '没有快要试用转正的订阅', recent: '最近到期', recentEmpty: '最近还没有到期的扣费',
+    attention: '需要处理', attentionEmpty: '没有快要结束试用的订阅', recent: '最近到期', recentEmpty: '最近还没有到期的扣费',
     drafts: '草稿箱', pending: '条待确认', bySource: '来源', needFirst: '需要先处理', goConfirm: '去确认', importBill: '导入账单', draftsEmpty: '草稿箱是空的，导入的账单会先放在这里',
     month: '本月支出', monthNote: (m: number) => `${m} 月 · 已扣除退款`, ofSubs: '其中订阅', refund: '退款冲减', income: '本月收入', fxFallback: '部分外币用了替代日期汇率',
     noSubsTitle: '还没有订阅', noSubsLead: '添加订阅后，这里按扣费日叠放接下来 30 天要扣的每一笔。', addSub: '添加订阅',
@@ -225,7 +225,7 @@ export const ui = {
       perYear: (money: string) => `年 ${money}`, perMonth: (money: string) => `月 ${money}`,
       monthDay: (d: number) => `${d} 日`, yearDay: (m: number, d: number) => `${m} 月 ${d} 日`,
       fx: (cur: string, m: number, d: number) => `${cur} 按 ${m} 月 ${d} 日汇率估算`,
-      missingRate: '缺少汇率，未计入合计', trial: '试用中 · 按转正价', noRenew: (m: number, d: number) => `不续费 · ${m} 月 ${d} 日到期`,
+      missingRate: '缺少汇率，未计入合计', trial: '试用中 · 按正价', noRenew: (m: number, d: number) => `不续费 · ${m} 月 ${d} 日到期`,
       include: (name: string) => `计入合计：${name}`, excluded: (n: number) => `已排除 ${n} 个`, includeAll: '全部计入',
       empty: '没有扣费中的订阅', note: '取消勾选可临时不计入合计；年付订阅按 12 个月平摊；已退订、已到期的不计入。',
     },
@@ -295,5 +295,5 @@ export const ui = {
       merchant: '商户', merchantPick: '选择商户', hasRule: (n: string) => `${n}（已有规则）`, category: '分类', categoryPick: '选择分类', save: '新建',
     },
   },
-  reminders: { title: '提醒', empty: '没有新的提醒', markAll: '全部标为已读', unread: (n: number) => `${n} 条未读` },
+  reminders: { title: '提醒', empty: '没有新的提醒', markAll: '全部标为已读', unread: (n: number) => `${n} 条未读`, unreadMark: '未读，' },
 };
