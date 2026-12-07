@@ -15,6 +15,7 @@ import { DatePicker } from '@/components/ui/calendar';
 import { useQuickAdd } from '@/components/QuickAdd';
 import { api, ApiError, type Result } from '@/lib/api';
 import { formatMoney, t, toMajor, toMinor } from '@/lib/i18n';
+import { getAll, setAll } from '@/lib/search-params';
 import { useAccounts, useCategories, useLedgerAction, useMe, useMerchants, useTransactions } from '@/lib/queries';
 import type { Attachment, Tx } from '@/lib/types';
 import { addDays, addMonths, monthEnd } from '@shared/dates.ts';
@@ -64,7 +65,7 @@ export function Transactions() {
       if (!v) continue;
       p.set(k, k === 'min' || k === 'max' ? String(toMinor(Number(v))) : v);
     }
-    for (const k of MULTI_KEYS) for (const v of params.getAll(k)) if (v) p.append(k, v);
+    for (const k of MULTI_KEYS) setAll(p, k, getAll(params, k));
     p.set('limit', String(limit));
     return p.toString();
   }, [params, limit]);
@@ -73,10 +74,7 @@ export function Transactions() {
   /** 改一组网址参数：数组写成重复的同名参数，空值删掉 */
   const update = (changes: Record<string, string | string[]>) => {
     const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(changes)) {
-      next.delete(k);
-      for (const one of Array.isArray(v) ? v : [v]) if (one) next.append(k, one);
-    }
+    for (const [k, v] of Object.entries(changes)) setAll(next, k, Array.isArray(v) ? v : [v]);
     setParams(next, { replace: true });
     setLimit(PAGE);
   };
@@ -116,8 +114,8 @@ function FilterBar({ params, update }: { params: URLSearchParams; update: Update
   const merchants = useMerchants();
   const accList = accounts.data?.items ?? [];
   const catList = cats.data?.items ?? [];
-  const sources = params.getAll('accountId').filter(Boolean);
-  const kinds = params.getAll('kind').filter((k): k is Kind => (KINDS as readonly string[]).includes(k));
+  const sources = getAll(params, 'accountId');
+  const kinds = getAll(params, 'kind').filter((k): k is Kind => (KINDS as readonly string[]).includes(k));
   const min = params.get('min') ?? '';
   const max = params.get('max') ?? '';
   const catName = (id: string) => {

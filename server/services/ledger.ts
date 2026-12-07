@@ -2155,21 +2155,22 @@ export class LedgerService {
     return { ...m, byCategory: m.byCategory.map(({ name, value }) => ({ name, value })) };
   }
   /** 月度趋势：近 12 个月或某个自然年，按月序列、合计与月均（月均不含未结束的当月）。
-   * 按来源筛选时，月均从所选来源的首笔交易算起、empty 表示所选来源没有交易；可选年份仍按整个账本，切换来源时不变 */
+   * 按来源筛选时，月均从所选来源的首笔交易算起、empty 表示所选来源在这段范围内没有交易；可选年份仍按整个账本，切换来源时不变 */
   monthlyTrend(range: '12m' | number, accountIds: string[] = []) {
     const today = this.today;
     const thisYear = Number(today.slice(0, 4));
     if (range !== '12m' && !(Number.isInteger(range) && range >= 1970 && range <= thisYear)) rule(t.rule.invalidTrendRange, 'range');
     const months = trendMonths(range, today);
     const current = monthOf(today);
-    const series = summarizeByMonth(this.statItems(`${months[0]}-01`, monthEnd(months[11]), accountIds), months).map((m) => ({ ...m, partial: m.month === current }));
+    const items = this.statItems(`${months[0]}-01`, monthEnd(months[11]), accountIds);
+    const series = summarizeByMonth(items, months).map((m) => ({ ...m, partial: m.month === current }));
     const firstDate = (filtered: boolean) => this.db.select({ d: sql<string | null>`min(${transactions.date})` }).from(transactions)
       .where(and(eq(transactions.ledgerId, this.ledgerId), filtered && accountIds.length ? inArray(transactions.accountId, accountIds) : undefined)).get()?.d ?? null;
     const firstAll = firstDate(false);
     const first = accountIds.length ? firstDate(true) : firstAll;
     const firstYear = firstAll ? Math.min(Number(firstAll.slice(0, 4)), thisYear) : thisYear;
     const years = Array.from({ length: thisYear - firstYear + 1 }, (_, i) => thisYear - i);
-    return { range, months: series, totals: trendTotals(series, current, first ? monthOf(first) : null), asOf: today, years, empty: !first };
+    return { range, months: series, totals: trendTotals(series, current, first ? monthOf(first) : null), asOf: today, years, empty: !first || (accountIds.length > 0 && !items.length) };
   }
 
   /** 分类占比：某段日期内按两级分类汇总支出（已扣退款）或收入；accountIds 为空表示全部来源 */

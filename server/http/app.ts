@@ -310,13 +310,15 @@ export function createApp(deps: AppDeps) {
   authed.post('/accounts/:id/unarchive', (c) => c.json(L(c).unarchiveAccount(c.req.param('id'))));
 
   const num = (v: string | undefined) => (v === undefined || v === '' ? undefined : Number(v));
+  /** 多值参数：同名参数重复出现，如 accountId=a&accountId=b；空值忽略 */
+  const multi = (c: Context, key: string) => (c.req.queries(key) ?? []).filter(Boolean);
   authed.get('/transactions', (c) => {
     const q = c.req.query();
     const query: TxQuery = {
       keyword: q.keyword || undefined, from: q.from || undefined, to: q.to || undefined, categoryId: q.categoryId || undefined,
       merchantId: q.merchantId || undefined, min: num(q.min), max: num(q.max),
-      // 来源、类型可多选：同名参数重复出现，如 accountId=a&accountId=b；空值忽略
-      accountIds: (c.req.queries('accountId') ?? []).filter(Boolean), kinds: (c.req.queries('kind') ?? []).filter(Boolean) as NonNullable<TxQuery['kinds']>, limit: Math.min(num(q.limit) ?? 200, 1000), offset: num(q.offset) ?? 0,
+      // 来源、类型可多选
+      accountIds: multi(c, 'accountId'), kinds: multi(c, 'kind') as NonNullable<TxQuery['kinds']>, limit: Math.min(num(q.limit) ?? 200, 1000), offset: num(q.offset) ?? 0,
     };
     const items = L(c).listTransactions(query);
     return c.json({ items, hasMore: items.length === query.limit });
@@ -453,11 +455,11 @@ export function createApp(deps: AppDeps) {
   // 月度收支与分类占比可按来源筛选：accountId 可重复出现（与交易查询相同），不传为全部；订阅成本不受来源影响
   authed.get('/stats/trend', (c) => {
     const r = c.req.query('range') || '12m';
-    return c.json(L(c).monthlyTrend(r === '12m' ? r : /^\d{4}$/.test(r) ? Number(r) : Number.NaN, (c.req.queries('accountId') ?? []).filter(Boolean)));
+    return c.json(L(c).monthlyTrend(r === '12m' ? r : /^\d{4}$/.test(r) ? Number(r) : Number.NaN, multi(c, 'accountId')));
   });
   authed.get('/stats/categories', (c) => {
     const q = c.req.query();
-    return c.json(L(c).categoryShare(q.from ?? '', q.to ?? '', q.kind || 'expense', (c.req.queries('accountId') ?? []).filter(Boolean)));
+    return c.json(L(c).categoryShare(q.from ?? '', q.to ?? '', q.kind || 'expense', multi(c, 'accountId')));
   });
   authed.get('/stats/subscriptions', (c) => c.json(L(c).subscriptionCostReport()));
   authed.get('/stats/month', (c) => c.json(L(c).monthSummary(c.req.query('ym') || undefined)));

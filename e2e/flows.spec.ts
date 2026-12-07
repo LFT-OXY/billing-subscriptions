@@ -480,8 +480,10 @@ test('统计：按来源筛选，勾两个来源后分类占比只含它们、�
 
   // 只选一个没有交易的来源：月度收支与分类占比换成空状态，订阅成本照常；「清空来源」回到全部
   await page.goto(`/reports?accountId=${none}`);
-  await expect(page.getByText('所选来源没有交易')).toBeVisible();
+  await expect(page.getByText('所选来源在这段时间没有交易')).toBeVisible();
   await expect(page.getByRole('button', { name: '来源：统计来源丁' })).toBeVisible();
+  // 空状态时页头的时间范围照常在
+  await expect(page.getByRole('radiogroup', { name: '时间范围' })).toBeVisible();
   await expect(page.locator('[data-subscription-cost]').getByRole('heading', { name: '订阅成本' })).toBeVisible();
   await expect(page.locator('[data-category-share]')).toHaveCount(0);
   await page.getByRole('button', { name: '清空来源' }).click();

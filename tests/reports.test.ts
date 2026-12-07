@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { toMinor } from '../shared/money.ts';
 import { monthEnd, monthOf } from '../shared/dates.ts';
-import { categories } from '../server/db/schema.ts';
+import { categories, transactions } from '../server/db/schema.ts';
 import { openDatabase } from '../server/db/index.ts';
 import { createApp } from '../server/http/app.ts';
 import { RuleError } from '../server/services/errors.ts';
@@ -477,6 +477,32 @@ describe('统计按来源筛选：服务层', () => {
     expect(r.years).toEqual([2026, 2025]);
     expect(L.monthlyTrend('12m').empty).toBe(false);
   });
+  it('月度收支：所选来源在这段范围内没有交易时也标记为空，换到有交易的年份就不空', () => {
+    const { L } = threeSourceLedger();
+    const old = L.addAccount({ name: '旧卡', type: 'debit', currency: 'CNY' }).data!.id;
+    L.addTransaction({ kind: 'expense', amount: toMinor(30), accountId: old, date: '2025-02-01', merchantName: '旧店' });
+    expect(L.monthlyTrend('12m', [old])).toMatchObject({ empty: true, totals: { expense: 0 } });
+    expect(L.monthlyTrend(2025, [old])).toMatchObject({ empty: false, totals: { expense: toMinor(30) } });
+    // 不选来源时仍只在整个账本没有交易时才为空
+    expect(L.monthlyTrend(2024).empty).toBe(false);
+  });
+  it('月度收支：按来源筛选时月均从所选来源的首笔交易所在月份算起，不按整个账本', () => {
+    const { L, card } = threeSourceLedger();
+    // 信用卡首笔在 2026-11；整个账本首笔在 2025-03。近 12 个月里已结束的只有 11 月一个月算进月均
+    expect(L.monthlyTrend('12m', [card]).totals).toMatchObject({ avgExpense: toMinor(200), fullMonths: 1 });
+  });
+  it('退款按它自己的来源计入：关联到别的来源上的原支出时，只冲减退款所在来源', () => {
+    const { env, L, id, card, wechat } = threeSourceLedger();
+    const orig = L.listTransactions({ accountIds: [card], kinds: ['expense'] }).find((x) => x.date === '2026-12-02')!;
+    // 记一笔不能直接记退款（退款来自账单导入），这里先记一笔再改成关联原支出的退款
+    const refund = L.addTransaction({ kind: 'expense', amount: toMinor(5), accountId: wechat, date: '2026-12-03', merchantName: '退款' }).data!.id;
+    env.db.update(transactions).set({ kind: 'refund', refundOf: orig.id }).where(eq(transactions.id, refund)).run();
+    expect(L.monthlyTrend('12m', [card]).totals.expense).toBe(toMinor(240));
+    expect(L.monthlyTrend('12m', [wechat]).totals.expense).toBe(toMinor(2));
+    // 退款归到原支出的分类（咖啡茶饮所在的餐饮），但算在微信上
+    expect(L.categoryShare('2026-11-01', '2026-12-31', 'expense', [wechat]).categories.find((c) => c.id === id('food'))?.value).toBe(toMinor(2));
+    expect(L.categoryShare('2026-11-01', '2026-12-31', 'expense', [card]).categories.find((c) => c.id === id('food'))?.value).toBe(toMinor(40));
+  });
   it('分类占比：只算所选来源的交易；几个来源时合并；不传为全部', () => {
     const { L, id, card, wechat } = threeSourceLedger();
     const one = L.categoryShare('2026-11-01', '2026-12-31', 'expense', [card]);
@@ -529,6 +555,11 @@ describe('统计按来源筛选：接口', () => {
       expect(all.status).toBe(200);
       expect(all.data.totals).toMatchObject({ expense: 30700, income: 300000 });
       expect((await s.get('/api/stats/trend?range=12m&accountId=')).data.totals).toMatchObject({ expense: 30700 });
+      // 所选来源在这段范围内没有交易：标记为空
+      const none = await s.get(`/api/stats/trend?range=2025&accountId=${s.card}`);
+      expect(none.status).toBe(200);
+      expect(none.data).toMatchObject({ empty: true, totals: { expense: 0 } });
+      expect((await s.get('/api/stats/trend?range=2025')).data.empty).toBe(false);
     } finally {
       rmSync(s.dir, { recursive: true, force: true });
     }

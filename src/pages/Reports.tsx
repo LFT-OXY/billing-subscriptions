@@ -10,6 +10,7 @@ import { groupSources, SourceList, sourceSummary } from '@/components/filters';
 import { Card, CardTitle, EmptyState, ErrorState, Money, PageHeader, Segmented, SkeletonRows, StatusTag, SubIcon } from '@/components/common';
 import { RankBar, RankBars, type RankItem } from '@/components/RankBars';
 import { formatMoney, t } from '@/lib/i18n';
+import { getAll, setAll } from '@/lib/search-params';
 import { useAccounts, useCategoryShare, useSubscriptionCosts, useTrend } from '@/lib/queries';
 import type { CategoryShare, SubscriptionCost, SubscriptionCosts, Trend } from '@/lib/types';
 import { barPath, TIP_W, tickLabel, tipLeft, trendScale } from '@/lib/trend-scale';
@@ -28,7 +29,7 @@ const TOP_CATEGORIES = 5;
 export function Reports() {
   const [params, setParams] = useSearchParams();
   const range = params.get('range') ?? '12m';
-  const sources = params.getAll('accountId').filter(Boolean);
+  const sources = getAll(params, 'accountId');
   const q = useTrend(range, sources);
   const set = (k: string, v: string | null) => {
     const next = new URLSearchParams(params);
@@ -37,15 +38,10 @@ export function Reports() {
     if (k === 'range') next.delete('month');
     setParams(next, { replace: true });
   };
-  const setSources = (ids: string[]) => {
-    const next = new URLSearchParams(params);
-    next.delete('accountId');
-    for (const id of ids) next.append('accountId', id);
-    setParams(next, { replace: true });
-  };
+  const setSources = (ids: string[]) => setParams(setAll(new URLSearchParams(params), 'accountId', ids), { replace: true });
   const d = q.data;
   const empty = d?.empty;
-  // 按来源筛选后没有交易：空状态换成「所选来源没有交易」，来源筛选留着好改
+  // 选了来源、这段范围内没有交易：空状态换成「所选来源没有交易」，来源筛选与时间范围都留着好改
   const sourceEmpty = !!empty && sources.length > 0;
   // 订阅成本加载中或出错时也显示卡片（由它显示骨架或重试），确实没有扣费中的订阅才只留空状态
   const cq = useSubscriptionCosts();
@@ -67,7 +63,7 @@ export function Reports() {
         // 来源筛选在加载中也留着（勾选时弹层不随重新加载收起），只有确知账本没有交易且没选来源时才不显示
         actions={!(empty && !sources.length) && <>
           <SourceFilter value={sources} onChange={setSources} />
-          {d && !empty && (
+          {d && (!empty || sourceEmpty) && (
             <Segmented label={r.rangeLabel} value={range} onChange={(v) => set('range', v === '12m' ? null : v)}
               options={[{ value: '12m', label: r.last12 }, ...d.years.map((y) => ({ value: String(y), label: r.year(y) }))]} />
           )}
@@ -118,11 +114,7 @@ function SourceFilter({ value, onChange }: { value: string[]; onChange: (ids: st
 }
 
 /** 跳交易页的地址：带上时段、分类与所选来源 */
-const txLink = (from: string, to: string, categoryId: string, sources: string[]) => {
-  const p = new URLSearchParams({ from, to, categoryId });
-  for (const id of sources) p.append('accountId', id);
-  return `/transactions?${p}`;
-};
+const txLink = (from: string, to: string, categoryId: string, sources: string[]) => `/transactions?${setAll(new URLSearchParams({ from, to, categoryId }), 'accountId', sources)}`;
 
 /** 默认选中最近一个已结束的月份；范围里没有已结束的月份时选最后一个月 */
 function pickMonth(d: Trend, wanted: string | null) {
