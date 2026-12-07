@@ -425,6 +425,35 @@ describe('/mcp 协议与工具', () => {
     expect(await callToolError(token, 'list_transactions', { from: '2026-12-01', to: '2026-11-01' })).toMatch(/开始.*结束|结束.*开始/);
   });
 
+  it('参数类型不对或参数名不认识时返回中文可读错误，而不是 SDK 的英文校验信息', async () => {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const { token } = await newToken(a);
+    const readable = (text: string, param: string) => {
+      expect(text).toContain(param);
+      expect(text).toMatch(/[\u4e00-\u9fa5]/);
+      expect(text).not.toMatch(/Input validation|Invalid arguments|expected/i);
+    };
+    readable(await callToolError(token, 'list_transactions', { limit: 'abc' }), 'limit');
+    readable(await callToolError(token, 'list_transactions', { offset: '1' }), 'offset');
+    readable(await callToolError(token, 'list_transactions', { from: 123 }), 'from');
+    readable(await callToolError(token, 'list_transactions', { to: true }), 'to');
+    readable(await callToolError(token, 'list_transactions', { accountId: 5 }), 'accountId');
+    readable(await callToolError(token, 'list_transactions', { keyword: ['咖啡'] }), 'keyword');
+    readable(await callToolError(token, 'list_transactions', { limit: null }), 'limit');
+    // 不认识的参数不能被悄悄忽略（否则会返回未筛选的全部交易）
+    readable(await callToolError(token, 'list_transactions', { category: '咖啡' }), 'category');
+    readable(await callToolError(token, 'list_subscriptions', { includeCancelled: 'yes' }), 'includeCancelled');
+    readable(await callToolError(token, 'list_subscriptions', { status: 'active' }), 'status');
+    // 发给客户端的参数说明仍带类型，且不出现 null 默认值
+    const tools = (await mcp(token, 'tools/list')).body.result.tools as { name: string; inputSchema: { properties: Record<string, { type?: string; default?: unknown }> } }[];
+    const props = tools.find((x) => x.name === 'list_transactions')!.inputSchema.properties;
+    expect(props.limit).toMatchObject({ type: 'number' });
+    expect(props.from).toMatchObject({ type: 'string' });
+    expect('default' in props.limit).toBe(false);
+    expect(tools.find((x) => x.name === 'list_subscriptions')!.inputSchema.properties.includeCancelled).toMatchObject({ type: 'boolean' });
+  });
+
   it('列出订阅及各期核对状态，与网页订阅详情一致；只看到令牌所属用户的订阅', async () => {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');

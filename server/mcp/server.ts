@@ -28,6 +28,23 @@ const json = (data: unknown): CallToolResult => ({ content: [{ type: 'text', tex
 const fail = (text: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text }] });
 const amount = (minor: number, cur: Currency) => toMajor(minor, cur).toFixed(cur === 'JPY' ? 0 : 2);
 
+/**
+ * 宽松参数：类型不对的值换成 null 放行，由 badParam 返回中文错误（否则 SDK 直接回英文校验信息）；
+ * 发给客户端的 JSON Schema 仍是原类型，default 置空免得被当成默认值 null。
+ */
+const lenient = <T extends z.ZodType>(schema: T, description: string) => schema.optional().catch(null as never).meta({ description, default: undefined });
+const PARAM_TYPE = { string: '字符串', date: 'YYYY-MM-DD 格式的日期字符串', number: '数字', boolean: 'true 或 false' };
+/** 配合 lenient 与 z.looseObject：不认识的参数名（避免筛选条件被悄悄忽略）、类型不对的值都给出中文错误 */
+function badParam(args: Record<string, unknown>, types: Record<string, keyof typeof PARAM_TYPE>): CallToolResult | null {
+  for (const k of Object.keys(args)) {
+    if (!Object.hasOwn(types, k)) return fail(msg.mcp.unknownParam(k, Object.keys(types)));
+    if (args[k] === null) return fail(msg.mcp.badParamType(k, PARAM_TYPE[types[k]]));
+  }
+  return null;
+}
+const TX_PARAMS = { from: 'date', to: 'date', accountId: 'string', categoryId: 'string', merchantId: 'string', keyword: 'string', limit: 'number', offset: 'number' } as const;
+const SUB_PARAMS = { includeCancelled: 'boolean' } as const;
+
 /** 查询工具：三档令牌都可见 */
 function registerQueryTools(server: McpServer, ledger: LedgerService) {
   server.registerTool('list_accounts', {
@@ -64,18 +81,20 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
   server.registerTool('list_transactions', {
     description: '按条件分页查询交易，按日期从新到旧。条件可组合：日期范围（含两端）、账户（含转入该账户的转账）、分类（一级分类包含其下二级）、商户、关键词（匹配商户名、备注、对方）。'
       + '金额为交易币种的金额字符串，amountCNY 为按交易日汇率折合的人民币。hasMore 为 true 时用 offset + limit 取下一页。',
-    inputSchema: z.object({
-      from: z.string().optional().describe('开始日期，YYYY-MM-DD'),
-      to: z.string().optional().describe('结束日期，YYYY-MM-DD'),
-      accountId: z.string().optional().describe('账户 id（list_accounts）'),
-      categoryId: z.string().optional().describe('分类 id（list_categories）'),
-      merchantId: z.string().optional().describe('商户 id（list_merchants）'),
-      keyword: z.string().optional().describe('关键词'),
-      limit: z.number().optional().describe(`每页条数，1–${TX_PAGE_MAX}，默认 ${TX_PAGE_DEFAULT}`),
-      offset: z.number().optional().describe('跳过前多少条，默认 0'),
+    inputSchema: z.looseObject({
+      from: lenient(z.string(), '开始日期，YYYY-MM-DD'),
+      to: lenient(z.string(), '结束日期，YYYY-MM-DD'),
+      accountId: lenient(z.string(), '账户 id（list_accounts）'),
+      categoryId: lenient(z.string(), '分类 id（list_categories）'),
+      merchantId: lenient(z.string(), '商户 id（list_merchants）'),
+      keyword: lenient(z.string(), '关键词'),
+      limit: lenient(z.number(), `每页条数，1–${TX_PAGE_MAX}，默认 ${TX_PAGE_DEFAULT}`),
+      offset: lenient(z.number(), '跳过前多少条，默认 0'),
     }),
     annotations: { readOnlyHint: true },
   }, (q) => {
+    const bad = badParam(q, TX_PARAMS);
+    if (bad) return bad;
     const limit = q.limit ?? TX_PAGE_DEFAULT;
     const offset = q.offset ?? 0;
     if (!Number.isInteger(limit) || limit < 1 || limit > TX_PAGE_MAX) return fail(msg.mcp.badPageLimit(TX_PAGE_MAX));
@@ -101,10 +120,10 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
   server.registerTool('list_subscriptions', {
     description: '列出订阅及其各期扣费的核对状态（与网页订阅详情一致，各期从新到旧，含未来 90 天内的计划期）。'
       + 'period.status：matched 已对上、changed 金额变化、grace 宽限期中、missed 可能漏扣、due 今天扣费、upcoming 未到期、skipped 已跳过、trial 试用中；label 为网页上显示的文字。',
-    inputSchema: z.object({ includeCancelled: z.boolean().optional().describe('是否包含已取消的订阅，默认不包含') }),
+    inputSchema: z.looseObject({ includeCancelled: lenient(z.boolean(), '是否包含已取消的订阅，默认不包含') }),
     annotations: { readOnlyHint: true },
-  }, ({ includeCancelled }) => json({
-    items: ledger.listSubscriptions({ includeCancelled: !!includeCancelled }).map((s) => ({
+  }, (q) => badParam(q, SUB_PARAMS) ?? json({
+    items: ledger.listSubscriptions({ includeCancelled: !!q.includeCancelled }).map((s) => ({
       id: s.id, name: s.name, status: s.status, statusLabel: s.statusLabel, amount: amount(s.amount, s.currency), currency: s.currency, cycleLabel: s.cycleLabel,
       accountId: s.accountId, accountName: s.accountName, categoryId: s.categoryId, startDate: s.startDate, trialEnd: s.trialEnd, endsOn: s.endsOn,
       periods: ledger.subscriptionPeriodViews(s.id).map((p) => ({

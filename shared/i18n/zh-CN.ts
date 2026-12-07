@@ -271,6 +271,8 @@ export const zhCN = {
       badRange: '开始日期不能晚于结束日期',
       badPageLimit: (n: number) => `limit 每页条数要是 1–${n} 的整数`,
       badOffset: 'offset 要是不小于 0 的整数',
+      badParamType: (name: string, type: string) => `参数 ${name} 要是${type}`,
+      unknownParam: (name: string, known: string[]) => `不认识的参数 ${name}，可用的参数：${known.join('、')}`,
     },
     notFound: '找不到这条记录',
     webNotBuilt: '前端尚未构建：请先运行 pnpm build',
