@@ -172,6 +172,8 @@ export const ui = {
     tgUnboundNote: '点下面的按钮生成一次性链接，在 Telegram 里打开后点「开始」就绑定好了。',
     tgNeedBind: '管理员更换了机器人或从导出文件恢复后，需要重新绑定。提醒类型已保留。',
     tgDisabledNote: '已停用：绑定和提醒类型都保留，不会推送。',
+    digestTitle: '每日草稿汇总', digestLead: '每天到点（按你的时区）把待处理的草稿发到 Telegram，简单的可以直接点按钮确认或丢弃；没有草稿时不发。',
+    digestTime: '发送时间', digestSave: '保存时间', digestOffNote: '已关闭，不会发草稿汇总。', digestInactive: 'Telegram 已停用，汇总暂不发送；重新启用后照这里的设置发。',
     tgAutoDisabledNote: (n: number) => `连续 ${n} 次推送失败，已自动停用。可能是屏蔽了机器人；在 Telegram 里解除屏蔽，发一条测试消息确认后再启用。`,
     tgAdminTitle: 'Telegram 机器人', tgAdminLead: '整个部署共用一个机器人，成员各自绑定自己的私聊。在 Telegram 里找 @BotFather 创建机器人，把它给的 token 填在这里。',
     tgToken: 'bot token', tgTokenHint: '形如 123456789:AA…；保存时会连一次 Telegram 校验', tgTokenSetPlaceholder: '已设置 · 留空不修改', tgTokenSetHint: '已保存，不再显示；换机器人时填新的 token',

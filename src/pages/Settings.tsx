@@ -366,7 +366,7 @@ const nt = t.ui.notify;
 const NOTIFY_KEY = ['notify'];
 type ChannelStatus = 'enabled' | 'disabled' | 'auto-disabled';
 interface BarkChannel { status: ChannelStatus; server: string; keySet: boolean; failCount: number; types: Record<string, boolean> }
-interface TelegramChannel { status: ChannelStatus; bound: boolean; account: string | null; rebind: boolean; failCount: number; types: Record<string, boolean> }
+interface TelegramChannel { status: ChannelStatus; bound: boolean; account: string | null; rebind: boolean; failCount: number; types: Record<string, boolean>; digest: { enabled: boolean; time: string } }
 interface NotifyData { types: string[]; channels: { bark: BarkChannel | null; telegram: TelegramChannel | null }; telegramBot: { username: string } | null }
 const CHANNEL_TONE = { none: 'neutral', enabled: 'success', disabled: 'neutral', 'auto-disabled': 'warning' } as const;
 const CHANNEL_ICON = { none: undefined, enabled: 'matched', disabled: 'cancelled', 'auto-disabled': 'missed' } as const;
@@ -557,9 +557,39 @@ function TelegramCard({ bot, ch, types }: { bot: { username: string } | null; ch
             <Button size="sm" variant="secondary" disabled={unbind.isPending} onClick={() => unbind.mutate(undefined)}>{nt.tgUnbind}</Button>
           </div>
           <TestResult channel="telegram" pending={send.isPending} test={test} />
+          <DigestSettings key={ch.digest.time} digest={ch.digest} active={state === 'enabled'} />
         </>
       )}
       {ch && bot && <ChannelTypes channel="telegram" types={types} value={ch.types} active={state === 'enabled'} />}
+    </div>
+  );
+}
+
+/** 每日草稿汇总：开关与发送时间（用户时区）；只在已绑定时出现 */
+function DigestSettings({ digest, active }: { digest: { enabled: boolean; time: string }; active: boolean }) {
+  const [time, setTime] = useState(digest.time);
+  const [err, setErr] = useState<string | null>(null);
+  const save = useApiMutation((x: { enabled?: boolean; time?: string }) => api.put<Result>('/api/notify/telegram/digest', x), undefined, { queryKey: NOTIFY_KEY, onFieldError: (_f, message) => setErr(message) });
+  const dirty = time !== digest.time;
+  return (
+    <div className="grid gap-3 border-t border-sep pt-4" data-telegram-digest={digest.enabled ? 'on' : 'off'}>
+      <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3">
+        <span className="min-w-0">
+          <span className="block text-[15px] font-medium">{nt.digestTitle}</span>
+          <span className="block text-[13px] text-text-2">{nt.digestLead}</span>
+        </span>
+        <Switch checked={digest.enabled} disabled={save.isPending} onCheckedChange={(v) => save.mutate({ enabled: v })} aria-label={nt.digestTitle} />
+      </label>
+      {digest.enabled ? (
+        <form onSubmit={(e) => { e.preventDefault(); if (dirty && !err) save.mutate({ time }); }}>
+          <Field label={nt.digestTime} htmlFor="tg-digest-time" error={err ?? undefined} hint={active ? undefined : nt.digestInactive}>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input id="tg-digest-time" type="time" step={60} required className="num w-36" value={time} aria-invalid={!!err} onChange={(e) => { setTime(e.target.value); setErr(null); }} />
+              <Button type="submit" size="sm" variant="secondary" disabled={!dirty || !time || !!err || save.isPending}>{nt.digestSave}</Button>
+            </div>
+          </Field>
+        </form>
+      ) : <p className="text-[13px] text-text-2">{nt.digestOffNote}</p>}
     </div>
   );
 }
