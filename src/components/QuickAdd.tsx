@@ -4,7 +4,9 @@ import { Check } from 'lucide-react';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { CategoryOptions, Field, Segmented, Select } from '@/components/common';
+import { categoryItems, Field, Segmented } from '@/components/common';
+import { Select } from '@/components/ui/select';
+import { DatePicker } from '@/components/ui/calendar';
 import { api, ApiError, type Result } from '@/lib/api';
 import { CURRENCIES, t, toMinor, type Currency } from '@/lib/i18n';
 import { useAccounts, useCategories, useLedgerAction, useMe } from '@/lib/queries';
@@ -35,6 +37,7 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
   const cats = useCategories();
   const navigate = useNavigate();
   const accs = accounts.data?.items ?? [];
+  const accItems = accs.map((a) => ({ value: a.id, label: `${a.name}${a.currency !== 'CNY' ? ` · ${a.currency}` : ''}` }));
   const [kind, setKind] = useState<Kind>('expense');
   const [amount, setAmount] = useState('');
   const [accountId, setAccountId] = useState('');
@@ -100,16 +103,11 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
       </Field>
       <div className="grid items-start gap-4 sm:grid-cols-2">
         <Field label={kind === 'transfer' ? q.fromAccount : kind === 'income' ? q.inAccount : q.payAccount} required error={err('accountId')} htmlFor="qa-acc">
-          <Select id="qa-acc" value={accountId} onChange={(e) => setAccountId(e.target.value)} invalid={!!err('accountId')}>
-            {accs.map((a) => <option key={a.id} value={a.id}>{a.name}{a.currency !== 'CNY' ? ` · ${a.currency}` : ''}</option>)}
-          </Select>
+          <Select id="qa-acc" value={accountId} onValueChange={setAccountId} invalid={!!err('accountId')} items={accItems} />
         </Field>
         {kind === 'transfer' ? (
           <Field label={q.toAccount} required error={err('toAccountId')} htmlFor="qa-to">
-            <Select id="qa-to" value={toAccountId} onChange={(e) => setToAccountId(e.target.value)} invalid={!!err('toAccountId')}>
-              <option value="">{t.ui.drafts.selectAccount}</option>
-              {accs.map((a) => <option key={a.id} value={a.id}>{a.name}{a.currency !== 'CNY' ? ` · ${a.currency}` : ''}</option>)}
-            </Select>
+            <Select id="qa-to" value={toAccountId} onValueChange={setToAccountId} invalid={!!err('toAccountId')} items={[{ value: '', label: t.ui.drafts.selectAccount }, ...accItems]} />
           </Field>
         ) : (
           <Field label={q.merchant} htmlFor="qa-m">
@@ -124,15 +122,13 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
       )}
       {kind !== 'transfer' && (
         <Field label={q.category} error={err('categoryId')} htmlFor="qa-cat">
-          <Select id="qa-cat" value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!err('categoryId')}>
-            <option value="">{q.autoCategory}</option>
-            <CategoryOptions cats={catOptions} selected={categoryId} />
-          </Select>
+          <Select id="qa-cat" value={categoryId} onValueChange={(v) => { setCategoryId(v); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!err('categoryId')}
+            items={[{ value: '', label: q.autoCategory }, ...categoryItems(catOptions, { selected: categoryId })]} />
         </Field>
       )}
       <div className="grid grid-cols-2 items-start gap-3 sm:gap-4">
         <Field label={q.date} error={err('date')} htmlFor="qa-date">
-          <Input id="qa-date" type="date" className="num" value={date} onChange={(e) => setDate(e.target.value)} />
+          <DatePicker id="qa-date" value={date} onChange={setDate} />
         </Field>
         <Field label={q.note} htmlFor="qa-note">
           <Input id="qa-note" placeholder={q.notePh} value={note} onChange={(e) => setNote(e.target.value)} />
@@ -142,9 +138,8 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
         foreign ? (
           <Field label={q.originalAmount} hint={q.foreignHint} error={err('foreign')}>
             <div className="flex gap-2">
-              <Select aria-label={t.ui.subForm.currency} className="w-28" value={foreign.currency} onChange={(e) => setForeign({ ...foreign, currency: e.target.value as Currency })}>
-                {(['USD', 'JPY'] as const).map((c) => <option key={c} value={c}>{c}</option>)}
-              </Select>
+              <Select aria-label={t.ui.subForm.currency} className="w-28" value={foreign.currency} onValueChange={(v) => setForeign({ ...foreign, currency: v as Currency })}
+                items={(['USD', 'JPY'] as const).map((c) => ({ value: c, label: c }))} />
               <Input inputMode="decimal" className="num" value={foreign.amount} onChange={(e) => setForeign({ ...foreign, amount: e.target.value })} aria-label={q.originalAmount} />
             </div>
           </Field>

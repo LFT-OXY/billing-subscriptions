@@ -11,6 +11,12 @@ const ADMIN = { username: 'admin', password: 'admin password 123' };
 // 服务端按上海时区算「今天」，造数据的日期跟它对齐
 const shanghaiToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
 
+// 组件库下拉（不是原生 <select>）：点开触发器，在毛玻璃弹层里点选项
+async function pick(trigger: Locator, name: string) {
+  await trigger.click();
+  await trigger.page().getByRole('option', { name, exact: true }).click();
+}
+
 async function login(page: Page) {
   await page.goto('/login');
   await page.getByLabel('用户名').fill(ADMIN.username);
@@ -76,7 +82,7 @@ test('记一笔：金额为 0 被拒绝并在字段旁提示；保存后出现�
   await page.goto('/accounts');
   await page.getByRole('button', { name: '添加账户' }).first().click();
   await page.getByLabel('名称').fill('支付宝余额');
-  await page.getByLabel('类型').selectOption('platform');
+  await pick(page.getByLabel('类型'), '支付平台');
   await page.getByRole('button', { name: '保存' }).click();
   await expect(page.getByText('已添加账户：支付宝余额')).toBeVisible();
 
@@ -117,13 +123,13 @@ test('导入账单：预览 → 导入 → 对应付款方式 → 选分类确�
   await expect(steps.nth(0)).toContainText('已完成');
   await expect(steps.nth(1)).toContainText('已完成');
   await expect(steps.nth(2)).toHaveAttribute('aria-current', 'step');
-  await page.getByRole('combobox').first().selectOption({ label: '支付宝余额' });
+  await pick(page.getByRole('combobox').first(), '支付宝余额');
   await expect(page.getByText(/已记住：支付宝「余额」→ 支付宝余额/)).toBeVisible();
 
   await page.goto('/drafts');
   // 两条都是未知商户：先选分类才能确认
   await expect(page.getByText('未知商户：先选一个分类').first()).toBeVisible();
-  await page.getByRole('combobox', { name: '分类' }).first().selectOption({ label: '买菜' });
+  await pick(page.getByRole('combobox', { name: '分类' }).first(), '买菜');
   await page.getByRole('button', { name: '确认入账' }).first().click();
   await expect(page.getByText(/已入账：盒马 −¥86.40，已新建商户「盒马」/)).toBeVisible();
 
@@ -437,8 +443,10 @@ test('分类与商户：头像菜单进入，标签写进地址刷新不丢；�
   await page.reload();
   await expect.poll(topOrder).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '宠物', '保险']);
   await page.getByRole('button', { name: '记一笔' }).first().click();
-  const groups = await page.getByRole('dialog').getByLabel('分类').locator('optgroup').evaluateAll((els) => els.map((e) => (e as HTMLOptGroupElement).label));
-  expect(groups.slice(0, 7)).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '宠物', '保险']);
+  await page.getByRole('dialog').getByLabel('分类').click();
+  await expect.poll(async () => (await page.getByRole('listbox').locator('[data-slot=select-group-label]').allTextContents()).slice(0, 7)).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '宠物', '保险']);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
   await page.keyboard.press('Escape');
 
   // 在用的分类：要求选目标，迁移后删除
@@ -454,7 +462,7 @@ test('分类与商户：头像菜单进入，标签写进地址刷新不丢；�
   await expect(dialog.getByText('这个分类还在使用：1 笔交易、0 个订阅、0 条规则')).toBeVisible();
   const confirm = dialog.getByRole('button', { name: '迁移并删除' });
   await expect(confirm).toBeDisabled();
-  await dialog.getByLabel('迁到').selectOption(pet);
+  await pick(dialog.getByLabel('迁到'), '宠物');
   await confirm.click();
   await expect(page.getByText('已删除「猫粮罐头」，它的交易、订阅和规则已迁到「宠物」')).toBeVisible();
   await expect(page.locator('[data-category="猫粮罐头"]')).toHaveCount(0);
@@ -481,8 +489,9 @@ test('分类与商户：头像菜单进入，标签写进地址刷新不丢；�
   await menuOf('投资收益', '上移');
   await expect.poll(topOrder).toEqual(['投资收益', '收入']);
   await page.goto('/transactions');
-  const filterGroups = () => page.locator('#f-cat optgroup').evaluateAll((els) => els.map((e) => (e as HTMLOptGroupElement).label));
-  await expect.poll(filterGroups).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '宠物', '保险', '投资收益', '收入']);
+  await page.locator('#f-cat').click();
+  await expect.poll(() => page.getByRole('listbox').locator('[data-slot=select-group-label]').allTextContents()).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '宠物', '保险', '投资收益', '收入']);
+  await page.keyboard.press('Escape');
 });
 
 test('分类与商户：商户标签搜索与空状态、增删别名（之后记账按别名认出）、改名（重名提示合并）、有交易不能删、删除没有交易的商户', async ({ page }) => {
@@ -631,7 +640,7 @@ test('分类与商户：从商户拆出别名（看将迁走的笔数与手动�
   await page.getByRole('menuitem', { name: '拆出别名…' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: '从「叮咚买菜」拆出别名' })).toBeVisible();
-  await expect(dialog.getByLabel('拆出的别名').locator('option:checked')).toHaveText('Dingdong');
+  await expect(dialog.getByLabel('拆出的别名')).toHaveText('Dingdong');
   // 新商户名默认跟着别名
   await expect(dialog.getByLabel('新商户名称')).toHaveValue('Dingdong');
   await expect(dialog.getByRole('checkbox')).toBeChecked();
@@ -766,8 +775,8 @@ test('分类与商户：规则标签空状态、新建规则（已有规则时�
   // 新建：选商户与分类，来源为手动、日期为今天
   await card.getByRole('button', { name: '新建规则' }).click();
   let dialog = page.getByRole('dialog');
-  await dialog.getByLabel('商户').selectOption({ label: '饿了么' });
-  await dialog.getByLabel('分类').selectOption({ label: '外卖' });
+  await pick(dialog.getByLabel('商户'), '饿了么');
+  await pick(dialog.getByLabel('分类'), '外卖');
   await dialog.getByRole('button', { name: '新建' }).click();
   await expect(page.getByText('已新建规则：「饿了么」以后归为「餐饮 / 外卖」')).toBeVisible();
   const row = (name: string) => page.locator(`[data-rule="${name}"]`);
@@ -776,8 +785,8 @@ test('分类与商户：规则标签空状态、新建规则（已有规则时�
   // 商户已有规则：拒绝原因显示在商户下拉下方，不另弹轻提示
   await card.getByRole('button', { name: '新建规则' }).click();
   dialog = page.getByRole('dialog');
-  await dialog.getByLabel('商户').selectOption({ label: '饿了么（已有规则）' });
-  await dialog.getByLabel('分类').selectOption({ label: '正餐' });
+  await pick(dialog.getByLabel('商户'), '饿了么（已有规则）');
+  await pick(dialog.getByLabel('分类'), '正餐');
   await dialog.getByRole('button', { name: '新建' }).click();
   await expect(dialog.getByRole('alert')).toHaveText('「饿了么」已经有规则（归为「餐饮 / 外卖」），请直接修改那条规则的分类');
   await expect(dialog.getByLabel('商户')).toHaveAttribute('aria-invalid', 'true');
@@ -791,7 +800,7 @@ test('分类与商户：规则标签空状态、新建规则（已有规则时�
   await page.reload();
   await expect(row('盒马')).toContainText(tag('学到的'));
   // 分类下拉收起时写出大类（基线「餐饮 · 外卖」）
-  await expect(row('盒马').getByLabel('「盒马」的分类').locator('option:checked')).toHaveText('餐饮 · 正餐');
+  await expect(row('盒马').getByLabel('「盒马」的分类')).toHaveText('餐饮 · 正餐');
 
   // 按来源筛选，写进地址
   await card.getByRole('radio', { name: '手动' }).click();
@@ -805,7 +814,7 @@ test('分类与商户：规则标签空状态、新建规则（已有规则时�
 
   // 直接改分类：来源变手动；已入账交易的分类不变；之后确认时选别的分类，手动规则不被改掉
   const txBefore = ((await (await page.request.get('/api/transactions?keyword=盒马')).json()).items as { id: string; categoryId: string }[]).find((x) => x.categoryId === catId('正餐'))!;
-  await row('盒马').getByLabel('「盒马」的分类').selectOption({ label: '购物 · 便利店' });
+  await pick(row('盒马').getByLabel('「盒马」的分类'), '购物 · 便利店');
   await expect(page.getByText('已保存：「盒马」以后归为「购物 / 便利店」，已入账交易的分类不变')).toBeVisible();
   await expect(row('盒马')).toContainText(tag('手动'));
   const txAfter = ((await (await page.request.get('/api/transactions?keyword=盒马')).json()).items as { id: string; categoryId: string }[]).find((x) => x.id === txBefore.id)!;
@@ -1078,7 +1087,7 @@ test('交易：编辑弹窗打开期间分类被迁移删除，只改备注保�
   await page.goto('/transactions');
   await page.getByRole('button', { name: /旧表单咖啡/ }).first().click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('分类')).toHaveValue(stale);
+  await expect(dialog.getByLabel('分类')).toHaveText('旧表单分类');
   // 弹窗开着时，别处把这个分类迁到目标后删除（迁移不升交易版本号）
   expect((await page.request.delete(`/api/categories/${stale}?targetId=${target}`)).ok()).toBe(true);
   await dialog.getByLabel('备注').fill('补备注');
@@ -1087,11 +1096,11 @@ test('交易：编辑弹窗打开期间分类被迁移删除，只改备注保�
   await expect(dialog.getByRole('alert').filter({ hasText: '分类已不存在' })).toBeVisible();
   // 原因只在字段旁出现一次，不再弹同一句轻提示；分类框不留已删分类的名字；改分类前保存按钮禁用
   await expect(page.getByText('分类已不存在，请重新选择')).toHaveCount(1);
-  await expect(dialog.locator('#te-c option:checked')).toHaveText('请选择分类');
+  await expect(dialog.locator('#te-c')).toHaveText('请选择分类');
   await expect(dialog.getByRole('button', { name: '保存' })).toBeDisabled();
   const tx = ((await (await page.request.get('/api/transactions')).json()).items as { merchantName: string; categoryId: string; note: string }[]).find((x) => x.merchantName === '旧表单咖啡')!;
   expect(tx).toMatchObject({ categoryId: target, note: '' });
-  await dialog.getByLabel('分类').selectOption(target);
+  await pick(dialog.getByLabel('分类'), '迁移目标分类');
   await expect(dialog.getByRole('button', { name: '保存' })).toBeEnabled();
   await dialog.getByRole('button', { name: '保存' }).click();
   await expect(dialog).toBeHidden();

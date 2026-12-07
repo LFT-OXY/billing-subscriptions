@@ -77,3 +77,34 @@ describe('蓝色操作色用 accent-c / accent-text，不用 Tailwind 的 accent
     expect(hits).toEqual([]);
   });
 });
+
+describe('日期、下拉、复选、单选与悬停提示用组件库，不用浏览器原生控件', () => {
+  // title 是这些组件自己的属性（标题文字），不落到 DOM 上当悬停提示
+  const TITLE_PROP = new Set(['PageHeader', 'CardTitle', 'EmptyState', 'ErrorState', 'ConfirmDialog', 'Frame', 'Tooltip']);
+  // 往回找 title= 所在的 JSX 开标签名；跳过 {…} 里的表达式，遇到开标签外的 > 说明不在标签里
+  function tagOf(src: string, at: number): string | null {
+    let depth = 0;
+    for (let i = at - 1; i >= 0; i--) {
+      const c = src[i];
+      if (c === '}') depth++;
+      else if (c === '{') depth--;
+      else if (depth === 0 && c === '>' && src[i - 1] !== '=') return null;
+      else if (depth === 0 && c === '<') return /^<([A-Za-z][\w.]*)/.exec(src.slice(i))?.[1] ?? null;
+    }
+    return null;
+  }
+  it('src/（组件库 src/components/ui/ 除外）不出现原生 <select、type="date"、type="checkbox"、type="radio" 与 JSX 元素上的 title= 悬停提示', () => {
+    const NATIVE = /<select\b|type=["'](?:date|checkbox|radio)["']/;
+    const hits: string[] = [];
+    for (const f of files(path.join(root, 'src'), /\.tsx$/).filter((f) => !rel(f).startsWith('src/components/ui/'))) {
+      const src = stripComments(readFileSync(f, 'utf8'));
+      const lineAt = (i: number) => src.slice(0, i).split('\n').length;
+      src.split('\n').forEach((l, i) => { if (NATIVE.test(l)) hits.push(`${rel(f)}:${i + 1}  ${l.trim().slice(0, 80)}`); });
+      for (const m of src.matchAll(/\stitle=/g)) {
+        const tag = tagOf(src, m.index);
+        if (tag && !TITLE_PROP.has(tag)) hits.push(`${rel(f)}:${lineAt(m.index)}  <${tag} title=…>`);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+});

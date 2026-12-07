@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Download, FileText } from 'lucide-react';
 import { cn } from 'cn';
+import { Tooltip } from '@/components/ui/tooltip';
 import { buttonVariants } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { t } from '@/lib/i18n';
@@ -24,10 +25,12 @@ export function Attachments({ items, className }: { items: Attachment[]; classNa
         <ul className="flex flex-wrap gap-2">
           {images.map((x) => (
             <li key={x.id}>
-              <button type="button" onClick={() => setOpen(x)} aria-label={a.preview(x.fileName)} title={x.fileName}
+              <Tooltip content={x.fileName}>
+              <button type="button" onClick={() => setOpen(x)} aria-label={a.preview(x.fileName)}
                 className="block size-16 overflow-hidden rounded-ctl border border-sep bg-fill transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-c">
                 <img src={src(x)} alt="" loading="lazy" className="size-full object-cover object-top" />
               </button>
+              </Tooltip>
             </li>
           ))}
         </ul>

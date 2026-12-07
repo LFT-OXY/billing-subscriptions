@@ -6,7 +6,9 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Attachments } from '@/components/Attachments';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
-import { Card, CategoryOptions, ConfirmDialog, EmptyState, ErrorState, Field, Money, PageHeader, Select, SkeletonRows, StatusTag, mdw } from '@/components/common';
+import { Card, categoryItems, ConfirmDialog, EmptyState, ErrorState, Field, Money, PageHeader, SkeletonRows, StatusTag, mdw } from '@/components/common';
+import { Select } from '@/components/ui/select';
+import { DatePicker, DateRangePicker } from '@/components/ui/calendar';
 import { useQuickAdd } from '@/components/QuickAdd';
 import { api, ApiError, type Result } from '@/lib/api';
 import { formatMoney, t, toMajor, toMinor } from '@/lib/i18n';
@@ -39,10 +41,13 @@ export function Transactions() {
   }, [params, limit]);
   const q = useTransactions(qs);
   const filtered = FILTER_KEYS.some((k) => params.get(k));
-  const set = (k: string, v: string) => {
+  const set = (k: string, v: string) => setMany({ [k]: v });
+  const setMany = (kv: Record<string, string>) => {
     const next = new URLSearchParams(params);
-    if (v) next.set(k, v);
-    else next.delete(k);
+    for (const [k, v] of Object.entries(kv)) {
+      if (v) next.set(k, v);
+      else next.delete(k);
+    }
     setParams(next, { replace: true });
     setLimit(PAGE);
   };
@@ -63,29 +68,18 @@ export function Transactions() {
             </div>
           </Field>
           <Field label={x.date}>
-            <div className="flex items-center gap-1.5">
-              <Input type="date" aria-label={x.from} className="num px-2" value={params.get('from') ?? ''} onChange={(e) => set('from', e.target.value)} />
-              <span className="text-text-2">–</span>
-              <Input type="date" aria-label={x.to} className="num px-2" value={params.get('to') ?? ''} onChange={(e) => set('to', e.target.value)} />
-            </div>
+            <DateRangePicker aria-label={x.date} from={params.get('from') ?? ''} to={params.get('to') ?? ''} onChange={(r) => setMany(r)} />
           </Field>
           <Field label={x.account} htmlFor="f-acc">
-            <Select id="f-acc" value={params.get('accountId') ?? ''} onChange={(e) => set('accountId', e.target.value)}>
-              <option value="">{x.allAccounts}</option>
-              {(accounts.data?.items ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </Select>
+            <Select id="f-acc" value={params.get('accountId') ?? ''} onValueChange={(v) => set('accountId', v)}
+              items={[{ value: '', label: x.allAccounts }, ...(accounts.data?.items ?? []).map((a) => ({ value: a.id, label: a.name }))]} />
           </Field>
           <Field label={x.category} htmlFor="f-cat">
-            <Select id="f-cat" value={params.get('categoryId') ?? ''} onChange={(e) => set('categoryId', e.target.value)}>
-              <option value="">{x.allCategories}</option>
-              <CategoryOptions cats={catList} />
-            </Select>
+            <Select id="f-cat" value={params.get('categoryId') ?? ''} onValueChange={(v) => set('categoryId', v)} items={[{ value: '', label: x.allCategories }, ...categoryItems(catList)]} />
           </Field>
           <Field label={x.merchant} htmlFor="f-m">
-            <Select id="f-m" value={params.get('merchantId') ?? ''} onChange={(e) => set('merchantId', e.target.value)}>
-              <option value="">{x.allMerchants}</option>
-              {(merchants.data?.items ?? []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-            </Select>
+            <Select id="f-m" value={params.get('merchantId') ?? ''} onValueChange={(v) => set('merchantId', v)}
+              items={[{ value: '', label: x.allMerchants }, ...(merchants.data?.items ?? []).map((m) => ({ value: m.id, label: m.name }))]} />
           </Field>
           <Field label={x.amount}>
             <div className="flex items-center gap-1.5">
@@ -181,7 +175,7 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
       </dl>
       <Attachments items={files.data?.items ?? []} />
       <div className="grid items-start gap-3 sm:grid-cols-2">
-        <Field label={x.date} error={errors.date} htmlFor="te-date"><Input id="te-date" type="date" className="num" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+        <Field label={x.date} error={errors.date} htmlFor="te-date"><DatePicker id="te-date" value={date} onChange={setDate} /></Field>
         <Field label={`${t.ui.quickAdd.amount}（${tx.currency}）`} error={errors.amount} htmlFor="te-amt"><Input id="te-amt" inputMode="decimal" className="num" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={!!errors.amount} /></Field>
         {crossCurrency && (
           <Field className="sm:col-start-2" label={`${t.ui.quickAdd.toAmount}（${tx.toCurrency}）`} error={errors.toAmount} htmlFor="te-toamt">
@@ -193,10 +187,8 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
         <div className="grid items-start gap-3 sm:grid-cols-2">
           <Field label={x.merchant} htmlFor="te-m"><Input id="te-m" value={merchant} onChange={(e) => setMerchant(e.target.value)} /></Field>
           <Field label={x.category} error={errors.categoryId} htmlFor="te-c">
-            <Select id="te-c" value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!errors.categoryId}>
-              <option value="">{t.uncategorized}</option>
-              <CategoryOptions cats={catList} selected={categoryId} />
-            </Select>
+            <Select id="te-c" value={categoryId} onValueChange={(v) => { setCategoryId(v); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!errors.categoryId}
+              items={[{ value: '', label: t.uncategorized }, ...categoryItems(catList, { selected: categoryId })]} />
           </Field>
         </div>
       )}

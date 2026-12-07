@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { CategoryOptions, Field, Select } from '@/components/common';
+import { categoryItems, Field } from '@/components/common';
+import { Select } from '@/components/ui/select';
+import { DatePicker } from '@/components/ui/calendar';
 import { api, ApiError, type Result } from '@/lib/api';
 import { CURRENCIES, CURRENCY_CODES, t, toMajor, toMinor, type Currency } from '@/lib/i18n';
 import { useAccounts, useCategories, useLedgerAction, useMe } from '@/lib/queries';
@@ -81,9 +83,7 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
           <Input id="sf-amount" inputMode="decimal" className="num" placeholder={CURRENCIES[currency].digits ? '0.00' : '0'} value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={!!err('amount')} />
         </Field>
         <Field label={f.currency} error={err('currency')} htmlFor="sf-cur">
-          <Select id="sf-cur" value={currency} onChange={(e) => setCurrency(e.target.value as Currency)}>
-            {CURRENCY_CODES.map((c) => <option key={c} value={c}>{c} {t.currency[c]}</option>)}
-          </Select>
+          <Select id="sf-cur" value={currency} onValueChange={(v) => setCurrency(v as Currency)} items={CURRENCY_CODES.map((c) => ({ value: c, label: `${c} ${t.currency[c]}` }))} />
         </Field>
       </div>
       <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-[100px_1fr_1.4fr]">
@@ -91,30 +91,24 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
           <Input id="sf-every" inputMode="numeric" className="num" value={every} onChange={(e) => setEvery(e.target.value)} aria-invalid={!!err('cycleEvery')} />
         </Field>
         <Field label={f.unit} htmlFor="sf-unit">
-          <Select id="sf-unit" value={unit} onChange={(e) => setUnit(e.target.value as Unit)}>
-            {(['day', 'week', 'month', 'year'] as const).map((u) => <option key={u} value={u}>{t.cycleUnit[u]}</option>)}
-          </Select>
+          <Select id="sf-unit" value={unit} onValueChange={(v) => setUnit(v as Unit)} items={(['day', 'week', 'month', 'year'] as const).map((u) => ({ value: u, label: t.cycleUnit[u] }))} />
         </Field>
         <Field label={f.start} required error={err('startDate')} className="col-span-2 sm:col-span-1" htmlFor="sf-start">
-          <Input id="sf-start" type="date" className="num" value={startDate} onChange={(e) => setStartDate(e.target.value)} aria-invalid={!!err('startDate')} />
+          <DatePicker id="sf-start" value={startDate} onChange={setStartDate} invalid={!!err('startDate')} />
         </Field>
       </div>
       <div className="grid items-start gap-3 sm:grid-cols-2">
         <Field label={f.account} required error={err('accountId')} htmlFor="sf-acc">
-          <Select id="sf-acc" value={accountId} onChange={(e) => setAccountId(e.target.value)} invalid={!!err('accountId')}>
-            {accs.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-          </Select>
+          <Select id="sf-acc" value={accountId} onValueChange={setAccountId} invalid={!!err('accountId')} items={accs.map((a) => ({ value: a.id, label: a.name }))} />
         </Field>
         <Field label={f.category} error={err('categoryId')} htmlFor="sf-cat">
-          <Select id="sf-cat" value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!err('categoryId')}>
-            <option value="">{f.noCategory}</option>
-            <CategoryOptions cats={expenseCats} selected={categoryId} />
-          </Select>
+          <Select id="sf-cat" value={categoryId} onValueChange={(v) => { setCategoryId(v); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!err('categoryId')}
+            items={[{ value: '', label: f.noCategory }, ...categoryItems(expenseCats, { selected: categoryId })]} />
         </Field>
       </div>
       <div className="grid items-start gap-3 sm:grid-cols-2">
         <Field label={f.trialEnd} error={err('trialEnd')} hint={f.trialHint} htmlFor="sf-trial">
-          <Input id="sf-trial" type="date" className="num" value={trialEnd} onChange={(e) => setTrialEnd(e.target.value)} />
+          <DatePicker id="sf-trial" value={trialEnd} onChange={setTrialEnd} clearable />
         </Field>
         <Field label={f.trialAmount} error={err('trialAmount')} htmlFor="sf-tamt">
           <Input id="sf-tamt" inputMode="decimal" className="num" placeholder="0" disabled={!trialEnd} value={trialAmount} onChange={(e) => setTrialAmount(e.target.value)} />

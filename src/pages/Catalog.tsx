@@ -6,7 +6,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Card, CardTitle, CategoryOptions, ConfirmDialog, EmptyState, ErrorState, Field, PageHeader, Segmented, Select, SkeletonRows, StatusTag } from '@/components/common';
+import { Card, CardTitle, categoryItems, ConfirmDialog, EmptyState, ErrorState, Field, PageHeader, Segmented, SkeletonRows, StatusTag } from '@/components/common';
+import { Select } from '@/components/ui/select';
+import { Checkbox } from '@/components/ui/checkbox';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { Tooltip } from '@/components/ui/tooltip';
 import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { useCategories, useLedgerAction, useMe, useMergePreview, useMerchants, useMerges, useRules, useSplitPreview } from '@/lib/queries';
@@ -87,7 +91,8 @@ function Categories({ kind, onKind }: { kind: Kind; onKind: (k: Kind) => void })
     },
   });
   const handle = (c: Category) => (
-    <span draggable aria-label={ct.drag(c.name)} title={ct.drag(c.name)} className="grid h-6 w-3.5 shrink-0 cursor-grab place-items-center text-text-2 active:cursor-grabbing"
+    <Tooltip content={ct.drag(c.name)}>
+    <span draggable aria-label={ct.drag(c.name)} className="grid h-6 w-3.5 shrink-0 cursor-grab place-items-center text-text-2 active:cursor-grabbing"
       onDragStart={(e) => {
         setDragging(c);
         e.dataTransfer.effectAllowed = 'move';
@@ -97,6 +102,7 @@ function Categories({ kind, onKind }: { kind: Kind; onKind: (k: Kind) => void })
       onDragEnd={() => setDragging(null)}>
       <GripVertical className="size-3.5" aria-hidden />
     </span>
+    </Tooltip>
   );
   const editor = (e: Editing) => (
     <form className="flex min-w-0 flex-1 items-center gap-2" onSubmit={(ev) => { ev.preventDefault(); save.mutate(e); }}>
@@ -202,10 +208,8 @@ function MoveDialog({ cat, tops, onClose }: { cat: Category | null; tops: Catego
       <DialogContent>
         <DialogHeader><DialogTitle className="pr-10">{ct.moveTitle(cat?.name ?? '')}</DialogTitle></DialogHeader>
         <Field label={ct.moveField} htmlFor="cat-move-to">
-          <Select id="cat-move-to" value={to} onChange={(e) => setTo(e.target.value)}>
-            <option value="" disabled>{ct.movePick}</option>
-            {tops.filter((p) => p.id !== cat?.parentId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </Select>
+          <Select id="cat-move-to" value={to} onValueChange={setTo}
+            items={[{ value: '', label: ct.movePick, disabled: true }, ...tops.filter((p) => p.id !== cat?.parentId).map((p) => ({ value: p.id, label: p.name }))]} />
         </Field>
         <DialogFooter>
           <Button variant="secondary" onClick={onClose}>{t.ui.common.cancel}</Button>
@@ -229,10 +233,7 @@ function MigrateDialog({ pending, cats, busy, onClose, onConfirm }: { pending: P
           {pending?.usage && <DialogDescription className="num">{ct.migrateBody(pending.usage)}</DialogDescription>}
         </DialogHeader>
         <Field label={ct.migrateTo} htmlFor="cat-migrate-to">
-          <Select id="cat-migrate-to" value={to} onChange={(e) => setTo(e.target.value)}>
-            <option value="" disabled>{ct.migratePick}</option>
-            <CategoryOptions cats={targets} />
-          </Select>
+          <Select id="cat-migrate-to" value={to} onValueChange={setTo} items={[{ value: '', label: ct.migratePick, disabled: true }, ...categoryItems(targets)]} />
         </Field>
         <DialogFooter>
           <Button variant="secondary" onClick={close}>{t.ui.common.cancel}</Button>
@@ -299,7 +300,10 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
             <input type="search" value={q} onChange={(e) => onQ(e.target.value)} placeholder={mt.search} aria-label={mt.search}
               className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-text-2" />
           </label>
-          <Button disabled={pickedItems.length < 2} title={pickedItems.length < 2 ? mt.mergeHint : undefined} onClick={() => setMerging(true)} className="max-sm:px-3"><GitMerge aria-hidden />{mt.merge(pickedItems.length)}</Button>
+          <Tooltip content={pickedItems.length < 2 ? mt.mergeHint : undefined}>
+            {/* 禁用的按钮收不到指针事件，悬停提示挂在外层 */}
+            <span className="inline-flex"><Button disabled={pickedItems.length < 2} onClick={() => setMerging(true)} className="max-sm:px-3"><GitMerge aria-hidden />{mt.merge(pickedItems.length)}</Button></span>
+          </Tooltip>
         </div>
         <p className="num mb-2 text-[13px] text-text-2">
           {[mt.total(all.length), q.trim() && mt.found(shown.length), pickedItems.length > 0 && mt.picked(pickedItems.length)].filter(Boolean).join(' · ')}
@@ -317,7 +321,7 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
                 <li key={m.id} data-merchant={m.name} className={cn('flex items-start gap-3 rounded-inner px-2 py-3', on ? 'bg-accent-c/8 dark:bg-accent-c/5' : 'border-b border-sep last:border-b-0')}>
                   {/* 手机上勾选框外包 44px 点击区，负外边距让勾选框仍在原位 */}
                   <label className="mt-1 grid shrink-0 cursor-pointer place-items-center max-md:-mx-3.5 max-md:-mt-2.5 max-md:-mb-3.5 max-md:size-11">
-                    <input type="checkbox" checked={on} onChange={() => toggle(m.id)} aria-label={mt.pick(m.name)} className="size-4 accent-[var(--accent-c)]" />
+                    <Checkbox checked={on} onCheckedChange={() => toggle(m.id)} aria-label={mt.pick(m.name)} />
                   </label>
                   <div className="min-w-0 flex-1">
                     {renaming?.id === m.id ? inline(`rename-${m.id}`, renaming.name, renaming.error, mt.newName, mt.newName, rename.isPending, (name) => setRenaming({ id: m.id, name }), () => submitRename(renaming), () => setRenaming(null)) : (
@@ -331,12 +335,14 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
                       {m.aliases.map((a) => (
                         <li key={a.id} className="inline-flex max-w-full items-center rounded-full bg-fill py-0.5 pr-0.5 pl-2 text-[13px]">
                           <span className="min-w-0 break-all">{a.alias}</span>
-                          <button type="button" aria-label={mt.removeAlias(a.alias)} title={mt.removeAlias(a.alias)} disabled={removeAlias.isPending}
+                          <Tooltip content={mt.removeAlias(a.alias)}>
+                          <button type="button" aria-label={mt.removeAlias(a.alias)} disabled={removeAlias.isPending}
                             onClick={() => removeAlias.mutate({ id: m.id, aliasId: a.id })}
                             // 手机上用伪元素把点击区补到 44px（左伸进别名文字、右不越过胶囊间距），胶囊大小不变
                             className="relative ml-0.5 grid size-5 shrink-0 place-items-center rounded-full text-text-2 outline-none hover:bg-sep hover:text-text focus-visible:ring-3 focus-visible:ring-ring/50 max-md:after:absolute max-md:after:-inset-y-3 max-md:after:-right-1.5 max-md:after:-left-[18px] max-md:after:content-['']">
                             <X className="size-3" aria-hidden />
                           </button>
+                          </Tooltip>
                         </li>
                       ))}
                       {aliasing?.id !== m.id && (
@@ -360,7 +366,9 @@ function Merchants({ q, onQ }: { q: string; onQ: (q: string) => void }) {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onClick={() => setRenaming({ id: m.id, name: m.name })}><Pencil aria-hidden />{mt.rename}</DropdownMenuItem>
-                      <DropdownMenuItem disabled={!m.aliases.length} title={m.aliases.length ? undefined : mt.splitNoAlias} onClick={() => setSplitting(m)}><Split aria-hidden />{mt.split}</DropdownMenuItem>
+                      <Tooltip content={m.aliases.length ? undefined : mt.splitNoAlias} side="left">
+                        <div><DropdownMenuItem disabled={!m.aliases.length} onClick={() => setSplitting(m)}><Split aria-hidden />{mt.split}</DropdownMenuItem></div>
+                      </Tooltip>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem variant="destructive" onClick={() => askDelete(m)}><Trash2 aria-hidden />{mt.del}</DropdownMenuItem>
                     </DropdownMenuContent>
@@ -397,9 +405,10 @@ function MergeDialog({ open, items, onClose, onDone }: { open: boolean; items: M
         </DialogHeader>
         <fieldset className="grid gap-2">
           <legend className="mb-1.5 text-[14px] font-medium">{mt.keep}</legend>
+          <RadioGroup aria-label={mt.keep} value={keepId} onValueChange={(v) => setKeepId(v as string)}>
           {items.map((m) => (
             <label key={m.id} className={cn('flex cursor-pointer items-center gap-3 rounded-inner border px-3 py-2.5 focus-within:ring-3 focus-within:ring-ring/50', keepId === m.id ? 'border-accent-c bg-accent-c/8' : 'border-sep')}>
-              <input type="radio" name="merge-keep" checked={keepId === m.id} onChange={() => setKeepId(m.id)} className="size-4 shrink-0 accent-[var(--accent-c)]" />
+              <RadioGroupItem value={m.id} />
               <span className="min-w-0 flex-1">
                 <span className="font-semibold break-words">{m.name}</span>
                 {/* 弹窗玻璃底上 13px 的次要色对比不足 4.5:1，这里加深一档 */}
@@ -407,6 +416,7 @@ function MergeDialog({ open, items, onClose, onDone }: { open: boolean; items: M
               </span>
             </label>
           ))}
+          </RadioGroup>
         </fieldset>
         <div className="min-h-[7.5rem] rounded-inner bg-inset p-3 text-[14px]" aria-live="polite">
           <p className="mb-1.5 font-medium">{mt.after}</p>
@@ -456,16 +466,14 @@ function SplitDialog({ m, onClose }: { m: Merchant | null; onClose: () => void }
             <DialogDescription>{mt.splitLead}</DialogDescription>
           </DialogHeader>
           <Field label={mt.splitAlias} htmlFor="split-alias">
-            <Select id="split-alias" value={aliasId} onChange={(e) => { setAliasId(e.target.value); setError(undefined); }}>
-              {m?.aliases.map((a) => <option key={a.id} value={a.id}>{a.alias}</option>)}
-            </Select>
+            <Select id="split-alias" value={aliasId} onValueChange={(v) => { setAliasId(v); setError(undefined); }} items={(m?.aliases ?? []).map((a) => ({ value: a.id, label: a.alias }))} />
           </Field>
           <Field label={mt.splitName} htmlFor="split-name" error={error}>
             <Input id="split-name" value={value} onChange={(e) => { setName(e.target.value); setError(undefined); }}
               aria-invalid={!!error || undefined} />
           </Field>
           <label className="flex cursor-pointer items-start gap-2.5 text-[15px]">
-            <input type="checkbox" checked={move} onChange={(e) => setMove(e.target.checked)} className="mt-1 size-4 shrink-0 accent-[var(--accent-c)]" />
+            <Checkbox checked={move} onCheckedChange={setMove} className="mt-0.5" />
             <span className="min-w-0">
               <span className="num" aria-live="polite">{preview.isSuccess ? mt.splitMove(preview.data.txCount, preview.data.draftCount) : preview.isError ? mt.splitMoveUnknown : mt.splitMovePending}</span>
               {/* 弹窗玻璃底上 13px 的次要色对比不足 4.5:1，与合并弹窗一样加深一档 */}
@@ -557,13 +565,13 @@ function Rules({ source, onSource }: { source: Source; onSource: (v: Source) => 
                 <li key={r.id} data-rule={r.merchantName} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-2 py-3 md:grid-cols-[minmax(0,12rem)_minmax(0,18rem)_minmax(0,1fr)_auto] md:gap-x-3">
                   <span className="min-w-0 text-[16px] font-semibold break-words">{r.merchantName}</span>
                   <Select aria-label={rt.categoryOf(r.merchantName)} value={r.categoryId} disabled={update.isPending} className="max-md:order-last max-md:col-span-3"
-                    onChange={(e) => update.mutate({ id: r.id, categoryId: e.target.value })}>
-                    <CategoryOptions cats={cats} withParent />
-                  </Select>
+                    onValueChange={(v) => update.mutate({ id: r.id, categoryId: v })} items={categoryItems(cats, { withParent: true })} />
                   <StatusTag tone={r.source === 'learned' ? 'accent' : 'neutral'} label={rt.tag(r.source, rt.date(r.learnedOn, r.learnedOn.slice(0, 4) === year))} className="justify-self-end" />
-                  <Button variant="destructive" size="icon-sm" aria-label={rt.del(r.merchantName)} title={rt.del(r.merchantName)} className="bg-transparent max-md:-my-2.5 max-md:-mr-2 max-md:size-11" onClick={() => setDeleting(r)}>
-                    <Trash2 aria-hidden />
-                  </Button>
+                  <Tooltip content={rt.del(r.merchantName)}>
+                    <Button variant="destructive" size="icon-sm" aria-label={rt.del(r.merchantName)} className="bg-transparent max-md:-my-2.5 max-md:-mr-2 max-md:size-11" onClick={() => setDeleting(r)}>
+                      <Trash2 aria-hidden />
+                    </Button>
+                  </Tooltip>
                 </li>
               ))}
             </ul>
@@ -596,16 +604,12 @@ function AddRuleDialog({ open, cats, rules, onClose }: { open: boolean; cats: Ca
             <DialogDescription>{rt.addLead}</DialogDescription>
           </DialogHeader>
           <Field label={rt.merchant} htmlFor="rule-merchant" error={errors.merchantId}>
-            <Select id="rule-merchant" value={merchantId} invalid={!!errors.merchantId} onChange={(e) => { setMerchantId(e.target.value); setErrors({}); }}>
-              <option value="" disabled>{rt.merchantPick}</option>
-              {merchants.map((m) => <option key={m.id} value={m.id}>{has.has(m.id) ? rt.hasRule(m.name) : m.name}</option>)}
-            </Select>
+            <Select id="rule-merchant" value={merchantId} invalid={!!errors.merchantId} onValueChange={(v) => { setMerchantId(v); setErrors({}); }}
+              items={[{ value: '', label: rt.merchantPick, disabled: true }, ...merchants.map((m) => ({ value: m.id, label: has.has(m.id) ? rt.hasRule(m.name) : m.name }))]} />
           </Field>
           <Field label={rt.category} htmlFor="rule-category" error={errors.categoryId}>
-            <Select id="rule-category" value={categoryId} invalid={!!errors.categoryId} onChange={(e) => { setCategoryId(e.target.value); setErrors({}); }}>
-              <option value="" disabled>{rt.categoryPick}</option>
-              <CategoryOptions cats={cats} />
-            </Select>
+            <Select id="rule-category" value={categoryId} invalid={!!errors.categoryId} onValueChange={(v) => { setCategoryId(v); setErrors({}); }}
+              items={[{ value: '', label: rt.categoryPick, disabled: true }, ...categoryItems(cats)]} />
           </Field>
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={onClose}>{t.ui.common.cancel}</Button>

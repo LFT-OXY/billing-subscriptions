@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { ChevronRight, Plus, Repeat } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Card, EmptyState, ErrorState, Money, PageHeader, PeriodTag, SkeletonRows, StatusTag, SubIcon, mdw } from '@/components/common';
 import { SubscriptionFormDialog } from '@/pages/SubscriptionForm';
 import { formatMoney, t } from '@/lib/i18n';
@@ -44,7 +45,7 @@ export function Subscriptions() {
             </section>
           ))}
           <label className="flex items-center gap-2 px-1 text-[15px] text-text-2">
-            <input type="checkbox" className="size-4 accent-[var(--accent-c)]" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} />{s.showCancelled}
+            <Checkbox checked={showCancelled} onCheckedChange={setShowCancelled} />{s.showCancelled}
           </label>
         </>
       )}

@@ -11,9 +11,27 @@
 | 占比、排行类横向条形（统计页月度明细、分类占比） | `RankBars`（`src/components/RankBars.tsx`）；行结构特殊、不能套 RankBars 的排行（订阅成本：图标 + 两行文字 + 勾选框，名称不截断）只复用单根条 `RankBar` 与 `rankBarWidths` 比例尺，不自己写条形 class。RankBars：单一系列只用 `bg-chart-expense`，子项 55% 透明度；金额列用 `Money`；非零值的条最短 `min-w-5`（20px，12px 在手机上看着像圆点，工单 02 审查），零值不画条；名称默认 15px 中粗，明细类密排用 `labelSize="sm"`（14px 常规，照统计页基线）；不显示百分比时窄屏名称、条、金额保持同一行；百分比大于 0 不到 0.1% 写「<0.1%」；有子项的行展开后可用 `allLink` 给「查看全部」链接（统计页跳整个大类），交易页无法单独筛选的行（「未分类」「（未细分）」）不做成链接 |
 | 订阅图标 | `SubIcon`（接近品牌的底色 + 首字，不用 logo；`layoutId` 用于钱包卡片 → 详情的共享元素） |
 | 取数区域的四种状态 | `SkeletonRows`（加载）、`EmptyState`（一句说明 + 一个操作）、`ErrorState`（原因 + 重试，始终传 `error` 显示原因）、正常。一个卡片里有几个各自取数的小区块时，每个区块各管自己的四种状态，不要把兄弟区块包在某一个请求的 `q.data &&` 里——一个请求失败不能连带挡住不依赖它的区块（工单 16，设置页汇率：`src/pages/Settings.tsx:179`、`:234`，e2e `e2e/flows.spec.ts` 拦截 `/api/fx` 与 `/api/fx/month` 的两条用例）。同一页可能出现多个 `ErrorState` 时传 `title` 写明是哪一块失败、`retryLabel` 给重试按钮读屏名，弹窗里可传 `className="py-5"` 收紧留白（`src/components/common.tsx:100`）。提交依赖某个预览/计数请求时（如拆出别名勾选迁移），该请求成功前主按钮禁用、回车同一判断，失败提示只在用户选了依赖它的选项时显示，句中的数字按加载中 / 失败 / 成功三态给不同文案，不留「…」（工单 17，`src/pages/Catalog.tsx:447`、`:470`，e2e `e2e/flows.spec.ts:669`） |
-| 表单字段 | `Field`（label、必填标记、`error` 显示在字段下方、`hint`），下拉用 `Select`（原生下拉，手机走系统选择器） |
+| 表单字段 | `Field`（label、必填标记、`error` 显示在字段下方、`hint`）；控件见下一节「控件必须用组件库」 |
 | 危险操作二次确认 | `ConfirmDialog`（删除、退订、撤销导入、删除无引用分类、删除手动汇率）；删除在用分类用带「迁到」下拉与计数的迁移弹窗（`src/pages/Catalog.tsx`），确认按钮 `variant="destructive"` |
 | 分段切换 | `Segmented` |
+| 筛选里的单选或少量多选 | `ToggleChips`（`src/components/filters.tsx`，`multiple` 时多选） |
+| 已选条件 | `FilterTags` / `FilterTag`（可删标签 + 末尾「全部清除」） |
+| 选项可能很多的来源（账户） | `SourcePicker`（收起为摘要行；展开按类型分组、可多选、卡号后四位、超过 6 项出搜索、限高 288px） |
+
+## Convention: 控件必须用组件库
+
+日期、下拉、复选、单选和悬停提示不用浏览器原生控件，一律用 `src/components/ui/` 里的组件（弹层是毛玻璃面板，浅色、深色、减少动效都跟着设计令牌走）：
+
+| 要做的 | 用 | 不用 |
+|---|---|---|
+| 下拉选择 | `Select`（`ui/select.tsx`）：`items` 传 `{ value, label, disabled? }` 或分组 `{ label, options }`，值一律是字符串，`''` 也是正常选项；分类下拉的选项用 `categoryItems(cats, { withParent, selected, placeholder })`（`common.tsx`），选中值已不在列表里时给禁用占位 | `<select>` / `<option>` |
+| 日期 | `DatePicker`（`ui/calendar.tsx`）：可直接输入 `YYYY-MM-DD`，也可点右侧日历按钮（读屏名「打开日历」）从弹层挑；输到合法日期或清空才回调；选填的加 `clearable` | `type="date"` |
+| 日期范围 | `DateRangePicker`（同上）：一个按钮显示「开始 – 结束」，弹层里一张月历点两下 | 两个 `type="date"` |
+| 复选 | `Checkbox`（`ui/checkbox.tsx`），外包 `<label>` 带文字；手机 44px 点击区照旧由外层 label 负责 | `type="checkbox"` |
+| 单选 | `RadioGroup` + `RadioGroupItem`（`ui/radio-group.tsx`）；按钮形的单选仍用 `Segmented` / `ToggleChips` | `type="radio"` |
+| 悬停提示 | `Tooltip`（`ui/tooltip.tsx`）：`content` 为空时只渲染子元素；禁用的按钮收不到指针事件，外面先包一层 `<span>` | DOM 元素上的 `title=` |
+
+隐藏的原生文件选择框（`type="file" className="sr-only"`）保留。月历用 react-day-picker，不开 `captionLayout="dropdown"`（它会渲染原生下拉）。e2e 里下拉用 `pick(trigger, 选项名)`（`e2e/flows.spec.ts` 顶部），不再用 `selectOption`。由 `tests/conventions.test.ts`「日期、下拉、复选、单选与悬停提示用组件库」检查：`src/`（`src/components/ui/` 除外）出现 `<select`、`type="date"`、`type="checkbox"`、`type="radio"`，或 JSX 元素上的 `title=`（`PageHeader`、`ConfirmDialog` 这类把 `title` 当自己属性的组件除外，名单在测试里），会列出文件与行号。
 
 ## Convention: 表单错误显示在字段旁
 

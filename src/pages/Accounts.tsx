@@ -5,7 +5,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
-import { Card, EmptyState, ErrorState, Field, Money, PageHeader, Select, SkeletonRows, StatusTag } from '@/components/common';
+import { Card, EmptyState, ErrorState, Field, Money, PageHeader, SkeletonRows, StatusTag } from '@/components/common';
+import { Select } from '@/components/ui/select';
+import { DatePicker } from '@/components/ui/calendar';
 import { api, ApiError, type Result } from '@/lib/api';
 import { CURRENCIES, CURRENCY_CODES, formatMoney, t, toMajor, toMinor, type Currency } from '@/lib/i18n';
 import { useAccounts, useLedgerAction, useMe } from '@/lib/queries';
@@ -127,21 +129,17 @@ export function AccountForm({ edit, onDone, onCancel, inline }: { edit?: Account
       <Field label={a.name} required error={errors.name} htmlFor="af-name"><Input id="af-name" autoFocus placeholder={a.namePh} value={name} onChange={(e) => setName(e.target.value)} aria-invalid={!!errors.name} /></Field>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={a.type} htmlFor="af-type">
-          <Select id="af-type" value={type} onChange={(e) => setType(e.target.value as Account['type'])}>
-            {(['credit', 'credit_line', 'debit', 'platform', 'cash'] as const).map((k) => <option key={k} value={k}>{t.accountType[k]}</option>)}
-          </Select>
+          <Select id="af-type" value={type} onValueChange={(v) => setType(v as Account['type'])} items={(['credit', 'credit_line', 'debit', 'platform', 'cash'] as const).map((k) => ({ value: k, label: t.accountType[k] }))} />
         </Field>
         <Field label={a.currency} htmlFor="af-cur">
-          <Select id="af-cur" value={currency} onChange={(e) => setCurrency(e.target.value as Currency)} disabled={!!edit}>
-            {CURRENCY_CODES.map((c) => <option key={c} value={c}>{c} {t.currency[c]}</option>)}
-          </Select>
+          <Select id="af-cur" value={currency} onValueChange={(v) => setCurrency(v as Currency)} disabled={!!edit} items={CURRENCY_CODES.map((c) => ({ value: c, label: `${c} ${t.currency[c]}` }))} />
         </Field>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={`${a.opening}（${CURRENCIES[currency].symbol}）`} hint={credit ? a.openingHint : undefined} error={errors.openingBalance} htmlFor="af-open">
           <Input id="af-open" inputMode="decimal" className="num" value={opening} onChange={(e) => setOpening(e.target.value)} />
         </Field>
-        <Field label={a.openingDate} error={errors.openingDate} htmlFor="af-od"><Input id="af-od" type="date" className="num" value={openingDate} onChange={(e) => setOpeningDate(e.target.value)} /></Field>
+        <Field label={a.openingDate} error={errors.openingDate} htmlFor="af-od"><DatePicker id="af-od" value={openingDate} onChange={setOpeningDate} /></Field>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {credit && <Field label={a.repaymentDay} error={errors.repaymentDay} htmlFor="af-rd"><Input id="af-rd" inputMode="numeric" className="num" placeholder="1–28" value={repaymentDay} onChange={(e) => setRepaymentDay(e.target.value)} aria-invalid={!!errors.repaymentDay} /></Field>}

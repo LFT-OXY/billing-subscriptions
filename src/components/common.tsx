@@ -8,6 +8,7 @@ import { motion } from 'motion/react';
 import { EASE_OUT, useRolling } from '@/lib/motion';
 import { weekdayIndex } from '@shared/dates.ts';
 import type { Category, PeriodView, Tone } from '@/lib/types';
+import type { SelectItems } from '@/components/ui/select';
 
 export function PageHeader({ title, subtitle, actions, back }: { title: string; subtitle?: ReactNode; actions?: ReactNode; back?: ReactNode }) {
   return (
@@ -141,23 +142,14 @@ export function Field({ label, error, children, required, hint, className, htmlF
  * 分类下拉的选项：一级分类作分组标题，组内先列一级自身，再列它的二级；withParent 时二级写成「父类 · 子类」，下拉收起时也看得出大类。
  * selected 不在列表里（分类已被删除或迁移、收支类型对不上）时，显示「请选择分类」占位，不留旧名字
  */
-export function CategoryOptions({ cats, withParent = false, selected, placeholder = t.ui.common.pickCategory }: { cats: Category[]; withParent?: boolean; selected?: string; placeholder?: string }) {
-  return (
-    <>
-      {selected && cats.length > 0 && !cats.some((c) => c.id === selected) && <option value={selected} disabled>{placeholder}</option>}
-      {cats.filter((c) => !c.parentId).map((p) => (
-        <optgroup key={p.id} label={p.name}>
-          <option value={p.id}>{p.name}</option>
-          {cats.filter((c) => c.parentId === p.id).map((c) => <option key={c.id} value={c.id}>{withParent ? `${p.name} · ${c.name}` : c.name}</option>)}
-        </optgroup>
-      ))}
-    </>
-  );
-}
-export function Select({ className, invalid, ...props }: React.ComponentProps<'select'> & { invalid?: boolean }) {
-  return (
-    <select aria-invalid={invalid || undefined} className={cn('h-11 w-full min-w-0 rounded-ctl border border-input bg-card px-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 aria-invalid:border-warn', className)} {...props} />
-  );
+export function categoryItems(cats: Category[], { withParent = false, selected, placeholder = t.ui.common.pickCategory }: { withParent?: boolean; selected?: string; placeholder?: string } = {}): SelectItems {
+  return [
+    ...(selected && cats.length > 0 && !cats.some((c) => c.id === selected) ? [{ value: selected, label: placeholder, disabled: true }] : []),
+    ...cats.filter((c) => !c.parentId).map((p) => ({
+      label: p.name,
+      options: [{ value: p.id, label: p.name }, ...cats.filter((c) => c.parentId === p.id).map((c) => ({ value: c.id, label: withParent ? `${p.name} · ${c.name}` : c.name }))],
+    })),
+  ];
 }
 export function Segmented<T extends string>({ value, options, onChange, label, className }: { value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; label: string; className?: string }) {
   return (

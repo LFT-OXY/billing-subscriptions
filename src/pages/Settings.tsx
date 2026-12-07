@@ -6,7 +6,11 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Card, CardTitle, ConfirmDialog, EmptyState, ErrorState, Field, PageHeader, Segmented, Select, SkeletonRows, StatusTag, dateTime } from '@/components/common';
+import { Card, CardTitle, ConfirmDialog, EmptyState, ErrorState, Field, PageHeader, Segmented, SkeletonRows, StatusTag, dateTime } from '@/components/common';
+import { Select } from '@/components/ui/select';
+import { Checkbox } from '@/components/ui/checkbox';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { DatePicker } from '@/components/ui/calendar';
 import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
@@ -82,7 +86,7 @@ function Personal({ me }: { me: Me }) {
       </Row>
       <Row label={st.reduceMotion} hint={st.reduceMotionHint}><Switch checked={s.reduceMotion} onCheckedChange={(v) => save.mutate({ reduceMotion: v })} aria-label={st.reduceMotion} /></Row>
       <Row label={st.timezone} hint={st.timezoneHint}>
-        <Select aria-label={st.timezone} className="h-10 w-auto" value={s.timezone} onChange={(e) => save.mutate({ timezone: e.target.value })}>{zones.map((z) => <option key={z} value={z}>{z}</option>)}</Select>
+        <Select aria-label={st.timezone} className="h-10 w-auto" value={s.timezone} onValueChange={(v) => save.mutate({ timezone: v })} items={zones.map((z) => ({ value: z, label: z }))} />
       </Row>
     </Card>
   );
@@ -229,7 +233,7 @@ function FxMonth({ currency, today }: { currency: FxCur; today: string }) {
       {manual.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-inner bg-inset px-3 py-2">
           <label className="flex min-h-11 items-center gap-2 text-[14px]">
-            <input type="checkbox" className="size-4 accent-[var(--accent-c)]" checked={sel.length === manual.length} onChange={(e) => setPicked(e.target.checked ? manual : [])} />
+            <Checkbox checked={sel.length === manual.length} onCheckedChange={(on) => setPicked(on ? manual : [])} />
             {sel.length ? st.fxSelected(sel.length) : st.fxSelectAll}
           </label>
           <Button size="sm" variant="destructive" disabled={!sel.length} onClick={() => setConfirm(true)}><Trash2 aria-hidden />{st.fxDeleteSelected}</Button>
@@ -243,7 +247,7 @@ function FxMonth({ currency, today }: { currency: FxCur; today: string }) {
               <li key={d.date} data-fx-day={d.date} className="flex min-h-11 items-center gap-2 border-t border-sep text-[14px] first:border-t-0">
                 {/* 勾选框外包 44px 点击区 */}
                 <label className="-ml-2 flex size-11 shrink-0 items-center justify-center">
-                  {d.source === 'manual' && <input type="checkbox" className="size-4 accent-[var(--accent-c)]" aria-label={st.fxSelect(d.date)} checked={sel.includes(d.date)} onChange={() => setPicked(sel.includes(d.date) ? sel.filter((x) => x !== d.date) : [...sel, d.date])} />}
+                  {d.source === 'manual' && <Checkbox aria-label={st.fxSelect(d.date)} checked={sel.includes(d.date)} onCheckedChange={() => setPicked(sel.includes(d.date) ? sel.filter((x) => x !== d.date) : [...sel, d.date])} />}
                 </label>
                 <span className="num w-[4.5rem] shrink-0">{t.date.md(d.date)}</span>
                 <span className="num min-w-0 flex-1 truncate">
@@ -312,8 +316,8 @@ function FxBatch({ currency }: { currency: FxCur }) {
       </div>
       {mode === 'range' ? (
         <form className="grid grid-cols-2 items-start gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]" onSubmit={(e) => { e.preventDefault(); reset(); fill.mutate(undefined, { onError: onError(['from', 'to', 'rate']) }); }}>
-          <Field label={st.fxRangeFrom} error={err.from} htmlFor="fx-from"><Input id="fx-from" type="date" className="num px-2" aria-invalid={!!err.from || undefined} value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value, to: range.to || e.target.value })} /></Field>
-          <Field label={st.fxRangeTo} error={err.to} htmlFor="fx-to"><Input id="fx-to" type="date" className="num px-2" aria-invalid={!!err.to || undefined} value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></Field>
+          <Field label={st.fxRangeFrom} error={err.from} htmlFor="fx-from"><DatePicker id="fx-from" invalid={!!err.from} value={range.from} onChange={(v) => setRange({ ...range, from: v, to: range.to || v })} /></Field>
+          <Field label={st.fxRangeTo} error={err.to} htmlFor="fx-to"><DatePicker id="fx-to" invalid={!!err.to} value={range.to} onChange={(v) => setRange({ ...range, to: v })} /></Field>
           <Field label={st.fxRateOf(currency)} error={err.rate} htmlFor="fx-rate" className="col-span-2 sm:col-span-1"><Input id="fx-rate" inputMode="decimal" className="num" aria-invalid={!!err.rate || undefined} value={range.rate} onChange={(e) => setRange({ ...range, rate: e.target.value })} /></Field>
           <Button type="submit" variant="secondary" className="col-span-2 sm:col-span-1 sm:mt-[26px]" disabled={!range.from || !range.to || !range.rate || fill.isPending}>{st.fxFill}</Button>
           {generalMsg && <div className="col-span-full">{generalMsg}</div>}
@@ -781,12 +785,14 @@ function McpCreateDialog({ open, onClose }: { open: boolean; onClose: () => void
             </Field>
             <fieldset className="grid gap-2">
               <legend className="mb-1.5 text-[14px] font-medium">{mt.scope}</legend>
+              <RadioGroup aria-label={mt.scope} value={scope} onValueChange={(v) => { setScope(v as typeof scope); setErr({}); }}>
               {MCP_SCOPES.map((s) => (
                 <label key={s} className={`flex cursor-pointer items-start gap-3 rounded-inner border p-3 transition-colors duration-150 ${scope === s ? 'border-accent-c bg-accent-soft/40' : 'border-sep'}`}>
-                  <input type="radio" name="mcp-scope" value={s} checked={scope === s} onChange={() => { setScope(s); setErr({}); }} className="mt-0.5 grid size-5 shrink-0 appearance-none place-content-center rounded-full border-2 border-text-2/60 before:size-2.5 before:scale-0 before:rounded-full before:bg-accent-c before:transition-transform before:duration-150 before:content-[''] checked:border-accent-c checked:before:scale-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-c" />
+                  <RadioGroupItem value={s} className="mt-0.5" />
                   <span className="min-w-0"><span className="block text-[15px] font-medium">{mt.scopes[s]}</span><span className="block text-[13px] text-text-2">{mt.scopeHints[s]}</span></span>
                 </label>
               ))}
+              </RadioGroup>
               {err.scope && <p className="text-[13px] font-medium text-warn-text" role="alert">{err.scope}</p>}
             </fieldset>
             <DialogFooter>
@@ -853,7 +859,7 @@ function Admin({ me }: { me: Me }) {
             <CardTitle>{st.invites}</CardTitle>
             <div className="flex flex-wrap items-end gap-2">
               <Field label={st.inviteHours} htmlFor="inv-h">
-                <Select id="inv-h" className="w-36" value={hours} onChange={(e) => setHours(e.target.value)}>{[24, 72, 168].map((h) => <option key={h} value={h}>{t.ui.common.days(h / 24)}</option>)}</Select>
+                <Select id="inv-h" className="w-36" value={hours} onValueChange={setHours} items={[24, 72, 168].map((h) => ({ value: String(h), label: t.ui.common.days(h / 24) }))} />
               </Field>
               <Button onClick={() => invite.mutate(undefined)}>{st.inviteCreate}</Button>
             </div>

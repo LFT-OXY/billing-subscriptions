@@ -3,7 +3,8 @@ import { Link, useSearchParams } from 'react-router';
 import { BarChart3, Download, Info, Table2 } from 'lucide-react';
 import { cn } from 'cn';
 import { buttonVariants } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
+import { DatePicker } from '@/components/ui/calendar';
 import { Card, CardTitle, EmptyState, ErrorState, Money, PageHeader, Segmented, SkeletonRows, StatusTag, SubIcon } from '@/components/common';
 import { RankBar, RankBars, type RankItem } from '@/components/RankBars';
 import { formatMoney, t } from '@/lib/i18n';
@@ -307,9 +308,9 @@ function ShareCard({ asOf, params, set }: { asOf: string; params: URLSearchParam
           options={PERIODS.map((p) => ({ value: p, label: sh[p] }))} />
         {period === 'custom' && (
           <span className="flex items-center gap-1.5">
-            <Input type="date" aria-label={sh.from} className="num w-auto px-2" value={from} max={to} onChange={(e) => set('from', e.target.value || null)} />
+            <DatePicker aria-label={sh.from} className="w-40" value={from} max={to} onChange={(v) => set('from', v || null)} />
             <span className="text-text-2" aria-hidden>–</span>
-            <Input type="date" aria-label={sh.to} className="num w-auto px-2" value={to} min={from} onChange={(e) => set('to', e.target.value || null)} />
+            <DatePicker aria-label={sh.to} className="w-40" value={to} min={from} onChange={(v) => set('to', v || null)} />
           </span>
         )}
       </div>
@@ -416,7 +417,7 @@ function CostRow({ x, sort, max, included, onToggle }: { x: SubscriptionCost; so
       {/* 缺少汇率的本来就不计入合计，不给勾选 */}
       {x.missingRate ? <span aria-hidden /> : (
         <label className="grid size-7 cursor-pointer place-items-center rounded-[8px] hover:bg-fill max-md:-m-2 max-md:size-11">
-          <input type="checkbox" className="size-4 accent-[var(--accent-c)]" checked={included} onChange={onToggle} aria-label={c.include(x.name)} />
+          <Checkbox checked={included} onCheckedChange={() => onToggle()} aria-label={c.include(x.name)} />
         </label>
       )}
       <Link to={`/subscriptions/${x.id}`} className="grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 rounded-[12px] px-1.5 py-2 outline-offset-2 transition-colors duration-150 hover:bg-fill focus-visible:outline-2">

@@ -4,7 +4,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, ArrowRight, Bot, Check, CheckCircle2, Copy, CreditCard, Download, FileText, RefreshCw, RotateCcw } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Attachments } from '@/components/Attachments';
-import { Card, CategoryOptions, ConfirmDialog, ErrorState, Money, PageHeader, Segmented, Select, SkeletonRows, SubIcon, md, mdw } from '@/components/common';
+import { Card, categoryItems, ConfirmDialog, ErrorState, Money, PageHeader, Segmented, SkeletonRows, SubIcon, md, mdw } from '@/components/common';
+import { Select } from '@/components/ui/select';
 import { api, ApiError, type Result } from '@/lib/api';
 import { flyToTransactions } from '@/lib/fly';
 import { formatMoney, t } from '@/lib/i18n';
@@ -107,10 +108,8 @@ function UnmappedBanner({ items, accounts }: { items: { platform: string; raw: s
         {items.map((u) => (
           <label key={`${u.platform}|${u.raw}`} className="flex flex-wrap items-center gap-2 text-[15px]">
             <span>{t.platform[u.platform]}「{u.raw}」</span><ArrowRight className="size-4 text-text-2" aria-hidden />
-            <Select className="h-10 w-auto min-w-[200px]" value="" onChange={(e) => e.target.value && map.mutate({ platform: u.platform, raw: u.raw, accountId: e.target.value })}>
-              <option value="">{dr.selectAccount}</option>
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </Select>
+            <Select className="h-10 w-auto min-w-[200px]" value="" onValueChange={(v) => v && map.mutate({ platform: u.platform, raw: u.raw, accountId: v })}
+              items={[{ value: '', label: dr.selectAccount }, ...accounts.map((a) => ({ value: a.id, label: a.name }))]} />
             <span className="num text-[13px] text-text-2">{t.ui.common.count(u.count)}</span>
           </label>
         ))}
@@ -122,10 +121,8 @@ function UnmappedBanner({ items, accounts }: { items: { platform: string; raw: s
 function CategorySelect({ value, onChange, cats, kind, invalid }: { value: string; onChange: (v: string) => void; cats: Category[]; kind: 'expense' | 'income'; invalid?: boolean }) {
   const list = cats.filter((c) => c.kind === kind);
   return (
-    <Select aria-label={dr.category} className="h-9 w-auto min-w-[150px] text-base md:text-[15px]" value={value} onChange={(e) => onChange(e.target.value)} invalid={invalid}>
-      <option value="">{dr.pickCategory}</option>
-      <CategoryOptions cats={list} selected={value} placeholder={dr.pickCategory} />
-    </Select>
+    <Select aria-label={dr.category} className="h-9 w-auto min-w-[150px] text-base md:text-[15px]" value={value} onValueChange={onChange} invalid={invalid}
+      items={[{ value: '', label: dr.pickCategory }, ...categoryItems(list, { selected: value, placeholder: dr.pickCategory })]} />
   );
 }
 
@@ -212,23 +209,17 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-[14px] text-text-2">
           {d.flags.needsManual && (
-            <Select aria-label={dr.kind} className="h-9 w-auto text-base md:text-[15px]" value="" onChange={(e) => e.target.value && update.mutate({ kind: e.target.value })}>
-              <option value="">{dr.needsManual}：{t.kind[p.kind]}?</option>
-              {(['expense', 'income', 'transfer', 'refund'] as const).map((k) => <option key={k} value={k}>{t.kind[k]}</option>)}
-            </Select>
+            <Select aria-label={dr.kind} className="h-9 w-auto text-base md:text-[15px]" value="" onValueChange={(v) => v && update.mutate({ kind: v })}
+              items={[{ value: '', label: `${dr.needsManual}：${t.kind[p.kind]}?` }, ...(['expense', 'income', 'transfer', 'refund'] as const).map((k) => ({ value: k, label: t.kind[k] }))]} />
           )}
           <span className="inline-flex items-center gap-1.5"><CreditCard className="size-4" aria-hidden />
-            <Select aria-label={dr.account} className="h-9 w-auto min-w-[140px] text-base md:text-[15px]" value={p.accountId ?? ''} invalid={!p.accountId} onChange={(e) => pickAccount('accountId', e.target.value)}>
-              {!p.accountId && <option value="">{d.flags.unmappedPayMethod ? `「${d.flags.unmappedPayMethod}」→ ${dr.selectAccount}` : dr.selectAccount}</option>}
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </Select>
+            <Select aria-label={dr.account} className="h-9 w-auto min-w-[140px] text-base md:text-[15px]" value={p.accountId ?? ''} invalid={!p.accountId} onValueChange={(v) => pickAccount('accountId', v)}
+              items={[...(!p.accountId ? [{ value: '', label: d.flags.unmappedPayMethod ? `「${d.flags.unmappedPayMethod}」→ ${dr.selectAccount}` : dr.selectAccount }] : []), ...accounts.map((a) => ({ value: a.id, label: a.name }))]} />
           </span>
           {p.kind === 'transfer' ? (
             <span className="inline-flex items-center gap-1.5"><ArrowRight className="size-4" aria-hidden />
-              <Select aria-label={dr.toAccount} className="h-9 w-auto min-w-[140px] text-base md:text-[15px]" value={p.toAccountId ?? ''} invalid={!p.toAccountId} onChange={(e) => pickAccount('toAccountId', e.target.value)}>
-                {!p.toAccountId && <option value="">{d.flags.unmappedCounterpart ? `「${d.flags.unmappedCounterpart}」→ ${dr.selectAccount}` : dr.selectAccount}</option>}
-                {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </Select>
+              <Select aria-label={dr.toAccount} className="h-9 w-auto min-w-[140px] text-base md:text-[15px]" value={p.toAccountId ?? ''} invalid={!p.toAccountId} onValueChange={(v) => pickAccount('toAccountId', v)}
+                items={[...(!p.toAccountId ? [{ value: '', label: d.flags.unmappedCounterpart ? `「${d.flags.unmappedCounterpart}」→ ${dr.selectAccount}` : dr.selectAccount }] : []), ...accounts.map((a) => ({ value: a.id, label: a.name }))]} />
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5">{dr.category}<CategorySelect value={categoryId} onChange={(v) => { setCategoryId(v); setCategoryError(''); }} cats={cats} kind={p.kind === 'income' ? 'income' : 'expense'} invalid={!!categoryError || (!!d.flags.unknownMerchant && !categoryId) || (categoryId === (p.categoryId ?? '') && d.blockers.some((b) => b.code === 'categoryInvalid'))} /></span>

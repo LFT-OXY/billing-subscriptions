@@ -4,7 +4,8 @@ import { ArrowRight, Check, Download, FileSpreadsheet, FileText, RefreshCw, Undo
 import { useQueryClient } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Card, CardTitle, ConfirmDialog, EmptyState, ErrorState, PageHeader, Select, SkeletonRows, StatusTag, dateTime } from '@/components/common';
+import { Card, CardTitle, ConfirmDialog, EmptyState, ErrorState, PageHeader, SkeletonRows, StatusTag, dateTime } from '@/components/common';
+import { Select } from '@/components/ui/select';
 import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
@@ -137,10 +138,8 @@ function AfterImport({ onAgain }: { onAgain: () => void }) {
             {unmapped.map((u) => (
               <label key={`${u.platform}|${u.raw}`} className="flex flex-wrap items-center gap-2 text-[15px]">
                 <span>{t.platform[u.platform]}「{u.raw}」</span><ArrowRight className="size-4 text-text-2" aria-hidden />
-                <Select className="h-10 w-auto min-w-[200px]" value="" onChange={(e) => e.target.value && map.mutate({ platform: u.platform, raw: u.raw, accountId: e.target.value })}>
-                  <option value="">{t.ui.drafts.selectAccount}</option>
-                  {(accounts.data?.items ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                </Select>
+                <Select className="h-10 w-auto min-w-[200px]" value="" onValueChange={(v) => v && map.mutate({ platform: u.platform, raw: u.raw, accountId: v })}
+                  items={[{ value: '', label: t.ui.drafts.selectAccount }, ...(accounts.data?.items ?? []).map((a) => ({ value: a.id, label: a.name }))]} />
               </label>
             ))}
           </div>

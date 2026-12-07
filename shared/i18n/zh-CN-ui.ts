@@ -9,6 +9,13 @@ export const ui = {
     loadFailed: '没能加载这部分内容', loadFailedHint: '可能是网络中断或服务正在重启。', networkError: '连不上服务，请检查网络后重试', sessionExpired: '登录已过期，请重新登录',
     yuan: '元', days: (n: number) => `${n} 天`, count: (n: number) => `${n} 条`, items: (n: number) => `${n} 笔`, moreCount: (n: number) => `还有 ${n} 个`, unknown: '未知', saving: '保存中…', page: '页',
   },
+  // 组件库控件（日期选择、筛选共用件）
+  controls: {
+    datePlaceholder: '年-月-日', pickDate: '打开日历', clearDate: '清除日期', prevMonth: '上个月', nextMonth: '下个月',
+    rangePlaceholder: '选择日期范围', rangeSep: ' – ',
+    allSources: '全部来源', selectedN: (n: number) => `已选 ${n} 个`, clearSources: '清空来源', searchSources: '搜索来源', noSourceMatch: '没有匹配的来源',
+    removeTag: (label: string) => `去掉条件：${label}`, clearAll: '全部清除', tail: (last4: string) => `··${last4}`,
+  },
   auth: {
     setupTitle: '欢迎使用账单订阅', setupLead: '先创建管理员账号。管理员负责账号与备份，看不到其他人的账本。', setupSubmit: '创建管理员并进入',
     loginTitle: '登录', loginLead: '用你的账号登录账单订阅。', loginSubmit: '登录', username: '用户名', password: '密码', code: '两步验证码', codeHint: '打开验证器 App，输入 6 位数字',
