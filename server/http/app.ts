@@ -312,6 +312,16 @@ export function createApp(deps: AppDeps) {
     return c.json(L(c).deleteTransaction(c.req.param('id'), v));
   });
   authed.post('/transactions/:id/undo-auto-post', (c) => c.json(L(c).undoAutoPost(c.req.param('id'))));
+  authed.get('/transactions/:id/attachments', (c) => c.json({ items: L(c).transactionAttachments(c.req.param('id')) }));
+  // 附件下载：只取当前用户账本里的；图片默认在页面里显示，PDF（或带 download=1）作为下载
+  authed.get('/attachments/:id', (c) => {
+    const a = L(c).getAttachment(c.req.param('id'));
+    if (!a) return c.json({ error: { message: t.rule.attachmentNotFound } }, 404);
+    const inline = a.mimeType !== 'application/pdf' && c.req.query('download') !== '1';
+    c.header('Content-Type', a.mimeType);
+    c.header('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(a.fileName)}`);
+    return c.body(new Uint8Array(a.content));
+  });
 
   authed.get('/categories', (c) => c.json({ items: L(c).listCategoriesWithUsage() }));
   authed.post('/categories', async (c) => c.json(L(c).addCategory(await body(c))));

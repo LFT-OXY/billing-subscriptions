@@ -8,7 +8,7 @@ import type { DB } from '../db/index.ts';
 import { logger } from '../logger.ts';
 import { findApiToken, touchApiToken, type ApiTokenInfo } from '../services/api-tokens.ts';
 import { RuleError } from '../services/errors.ts';
-import { AI_SUBMIT_MAX, IDEMPOTENCY_KEY_MAX, IDEMPOTENCY_KEY_MIN, SOURCE_NOTE_MAX, type AiProposal, type AiSubmitMeta, type LedgerService } from '../services/ledger.ts';
+import { AI_SUBMIT_MAX, ATTACHMENT_NAME_MAX, ATTACHMENTS_PER_DRAFT, IDEMPOTENCY_KEY_MAX, IDEMPOTENCY_KEY_MIN, SOURCE_NOTE_MAX, type AiProposal, type AiSubmitMeta, type LedgerService } from '../services/ledger.ts';
 import { msg } from '../services/messages.ts';
 
 export const MCP_RATE_PER_MINUTE = 60;
@@ -314,11 +314,31 @@ function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName
   });
 }
 
+const ATTACHMENT_PARAMS = { idempotencyKey: 'idempotencyKey', draftId: 'string', fileName: 'string', dataBase64: 'string' } as const;
+/** 上传附件：提交档、确认档可见。只能挂到本账本的待处理草稿上 */
+function registerAttachmentTool(server: McpServer, ledger: LedgerService, maxUploadBytes: number) {
+  const mb = Math.round((maxUploadBytes / 1024 / 1024) * 10) / 10;
+  server.registerTool('upload_attachment', {
+    description: `给本账本的一条待处理草稿（交易、订阅草稿或修改、删除提议）挂一个附件，供用户在草稿箱里核对：截图或账单 PDF。`
+      + `只收 PNG、JPEG、WebP、PDF（按文件内容判断，不看扩展名），单个不超过 ${mb} MB，每条草稿最多 ${ATTACHMENTS_PER_DRAFT} 个。`
+      + '用户确认后附件跟着生成或被修改的交易、订阅保留；丢弃草稿时附件一并删除。返回 attachmentId。',
+    inputSchema: z.looseObject({
+      idempotencyKey: required(z.string(), IDEMPOTENCY_DESC),
+      draftId: required(z.string(), '草稿 id：提交工具返回的 draftIds 之一，或 list_ai_drafts 里待处理的草稿'),
+      fileName: required(z.string(), `文件名，例如「12 月账单.pdf」，最多 ${ATTACHMENT_NAME_MAX} 个字符`),
+      dataBase64: required(z.string(), '文件内容的 base64 编码'),
+    }),
+  }, (args) => badParam(args, ATTACHMENT_PARAMS, Object.keys(ATTACHMENT_PARAMS)) ?? attempt(() => ledger.uploadAiAttachment(args, maxUploadBytes).data));
+}
+
 function buildServer(info: ApiTokenInfo, deps: McpRouteDeps) {
   const server = new McpServer({ name: 'billing', version: VERSION });
   const ledger = deps.ledgerFor(info.userId, info.ledgerId);
   registerQueryTools(server, ledger);
-  if (info.scope === 'submit' || info.scope === 'confirm') registerSubmitTools(server, ledger, info.name);
+  if (info.scope === 'submit' || info.scope === 'confirm') {
+    registerSubmitTools(server, ledger, info.name);
+    registerAttachmentTool(server, ledger, deps.maxUploadBytes);
+  }
   return server;
 }
 

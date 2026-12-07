@@ -174,6 +174,14 @@ export const zhCN = {
     aiSubscriptionNoDelete: '订阅不能经 AI 删除：可以用 propose_modify 提议修改；要停掉订阅，请让用户在网页上设为不续费或退订',
     aiChangesEmpty: 'changes 至少要写一项要改的内容',
     aiChangesSame: '提议的内容与原记录相同，没有要改的地方',
+    attachmentDraftNotFound: '草稿不存在：draftId 要填提交工具返回的草稿 id（或 list_ai_drafts 里待处理的草稿 id）',
+    attachmentDraftHandled: '这条草稿已经处理过了（已确认或已丢弃），不能再挂附件',
+    attachmentType: '只支持 PNG、JPEG、WebP 图片和 PDF（按文件内容判断，不看扩展名）',
+    attachmentTooLarge: (mb: string) => `附件太大：单个最多 ${mb} MB`,
+    attachmentTooMany: (n: number) => `每条草稿最多 ${n} 个附件，这条已经满了`,
+    attachmentBadBase64: 'dataBase64 要是文件内容的 base64 编码',
+    attachmentFileName: (n: number) => `fileName 必填，最多 ${n} 个字符`,
+    attachmentNotFound: '附件不存在',
   },
 
   result: {
@@ -206,6 +214,7 @@ export const zhCN = {
     aiSubmitted: (n: number) => `已提交 ${n} 条草稿到草稿箱，等用户确认后才会入账`,
     aiProposedModify: '已提交修改提议到草稿箱，等用户在网页上确认后才会生效',
     aiProposedDelete: '已提交删除提议到草稿箱，等用户在网页上确认后才会删除',
+    aiAttachmentUploaded: (name: string) => `已把「${name}」挂到草稿上，用户在草稿箱里可以查看`,
     batchDiscarded: (n: number) => `已丢弃这批 ${n} 条草稿`,
     confirmAll: (ok: number, left: number) => `批量确认 ${ok} 条${left ? `；${left} 条有问题要单独处理，仍在草稿箱` : ''}`,
     discarded: (title: string) => `已丢弃：${title}`,

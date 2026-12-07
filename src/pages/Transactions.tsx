@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { ArrowDown, ArrowLeftRight, ArrowUp, Download, FileText, Info, PenLine, RotateCcw, Scale, Search, Trash2, Undo2 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { Attachments } from '@/components/Attachments';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Card, CategoryOptions, ConfirmDialog, EmptyState, ErrorState, Field, Money, PageHeader, Select, SkeletonRows, StatusTag, mdw } from '@/components/common';
@@ -9,7 +11,7 @@ import { useQuickAdd } from '@/components/QuickAdd';
 import { api, ApiError, type Result } from '@/lib/api';
 import { formatMoney, t, toMajor, toMinor } from '@/lib/i18n';
 import { useAccounts, useCategories, useLedgerAction, useMerchants, useTransactions } from '@/lib/queries';
-import type { Tx } from '@/lib/types';
+import type { Attachment, Tx } from '@/lib/types';
 
 const x = t.ui.tx;
 const KIND_ICON = { expense: ArrowUp, income: ArrowDown, refund: RotateCcw, transfer: ArrowLeftRight, adjustment: Scale };
@@ -158,6 +160,8 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
   const [toAmount, setToAmount] = useState(crossCurrency && tx.toAmount != null ? String(toMajor(tx.toAmount, tx.toCurrency!)) : '');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [confirmDel, setConfirmDel] = useState(false);
+  // 附件单独取：没有附件或还没取到时不显示附件区
+  const files = useQuery({ queryKey: ['ledger', 'tx-attachments', tx.id], queryFn: () => api.get<{ items: Attachment[] }>(`/api/transactions/${tx.id}/attachments`) });
   const save = useLedgerAction(() => api.put<Result>(`/api/transactions/${tx.id}`, {
     version: tx.version,
     changes: { date, amount: tx.kind === 'adjustment' ? Math.sign(tx.amount) * toMinor(Number(amount), tx.currency) : toMinor(Number(amount), tx.currency), note, ...(tx.kind !== 'transfer' ? { merchantName: merchant, categoryId: categoryId || null } : {}), ...(crossCurrency ? { toAmount: toAmount.trim() === '' ? null : toMinor(Number(toAmount), tx.toCurrency!) } : {}) },
@@ -175,6 +179,7 @@ function TxEditor({ tx, onClose }: { tx: Tx; onClose: () => void }) {
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-inner bg-inset px-4 py-3 text-[14px]">
         {rows.filter(([, v]) => v).map(([k, v]) => <div key={k} className="contents"><dt className="text-text-2">{k}</dt><dd className="num min-w-0 break-all">{v}</dd></div>)}
       </dl>
+      <Attachments items={files.data?.items ?? []} />
       <div className="grid items-start gap-3 sm:grid-cols-2">
         <Field label={x.date} error={errors.date} htmlFor="te-date"><Input id="te-date" type="date" className="num" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         <Field label={`${t.ui.quickAdd.amount}（${tx.currency}）`} error={errors.amount} htmlFor="te-amt"><Input id="te-amt" inputMode="decimal" className="num" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={!!errors.amount} /></Field>

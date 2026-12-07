@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 // 约定：金额为整数最小单位；日期 'YYYY-MM-DD'；时间戳 ISO 字符串；JSON 列存文本。
 // 每张账本数据表都带 ledger_id（目前每个用户一个账本，以后可扩展共享账本而不迁移）。
@@ -271,6 +271,34 @@ export const subscriptions = sqliteTable('subscriptions', {
   version: integer('version').notNull().default(1),
   createdAt: createdAt(),
 });
+
+/** 附件只收这几种类型（按文件内容判断）；数据库枚举与恢复校验共用 */
+export const ATTACHMENT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'] as const;
+export type AttachmentType = (typeof ATTACHMENT_TYPES)[number];
+/**
+ * 附件：内容以 BLOB 存库（整库备份只含数据库文件）。三个归属列同一时刻只有一个有值：
+ * 待处理草稿上 → draftId；确认后转挂到生成或被修改的交易 / 订阅，draftId 清空。记录被删时级联删除。
+ * 幂等键与请求指纹只用于 AI 上传，按账本唯一（与草稿的幂等键分开）。
+ */
+export const attachments = sqliteTable('attachments', {
+  id: id(),
+  ledgerId: ledgerId(),
+  draftId: text('draft_id').references(() => drafts.id, { onDelete: 'cascade' }),
+  transactionId: text('transaction_id').references(() => transactions.id, { onDelete: 'cascade' }),
+  subscriptionId: text('subscription_id').references(() => subscriptions.id, { onDelete: 'cascade' }),
+  fileName: text('file_name').notNull(),
+  mimeType: text('mime_type', { enum: ATTACHMENT_TYPES }).notNull(),
+  size: integer('size').notNull(),
+  content: blob('content', { mode: 'buffer' }).notNull(),
+  idempotencyKey: text('idempotency_key'),
+  requestHash: text('request_hash'),
+  createdAt: createdAt(),
+}, (t) => [
+  index('attachments_draft').on(t.draftId),
+  index('attachments_tx').on(t.transactionId),
+  index('attachments_sub').on(t.subscriptionId),
+  uniqueIndex('attachments_ledger_idem').on(t.ledgerId, t.idempotencyKey),
+]);
 
 export const subscriptionPeriods = sqliteTable('subscription_periods', {
   id: id(),

@@ -8,8 +8,8 @@ import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import { CURRENCIES, CURRENCY_CODES, convertFromBase, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
 import type { DB } from '../db/index.ts';
 import {
-  accounts, categories, categoryRules, drafts, fxOverrides, fxRates, importBatches, ledgers, merchantAliases, merchantMerges, merchants, payMethodMaps,
-  priceChanges, reminders, subscriptionPeriods, subscriptions, transactions, userSettings, isTheme, type MergeSnapshot, type Theme,
+  accounts, attachments, categories, categoryRules, drafts, fxOverrides, fxRates, importBatches, ledgers, merchantAliases, merchantMerges, merchants, payMethodMaps,
+  priceChanges, reminders, subscriptionPeriods, subscriptions, transactions, userSettings, isTheme, type AttachmentType, type MergeSnapshot, type Theme,
 } from '../db/schema.ts';
 import { classifyRow } from '../domain/classify.ts';
 import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cycle.ts';
@@ -116,12 +116,34 @@ export interface AiSubmitMeta { idempotencyKey: unknown; sourceNote: unknown; to
 export interface AiSubmitResult { batchId: string; draftIds: string[]; message: string }
 /** AI 提议修改或删除的目标；targetType 缺省（P1 旧提议）视为交易 */
 export type ProposalTarget = 'transaction' | 'subscription';
+export interface AiAttachmentInput { idempotencyKey: unknown; draftId: unknown; fileName: unknown; dataBase64: unknown }
+export interface AiAttachmentResult { attachmentId: string; draftId: string; fileName: string; mimeType: AttachmentType; size: number; message: string }
 export interface AiProposal { targetType: ProposalTarget; targetId: string; changes?: Record<string, unknown>; reason?: string }
 type ProposalPayload = { targetType?: ProposalTarget; targetId: string; targetVersion: number; before: Record<string, unknown>; after?: Record<string, unknown>; reason?: string };
 export const AI_SUBMIT_MAX = 50;
 export const IDEMPOTENCY_KEY_MIN = 8;
 export const IDEMPOTENCY_KEY_MAX = 128;
 export const SOURCE_NOTE_MAX = 200;
+export const ATTACHMENTS_PER_DRAFT = 5;
+export const ATTACHMENT_NAME_MAX = 120;
+/** 严格的标准 base64（不含空白）；上传时先去掉空白和 data: 前缀再校验 */
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+/** 按文件头判断附件类型，不看文件名和调用方声称的类型；不认识时为 null */
+export function sniffAttachmentType(b: Uint8Array): AttachmentType | null {
+  const has = (at: number, bytes: number[]) => b.length >= at + bytes.length && bytes.every((x, i) => b[at + i] === x);
+  const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
+  if (has(0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
+  if (has(0, [0xff, 0xd8, 0xff])) return 'image/jpeg';
+  if (has(0, ascii('RIFF')) && has(8, ascii('WEBP'))) return 'image/webp';
+  if (has(0, ascii('%PDF-'))) return 'application/pdf';
+  return null;
+}
+/** 附件元信息（不含内容），草稿、交易、订阅详情里列出用 */
+const ATTACHMENT_META = {
+  id: attachments.id, fileName: attachments.fileName, mimeType: attachments.mimeType, size: attachments.size, createdAt: attachments.createdAt,
+  draftId: attachments.draftId, transactionId: attachments.transactionId, subscriptionId: attachments.subscriptionId,
+};
+type AttachmentOwner = 'draftId' | 'transactionId' | 'subscriptionId';
 const AI_TX_KINDS = ['expense', 'income', 'transfer', 'refund'] as const;
 const CYCLE_UNITS = ['day', 'week', 'month', 'year'] as const;
 const DRAFT_STATUSES = ['pending', 'confirmed', 'discarded'] as const;
@@ -169,7 +191,7 @@ const FX_BATCH_MAX = 366;
 /** 恢复时视为引用、需要改写的字段（表列与草稿负载、标记里的同名字段）；平台单号等普通字符串不在其中 */
 const REF_KEYS = new Set([
   'id', 'accountId', 'toAccountId', 'batchId', 'categoryId', 'parentId', 'merchantId', 'draftId', 'resultId', 'subscriptionId', 'periodId',
-  'matchedTxId', 'refundOf', 'targetId', 'refundCandidate', 'suspectedDuplicateOf',
+  'matchedTxId', 'refundOf', 'targetId', 'refundCandidate', 'suspectedDuplicateOf', 'transactionId',
 ]);
 const isRefKey = (k: string) => REF_KEYS.has(k);
 /** 只存 'YYYY-MM-DD' 的列 */
@@ -183,6 +205,8 @@ function restoreValueOk(key: string, col: SQLiteColumn, v: unknown) {
     case 'SQLiteReal': return typeof v === 'number' && Number.isFinite(v);
     case 'SQLiteBoolean': return typeof v === 'boolean';
     case 'SQLiteTextJson': return typeof v === 'object';
+    // 导出里附件内容是 base64 文本
+    case 'SQLiteBlobBuffer': return typeof v === 'string' && BASE64.test(v);
     case 'SQLiteText':
       if (typeof v !== 'string') return false;
       if (col.enumValues?.length && !col.enumValues.includes(v)) return false;
@@ -1097,7 +1121,7 @@ export class LedgerService {
     this.db.update(subscriptionPeriods).set({ state: 'scheduled', matchedTxId: null, actual: null, matchedBy: null, ...extra }).where(eq(subscriptionPeriods.id, p.id)).run();
     this.db.delete(priceChanges).where(and(eq(priceChanges.periodId, p.id), eq(priceChanges.applied, false))).run();
   }
-  /** 删除交易：关联的扣费期恢复为未对上；自动记账被撤销的期不再自动记账 */
+  /** 删除交易：关联的扣费期恢复为未对上；自动记账被撤销的期不再自动记账。交易的附件由外键级联一并删除 */
   private removeTx(id: string) {
     for (const p of this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.matchedTxId, id))).all()) {
       this.unmatchPeriod(p, { autoPostDismissed: p.matchedBy === 'auto-post' || p.autoPostDismissed });
@@ -1258,7 +1282,9 @@ export class LedgerService {
       const mine = this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.batchId, b.id))).all();
       const kept = mine.filter((x) => x.version > 1);
       for (const x of mine) if (x.version === 1) this.removeTx(x.id);
+      const droppedIds = this.db.select({ id: drafts.id }).from(drafts).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.batchId, b.id), eq(drafts.status, 'pending'))).all().map((x) => x.id);
       const dropped = this.db.update(drafts).set({ status: 'discarded', resolvedAt: nowIso() }).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.batchId, b.id), eq(drafts.status, 'pending'))).run().changes;
+      if (droppedIds.length) this.db.delete(attachments).where(and(eq(attachments.ledgerId, this.ledgerId), inArray(attachments.draftId, droppedIds))).run();
       const summary = { deleted: mine.length - kept.length, kept: kept.length, dropped };
       this.db.update(importBatches).set({ status: 'undone', undoneAt: nowIso(), undoSummary: summary }).where(eq(importBatches.id, b.id)).run();
       this.settle();
@@ -1351,12 +1377,13 @@ export class LedgerService {
     const subIds = proposals.filter((p) => p.targetType === 'subscription').map((p) => p.targetId!);
     const targets = new Map((targetIds.length ? this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), inArray(transactions.id, targetIds))).all() : []).map((x) => [x.id, x]));
     const targetSubs = new Map((subIds.length ? this.db.select().from(subscriptions).where(and(eq(subscriptions.ledgerId, this.ledgerId), inArray(subscriptions.id, subIds))).all() : []).map((x) => [x.id, x]));
+    const files = this.attachmentsBy('draftId', ds.map((d) => d.id));
     return ds.map((d) => {
       const p = d.payload as unknown as DraftPayload;
       const refundTarget = (d.flags as DraftFlags).refundCandidate ? this.getTransaction((d.flags as DraftFlags).refundCandidate!) : undefined;
       const dup = (d.flags as DraftFlags).suspectedDuplicateOf ? this.getTransaction((d.flags as DraftFlags).suspectedDuplicateOf!) : undefined;
       return {
-        ...d, payload: p, flags: d.flags as DraftFlags, title: this.draftTitle(d, targets), sourceLabel: t.source[d.source], blockers: this.draftBlockers(d),
+        ...d, payload: p, flags: d.flags as DraftFlags, title: this.draftTitle(d, targets), sourceLabel: t.source[d.source], blockers: this.draftBlockers(d), attachments: files.get(d.id) ?? [],
         ...(d.batchId ? batchStats.get(d.batchId)! : { batchPending: 0, batchClean: 0 }),
         accountName: p.accountId ? (accs.get(p.accountId)?.name ?? null) : null, toAccountName: p.toAccountId ? (accs.get(p.toAccountId)?.name ?? null) : null,
         categoryLabel: p.categoryId ? this.categoryPath(p.categoryId, cats) : null,
@@ -1479,7 +1506,7 @@ export class LedgerService {
       if (d.kind === 'modify' || d.kind === 'delete') res = this.confirmProposal(d);
       else if (d.kind === 'subscription') {
         const sub = this.createSubscription({ ...(d.payload as unknown as SubscriptionInput), ...(edits as object) });
-        this.resolveDraft(d.id, 'confirmed', sub.id);
+        this.resolveDraft(d.id, 'confirmed', sub.id, { subscriptionId: sub.id });
         this.settle();
         res = { ok: true, message: t.result.subscriptionConfirmed(sub.name, t.date.md(firstDueFrom(this.subRule(sub), this.today))), data: { id: sub.id } };
       } else res = this.confirmTxDraft(d, edits);
@@ -1487,8 +1514,15 @@ export class LedgerService {
       return res;
     });
   }
-  private resolveDraft(id: string, status: 'confirmed' | 'discarded', resultId: string | null = null) {
+  /**
+   * 草稿处理完：附件跟着走。确认时给了 attachTo（生成或被修改的交易 / 订阅）就转挂过去，
+   * 否则（丢弃、删除提议确认）删除。草稿行本身只改状态，从不物理删除
+   */
+  private resolveDraft(id: string, status: 'confirmed' | 'discarded', resultId: string | null = null, attachTo?: { transactionId: string } | { subscriptionId: string }) {
     this.db.update(drafts).set({ status, resultId, resolvedAt: nowIso() }).where(eq(drafts.id, id)).run();
+    const mine = and(eq(attachments.ledgerId, this.ledgerId), eq(attachments.draftId, id));
+    if (status === 'confirmed' && attachTo) this.db.update(attachments).set({ draftId: null, ...attachTo }).where(mine).run();
+    else this.db.delete(attachments).where(mine).run();
   }
   private confirmTxDraft(d: DraftRow, edits: Parameters<LedgerService['applyDraftEdits']>[1]): Result<{ id?: string }> {
     const { payload: p, flags } = this.applyDraftEdits(d, edits);
@@ -1540,7 +1574,7 @@ export class LedgerService {
       counterparty: p.counterparty ?? null, payMethodRaw: p.payMethodRaw ?? null, statusRaw: p.statusRaw ?? null, rawRow: p.raw ?? null,
       batchId: d.batchId, refundOf, draftId: d.id,
     }).returning().get();
-    this.resolveDraft(d.id, 'confirmed', tx.id);
+    this.resolveDraft(d.id, 'confirmed', tx.id, { transactionId: tx.id });
     if (tx.kind === 'expense' && tx.platform && tx.platformTxId) this.linkOrphanRefunds(tx);
     const ref = refundOf ? t.result.refundLinked(t.date.md(this.getTransaction(refundOf)!.date)) : '';
     const money = p.kind === 'transfer' ? formatMoney(tx.amount, tx.currency) : formatMoney(tx.kind === 'expense' ? -tx.amount : tx.amount, tx.currency, { sign: true });
@@ -1737,6 +1771,64 @@ export class LedgerService {
       createdAt: d.createdAt, resolvedAt: d.resolvedAt, resultId: d.resultId,
     }));
   }
+  // ───────────────────────── 附件 ─────────────────────────
+  /**
+   * AI 给待处理草稿上传附件（含修改、删除提议）。类型按内容判断；单个不超过 maxBytes，每条草稿最多 5 个。
+   * 幂等键规则与提交草稿相同（键按账本唯一，与草稿的键分开）：同键同内容返回首次结果，同键不同内容拒绝。
+   */
+  uploadAiAttachment(x: AiAttachmentInput, maxBytes: number): Result<AiAttachmentResult> {
+    const key = x.idempotencyKey;
+    if (typeof key !== 'string' || key.length < IDEMPOTENCY_KEY_MIN || key.length > IDEMPOTENCY_KEY_MAX) rule(t.rule.idempotencyKeyInvalid(IDEMPOTENCY_KEY_MIN, IDEMPOTENCY_KEY_MAX), 'idempotencyKey');
+    // 只留文件名本身（去掉路径与控制字符）
+    const fileName = typeof x.fileName === 'string' ? (x.fileName.split(/[\\/]/).pop() ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim() : '';
+    if (!fileName || [...fileName].length > ATTACHMENT_NAME_MAX) rule(t.rule.attachmentFileName(ATTACHMENT_NAME_MAX), 'fileName');
+    const data = typeof x.dataBase64 === 'string' ? x.dataBase64.replace(/^data:[^,]*;base64,/, '').replace(/\s+/g, '') : '';
+    if (!BASE64.test(data)) rule(t.rule.attachmentBadBase64, 'dataBase64');
+    const content = Buffer.from(data, 'base64');
+    const draftId = String(x.draftId);
+    const hash = createHash('sha256').update(canonical({ draftId, fileName, content: createHash('sha256').update(content).digest('hex') })).digest('hex');
+    const done = (a: { id: string; draftId: string | null; fileName: string; mimeType: AttachmentType; size: number }): Result<AiAttachmentResult> => {
+      const message = t.result.aiAttachmentUploaded(a.fileName);
+      return { ok: true, message, data: { attachmentId: a.id, draftId, fileName: a.fileName, mimeType: a.mimeType, size: a.size, message } };
+    };
+    return this.atomic(() => {
+      const first = this.db.select({ ...ATTACHMENT_META, requestHash: attachments.requestHash }).from(attachments).where(and(eq(attachments.ledgerId, this.ledgerId), eq(attachments.idempotencyKey, key as string))).get();
+      if (first) {
+        if (first.requestHash !== hash) rule(t.rule.idempotencyKeyReused, 'idempotencyKey');
+        return done(first);
+      }
+      const d = this.draft(draftId) ?? rule(t.rule.attachmentDraftNotFound, 'draftId');
+      if (d.status !== 'pending') rule(t.rule.attachmentDraftHandled, 'draftId');
+      if (content.length > maxBytes) rule(t.rule.attachmentTooLarge(String(Math.round((maxBytes / 1024 / 1024) * 10) / 10)), 'dataBase64');
+      const mimeType = sniffAttachmentType(content) ?? rule(t.rule.attachmentType, 'dataBase64');
+      const n = this.db.select({ n: sql<number>`count(*)` }).from(attachments).where(and(eq(attachments.ledgerId, this.ledgerId), eq(attachments.draftId, d.id))).get()!.n;
+      if (n >= ATTACHMENTS_PER_DRAFT) rule(t.rule.attachmentTooMany(ATTACHMENTS_PER_DRAFT), 'draftId');
+      const row = this.db.insert(attachments).values({
+        id: randomUUID(), ledgerId: this.ledgerId, draftId: d.id, fileName, mimeType, size: content.length, content, idempotencyKey: key as string, requestHash: hash,
+      }).returning(ATTACHMENT_META).get();
+      return done(row);
+    });
+  }
+  /** 按归属（草稿、交易或订阅）批量取附件元信息，按上传顺序 */
+  private attachmentsBy(owner: AttachmentOwner, ids: string[]) {
+    const out = new Map<string, { id: string; fileName: string; mimeType: AttachmentType; size: number; createdAt: string }[]>();
+    if (!ids.length) return out;
+    const rows = this.db.select(ATTACHMENT_META).from(attachments).where(and(eq(attachments.ledgerId, this.ledgerId), inArray(attachments[owner], ids))).orderBy(sql`rowid`).all();
+    for (const { draftId, transactionId, subscriptionId, ...meta } of rows) {
+      const key = { draftId, transactionId, subscriptionId }[owner]!;
+      out.set(key, [...(out.get(key) ?? []), meta]);
+    }
+    return out;
+  }
+  transactionAttachments(id: string) {
+    const tx = this.getTransaction(id) ?? notFound(t.rule.txNotFound);
+    return this.attachmentsBy('transactionId', [tx.id]).get(tx.id) ?? [];
+  }
+  /** 下载附件（含内容）：只取本账本的 */
+  getAttachment(id: string) {
+    return this.db.select().from(attachments).where(and(eq(attachments.id, id), eq(attachments.ledgerId, this.ledgerId))).get();
+  }
+
   /** AI 提议修改交易或订阅：只进草稿箱，遵守幂等键、来源说明、令牌名称快照与批次；确认走 P1 的提议确认 */
   proposeAiModify(meta: AiSubmitMeta, x: AiProposal): Result<AiSubmitResult> {
     return this.aiSubmission(meta, { kind: 'modify', ...x }, (batchId, cols) => {
@@ -1841,7 +1933,8 @@ export class LedgerService {
       this.db.update(drafts).set({ flags: { ...flags, conflict: { currentVersion: tx.version } } }).where(eq(drafts.id, d.id)).run();
       return { ok: false, message: t.rule.proposalConflict(p.targetVersion, tx.version) };
     }
-    this.resolveDraft(d.id, 'confirmed', tx.id);
+    // 删除提议：提议的附件随记录删除；修改提议：附件挂到被修改的交易
+    this.resolveDraft(d.id, 'confirmed', tx.id, d.kind === 'delete' ? undefined : { transactionId: tx.id });
     if (d.kind === 'delete') {
       this.removeTx(tx.id);
       return { ok: true, message: t.result.proposalDeleted(tx.merchantName, t.date.md(tx.date)) };
@@ -1864,7 +1957,7 @@ export class LedgerService {
       this.db.update(drafts).set({ flags: { ...flags, conflict: { currentVersion: s.version } } }).where(eq(drafts.id, d.id)).run();
       return { ok: false, message: t.rule.proposalConflict(p.targetVersion, s.version) };
     }
-    this.resolveDraft(d.id, 'confirmed', s.id);
+    this.resolveDraft(d.id, 'confirmed', s.id, { subscriptionId: s.id });
     const row = this.updateSubscription(s.id, this.subChanges(p.after ?? {}, s), s.version).data!;
     return { ok: true, message: t.result.proposalModifiedSubscription(row.name, row.version) };
   }
@@ -2176,7 +2269,7 @@ export class LedgerService {
     const x = this.listSubscriptions({ includeCancelled: true }).find((s) => s.id === id);
     if (!x) return null;
     return {
-      ...x, periods: this.subscriptionPeriodViews(id),
+      ...x, periods: this.subscriptionPeriodViews(id), attachments: this.attachmentsBy('subscriptionId', [id]).get(id) ?? [],
       priceChanges: this.db.select().from(priceChanges).where(and(eq(priceChanges.ledgerId, this.ledgerId), eq(priceChanges.subscriptionId, id))).orderBy(desc(priceChanges.onDate), desc(priceChanges.createdAt)).all(),
     };
   }
@@ -2276,11 +2369,14 @@ export class LedgerService {
   // ───────────────────────── 导出与恢复 ─────────────────────────
   private static readonly EXPORT_TABLES = {
     accounts, categories, merchants, merchantAliases, categoryRules, payMethodMaps, importBatches, transactions, drafts, subscriptions, subscriptionPeriods, priceChanges, fxOverrides,
+    // 附件放最后：恢复时按这个顺序写入，它引用的草稿、交易、订阅已经在库里
+    attachments,
   } as const;
   exportAll() {
     const data: Record<string, Record<string, unknown>[]> = {};
     for (const [name, table] of Object.entries(LedgerService.EXPORT_TABLES)) {
-      data[name] = (this.db.select().from(table).where(eq(table.ledgerId, this.ledgerId)).orderBy(sql`rowid`).all() as Record<string, unknown>[]).map(({ ledgerId: _l, ...rest }) => rest);
+      data[name] = (this.db.select().from(table).where(eq(table.ledgerId, this.ledgerId)).orderBy(sql`rowid`).all() as Record<string, unknown>[])
+        .map(({ ledgerId: _l, ...rest }) => (name === 'attachments' ? { ...rest, content: (rest.content as Buffer).toString('base64') } : rest));
     }
     const settings = this.db.select().from(userSettings).where(eq(userSettings.userId, this.scope.userId)).get();
     const { userId: _u, ...s } = settings ?? { userId: '' };
@@ -2323,7 +2419,13 @@ export class LedgerService {
             const v = r[k];
             if (!restoreValueOk(k, col, v)) rule(t.rule.restoreInvalid);
             if (v === undefined) continue;
-            row[k] = col.dataType === 'json' && (k === 'flags' || k === 'payload') ? rewriteJson(v) : isRefKey(k) ? ref(v, col.notNull) : v;
+            row[k] = col.dataType === 'json' && (k === 'flags' || k === 'payload') ? rewriteJson(v) : isRefKey(k) ? ref(v, col.notNull) : col.columnType === 'SQLiteBlobBuffer' ? Buffer.from(v as string, 'base64') : v;
+          }
+          if (name === 'attachments') {
+            // 内容要真是声明的类型，且挂在文件里的某条草稿、交易或订阅上；大小按实际内容算
+            const content = row.content as Buffer;
+            if (sniffAttachmentType(content) !== row.mimeType || !(row.draftId || row.transactionId || row.subscriptionId)) rule(t.rule.restoreInvalid);
+            row.size = content.length;
           }
           if (name === 'importBatches') row.filePath = null;
           this.db.insert(table).values(row as never).run();

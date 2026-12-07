@@ -67,6 +67,10 @@ export const ui = {
     discardBatchTitle: (n: number) => `丢弃这批 ${n} 条草稿？`, discardBatchBody: '这一批还没处理的草稿全部丢弃（包括当前筛选下看不到的），不会入账，丢弃后不能恢复。',
     discardBatchConfirm: (n: number) => `丢弃 ${n} 条`,
   },
+  attachments: {
+    title: (n: number) => `附件（${n}）`, preview: (name: string) => `查看大图：${name}`, download: '下载', downloadFile: (name: string) => `下载 ${name}`,
+    size: (b: number) => (b < 1024 ? `${b} B` : b < 1024 * 1024 ? `${Math.round(b / 1024)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`),
+  },
   tx: {
     title: '交易', lead: '所有已入账的记录', keyword: '关键词', keywordPh: '商户或备注', date: '日期', from: '开始', to: '结束', account: '账户', category: '分类', merchant: '商户', amount: '金额（元）', min: '最低', max: '最高',
     allAccounts: '全部账户', allCategories: '全部分类', allMerchants: '全部商户', emptyTitle: '还没有交易', emptyLead: '记一笔或导入一份账单，入账的记录会按日期排在这里。', noMatch: '没有符合条件的交易', noMatchLead: '换个关键词或放宽日期、金额范围试试。',

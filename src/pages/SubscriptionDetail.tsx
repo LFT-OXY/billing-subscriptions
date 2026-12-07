@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { Ban, ChevronLeft, Link2, Pause, Pencil, Play, SkipForward, TrendingUp, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Attachments } from '@/components/Attachments';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Card, CardTitle, ConfirmDialog, EmptyState, ErrorState, Money, PeriodTag, SkeletonRows, StatusTag, SubIcon, md, mdw } from '@/components/common';
 import { SubscriptionFormDialog } from '@/pages/SubscriptionForm';
@@ -57,6 +58,7 @@ export function SubscriptionDetail() {
           {x.status === 'active' ? <Button variant="secondary" onClick={() => setStatus('no-renew', x.version)}><Pause aria-hidden />{d.noRenew}</Button> : <Button variant="secondary" onClick={() => setStatus('active', x.version)}><Play aria-hidden />{d.resume}</Button>}
           {x.status !== 'cancelled' && <Button variant="destructive" onClick={() => setConfirmCancel(true)}><Ban aria-hidden />{d.cancel}</Button>}
         </div>
+        <Attachments items={x.attachments} className="mt-5 border-t border-sep pt-5" />
       </Card>
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">

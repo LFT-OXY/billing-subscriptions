@@ -27,6 +27,7 @@ export interface Subscription {
 export interface SubscriptionDetail extends Subscription {
   periods: PeriodView[];
   priceChanges: { id: string; fromAmount: number; toAmount: number; onDate: string; applied: boolean; kind: 'detected' | 'manual' }[];
+  attachments: Attachment[];
 }
 export interface Tx {
   id: string; kind: 'expense' | 'income' | 'transfer' | 'refund' | 'adjustment'; date: string; time: string | null; amount: number; currency: Currency; accountId: string;
@@ -38,6 +39,8 @@ export interface Tx {
   refundCategoryLabel: string | null;
 }
 interface Blocker { code: string; message: string }
+/** 附件元信息（不含内容）；内容经 /api/attachments/:id 取 */
+export interface Attachment { id: string; fileName: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'application/pdf'; size: number; createdAt: string }
 export interface Draft {
   id: string; kind: 'transaction' | 'subscription' | 'modify' | 'delete'; source: 'alipay' | 'wechat' | 'ai' | 'manual'; batchId: string | null; createdAt: string;
   /** AI 草稿：提交时的令牌名称快照与来源说明 */
@@ -50,6 +53,7 @@ export interface Draft {
     categoryId: string | null; note: string; platform?: string | null; payMethodRaw?: string | null; counterpartRaw?: string | null;
     targetType?: 'transaction' | 'subscription'; targetId?: string; targetVersion?: number; before?: Record<string, unknown>; after?: Record<string, unknown>; reason?: string; name?: string; cycle?: { unit: string; every: number }; startDate?: string;
   };
+  attachments: Attachment[];
   title: string; sourceLabel: string; blockers: Blocker[]; accountName: string | null; toAccountName: string | null; categoryLabel: string | null; target: Tx | null;
   /** 订阅修改提议的目标订阅（交易提议时为 null） */
   targetSubscription: { id: string; name: string; amount: number; currency: Currency; cycleUnit: string; cycleEvery: number; version: number } | null;

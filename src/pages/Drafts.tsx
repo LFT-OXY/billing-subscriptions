@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, ArrowRight, Bot, Check, CheckCircle2, Copy, CreditCard, Download, FileText, RefreshCw, RotateCcw } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { Attachments } from '@/components/Attachments';
 import { Card, CategoryOptions, ConfirmDialog, ErrorState, Money, PageHeader, Segmented, Select, SkeletonRows, SubIcon, md, mdw } from '@/components/common';
 import { api, ApiError, type Result } from '@/lib/api';
 import { flyToTransactions } from '@/lib/fly';
@@ -239,6 +240,7 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
         {p.kind === 'refund' && <p className="num mt-2 flex items-center gap-1.5 text-[14px] text-text-2"><RotateCcw className="size-4" aria-hidden />{d.refundTarget ? dr.refundOf(`${md(d.refundTarget.date)} ${d.refundTarget.merchantName} ${formatMoney(d.refundTarget.amount)}`) : dr.refundUnlinked}</p>}
         {/* 行内已改了分类时，未知商户与分类问题两条阻止项按新选择不再显示，确认时由服务端再判 */}
         <Blockers d={{ ...d, blockers: d.blockers.filter((b) => !(b.code === 'unknownMerchant' && categoryId) && !(b.code === 'categoryInvalid' && (categoryId !== (p.categoryId ?? '') || categoryError))) }} />
+        <Attachments items={d.attachments} className="mt-3" />
       </div>
       <Money value={sign} currency={p.currency} sign={p.kind !== 'expense' && p.kind !== 'transfer'} className="hidden pt-6 text-right text-[17px] font-semibold sm:block" />
       <div className="flex flex-wrap items-start gap-2 sm:flex-col sm:items-stretch">
@@ -276,6 +278,7 @@ function SubDraft({ d }: { d: Draft }) {
           </div>
         </div>
         {p.note && <p className="mt-2 text-[14px] text-text-2">{p.note}</p>}
+        <Attachments items={d.attachments} className="mt-3" />
       </div>
       <div className="flex gap-2 sm:w-[160px] sm:flex-col">
         <Button size="sm" className={TAP} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirmSub}</Button>
@@ -331,6 +334,7 @@ function ProposalDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; c
           </tbody>
         </table>
         {p.reason && <p className="mt-2 text-[14px] text-text-2">{dr.reason}：{p.reason}</p>}
+        <Attachments items={d.attachments} className="mt-3" />
       </div>
       <div className="flex flex-wrap gap-2 sm:w-[200px] sm:flex-col">
         <Button variant="secondary" size="sm" className={TAP} onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>

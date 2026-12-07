@@ -1,10 +1,11 @@
-// MCP 令牌与 /mcp 端点：令牌接口经 /api 测，MCP 经 createApp 向 /mcp 发 JSON-RPC 测（鉴权、Origin、限流、档位、查询工具、请求体上限、AI 提交草稿）。
+// MCP 令牌与 /mcp 端点：令牌接口经 /api 测，MCP 经 createApp 向 /mcp 发 JSON-RPC 测（鉴权、Origin、限流、档位、查询工具、请求体上限、AI 提交草稿、附件）。
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../server/db/index.ts';
 import { createApp, type AppDeps } from '../server/http/app.ts';
+import { runBackup } from '../server/services/backup.ts';
 
 const ORIGIN = 'http://localhost';
 const UPLOAD = 1024 * 1024;
@@ -105,7 +106,7 @@ async function callTool(token: string, name: string, args: Record<string, unknow
   return JSON.parse(text);
 }
 const QUERY_TOOLS = ['get_fx_rate', 'list_accounts', 'list_ai_drafts', 'list_categories', 'list_merchants', 'list_subscriptions', 'list_transactions'];
-const SUBMIT_TOOLS = ['propose_delete', 'propose_modify', 'submit_subscription_draft', 'submit_transaction_drafts'];
+const SUBMIT_TOOLS = ['propose_delete', 'propose_modify', 'submit_subscription_draft', 'submit_transaction_drafts', 'upload_attachment'];
 
 describe('MCP 令牌接口', () => {
   it('创建返回一次性明文；列表只有名称、档位、创建时间、最后使用时间；库里只有哈希', async () => {
@@ -920,5 +921,283 @@ describe('AI 修改 / 删除提议', () => {
     const subs = (await a.get('/api/subscriptions')).data.items as any[];
     expect(subs.find((s) => s.id === sub.id)).toMatchObject({ name: 'Netflix 高级', amount: 7800, accountId: cash.id, cycleUnit: 'year', cycleEvery: 1, note: '家庭共享', version: 3 });
     expect((await callTool(token, 'list_ai_drafts')).items[0]).toMatchObject({ id: d.id, status: 'confirmed', resultId: sub.id });
+  });
+});
+
+describe('AI 附件', () => {
+  // 按文件头识别类型：后面的填充字节无所谓
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 1)]);
+  const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 2)]);
+  const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.from([0x24, 0, 0, 0]), Buffer.from('WEBPVP8 '), Buffer.alloc(40, 3)]);
+  const PDF = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(40, 4)]);
+  const b64 = (b: Buffer) => b.toString('base64');
+  let seq = 0;
+  const upload = (token: string, draftId: string, data: Buffer, fileName = 'shot.png', idempotencyKey = `attach-key-${++seq}`) =>
+    callTool(token, 'upload_attachment', { idempotencyKey, draftId, fileName, dataBase64: b64(data) });
+  const uploadError = (token: string, draftId: string, data: Buffer, fileName = 'shot.png', idempotencyKey = `attach-key-${++seq}`) =>
+    callToolError(token, 'upload_attachment', { idempotencyKey, draftId, fileName, dataBase64: b64(data) });
+  async function download(c: Client | null, id: string) {
+    const res = await app.request(`/api/attachments/${id}`, { headers: c?.cookie ? { cookie: c.cookie } : {} });
+    return { status: res.status, type: res.headers.get('content-type'), disposition: res.headers.get('content-disposition') ?? '', bytes: Buffer.from(await res.arrayBuffer()) };
+  }
+  const pending = async (c: Client) => (await c.get('/api/drafts')).data.items as any[];
+  const attachmentsOf = async (c: Client, draftId: string) => ((await pending(c)).find((d) => d.id === draftId)?.attachments ?? null) as any[] | null;
+  async function setup() {
+    const admin = await setupAdmin();
+    const a = await userVia(admin, 'alice');
+    const card = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
+    const cat = (await a.get('/api/categories')).data.items.find((c: { kind: string; parentId: string | null }) => c.kind === 'expense' && c.parentId).id as string;
+    const { token } = await newToken(a, 'Claude Code', 'submit');
+    // base 让不同批次的金额错开，免得已入账的同额交易把新草稿标成疑似重复
+    const submit = async (key: string, n = 1, base = 10) => (await callTool(token, 'submit_transaction_drafts', {
+      idempotencyKey: key, sourceNote: '账单截图', items: Array.from({ length: n }, (_, i) => ({ kind: 'expense', date: '2026-12-04', amount: base + i, accountId: card.id, merchantName: `面包房${i}`, categoryId: cat })),
+    })) as { batchId: string; draftIds: string[] };
+    return { admin, a, card, cat, token, submit };
+  }
+
+  it('向待处理草稿上传 PNG、JPEG、WebP、PDF：按内容识别类型，草稿箱里带附件信息，能下载原内容；不写账本', async () => {
+    const { a, token, submit } = await setup();
+    const { draftIds: [id] } = await submit('draft-key-01');
+    const png = await upload(token, id, PNG, 'a.png');
+    expect(png).toMatchObject({ attachmentId: expect.any(String), draftId: id, fileName: 'a.png', mimeType: 'image/png', size: PNG.length });
+    expect(png.message).toMatch(/[一-龥]/);
+    await upload(token, id, JPEG, 'photo.jpg');
+    await upload(token, id, WEBP, 'b.webp');
+    // 扩展名不算数：叫 .pdf 的 PNG 仍按 PNG 存
+    await upload(token, id, PNG, 'scan.pdf');
+    const pdf = await upload(token, id, PDF, '12 月账单.pdf');
+    const list = await attachmentsOf(a, id);
+    expect(list!.map((x) => [x.fileName, x.mimeType, x.size])).toEqual([
+      ['a.png', 'image/png', PNG.length], ['photo.jpg', 'image/jpeg', JPEG.length], ['b.webp', 'image/webp', WEBP.length], ['scan.pdf', 'image/png', PNG.length], ['12 月账单.pdf', 'application/pdf', PDF.length],
+    ]);
+    const img = await download(a, png.attachmentId);
+    expect(img.status).toBe(200);
+    expect(img.type).toBe('image/png');
+    expect(img.bytes.equals(PNG)).toBe(true);
+    expect(img.disposition).toMatch(/^inline/);
+    const doc = await download(a, pdf.attachmentId);
+    expect(doc.status).toBe(200);
+    expect(doc.type).toBe('application/pdf');
+    expect(doc.bytes.equals(PDF)).toBe(true);
+    expect(doc.disposition).toMatch(/^attachment/);
+    expect(doc.disposition).toContain(encodeURIComponent('12 月账单.pdf'));
+    // 图片也能按下载方式取
+    expect((await app.request(`/api/attachments/${png.attachmentId}?download=1`, { headers: { cookie: a.cookie } })).headers.get('content-disposition')).toMatch(/^attachment/);
+    expect((await a.get('/api/transactions')).data.items).toEqual([]);
+  });
+
+  it('修改提议、删除提议、订阅草稿也能挂附件', async () => {
+    const { a, card, token } = await setup();
+    const tx = (await a.post('/api/transactions', { kind: 'expense', amount: 3200, accountId: card.id, date: '2026-12-03', merchantName: '咖啡店' })).data.data;
+    const mod = await callTool(token, 'propose_modify', { idempotencyKey: 'modify-key-1', sourceNote: '截图', targetType: 'transaction', targetId: tx.id, changes: { amount: 35 } });
+    const del = await callTool(token, 'propose_delete', { idempotencyKey: 'delete-key-1', sourceNote: '截图', targetType: 'transaction', targetId: tx.id });
+    const sub = await callTool(token, 'submit_subscription_draft', { idempotencyKey: 'sub-key-0001', sourceNote: '邮件', name: 'Netflix', amount: 68, accountId: card.id, cycleUnit: 'month', startDate: '2026-12-10' });
+    for (const id of [mod.draftIds[0], del.draftIds[0], sub.draftIds[0]]) {
+      await upload(token, id, PNG);
+      expect(await attachmentsOf(a, id)).toEqual([expect.objectContaining({ mimeType: 'image/png', size: PNG.length })]);
+    }
+  });
+
+  it('类型不符、超过上限、第 6 个、别人的草稿、已处理的草稿、参数不对：返回可读错误且不产生附件', async () => {
+    const { admin, a, token, submit } = await setup();
+    const { draftIds: [id, done, dropped] } = await submit('draft-key-02', 3);
+    expect(await uploadError(token, id, Buffer.from('<html>not an image</html>'), 'fake.png')).toMatch(/PNG.*PDF/);
+    expect(await uploadError(token, id, Buffer.from('GIF89a......'), 'anim.gif')).toMatch(/PNG.*PDF/);
+    expect(await uploadError(token, id, Buffer.alloc(0), 'empty.png')).toMatch(/[一-龥]/);
+    const big = Buffer.concat([PNG, Buffer.alloc(UPLOAD - PNG.length + 1)]);
+    expect(await uploadError(token, id, big, 'big.png')).toContain('1 MB');
+    // 恰好等于上限可以
+    expect((await upload(token, id, Buffer.concat([PNG, Buffer.alloc(UPLOAD - PNG.length)]), 'max.png')).size).toBe(UPLOAD);
+    for (let i = 0; i < 4; i++) await upload(token, id, PNG, `p${i}.png`);
+    expect(await uploadError(token, id, PNG, 'six.png')).toContain('5');
+    expect(await attachmentsOf(a, id)).toHaveLength(5);
+
+    // 别人账本的草稿：与不存在一样
+    const b = await userVia(admin, 'bob');
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const { token: bobToken } = await newToken(b, 'bob', 'submit');
+    const bobDraft = (await callTool(bobToken, 'submit_transaction_drafts', { idempotencyKey: 'bob-key-0001', sourceNote: '截图', items: [{ kind: 'expense', date: '2026-12-04', amount: 5, accountId: bobAcc.id, merchantName: '面馆' }] })).draftIds[0];
+    expect(await uploadError(token, bobDraft, PNG)).toContain('草稿不存在');
+    expect(await uploadError(token, 'no-such-draft', PNG)).toContain('草稿不存在');
+    expect(await attachmentsOf(b, bobDraft)).toEqual([]);
+
+    // 已处理的草稿
+    expect((await a.post(`/api/drafts/${done}/confirm`, {})).data.ok).toBe(true);
+    expect((await a.post(`/api/drafts/${dropped}/discard`)).data.ok).toBe(true);
+    expect(await uploadError(token, done, PNG)).toContain('已经处理');
+    expect(await uploadError(token, dropped, PNG)).toContain('已经处理');
+
+    // 参数不对
+    expect(await callToolError(token, 'upload_attachment', { idempotencyKey: 'param-key-01', draftId: id, fileName: 'x.png', dataBase64: '这不是 base64!!' })).toContain('base64');
+    expect(await callToolError(token, 'upload_attachment', { idempotencyKey: 'param-key-02', draftId: id, dataBase64: b64(PNG) })).toContain('fileName');
+    expect(await callToolError(token, 'upload_attachment', { idempotencyKey: 'param-key-03', draftId: id, fileName: 'x.png', dataBase64: b64(PNG), mime: 'image/png' })).toContain('mime');
+    expect(await callToolError(token, 'upload_attachment', { idempotencyKey: 'param-key-04', draftId: 42, fileName: 'x.png', dataBase64: b64(PNG) })).toContain('draftId');
+    expect(await attachmentsOf(a, id)).toHaveLength(5);
+  });
+
+  it('幂等键：同键同内容返回首次结果不重复；同键不同内容报错；键必填且 8–128 字符', async () => {
+    const { a, token, submit } = await setup();
+    const { draftIds: [id, other] } = await submit('draft-key-03', 2);
+    const first = await upload(token, id, PNG, 'a.png', 'same-key-001');
+    const again = await upload(token, id, PNG, 'a.png', 'same-key-001');
+    expect(again.attachmentId).toBe(first.attachmentId);
+    expect(await attachmentsOf(a, id)).toHaveLength(1);
+    expect(await uploadError(token, id, JPEG, 'a.png', 'same-key-001')).toContain('幂等键已用于不同内容');
+    expect(await uploadError(token, other, PNG, 'a.png', 'same-key-001')).toContain('幂等键已用于不同内容');
+    expect(await uploadError(token, id, PNG, 'b.png', 'same-key-001')).toContain('幂等键已用于不同内容');
+    expect(await uploadError(token, id, PNG, 'a.png', 'short')).toContain('幂等键');
+    expect(await callToolError(token, 'upload_attachment', { draftId: id, fileName: 'x.png', dataBase64: b64(PNG) })).toContain('idempotencyKey');
+    expect(await attachmentsOf(a, id)).toHaveLength(1);
+    expect(await attachmentsOf(a, other)).toEqual([]);
+  });
+
+  it('丢弃草稿（单条或整批）后附件被删除，草稿行仍在、AI 能查到已丢弃', async () => {
+    const { a, token, submit } = await setup();
+    const one = await submit('draft-key-04');
+    const att = await upload(token, one.draftIds[0], PNG);
+    expect((await a.post(`/api/drafts/${one.draftIds[0]}/discard`)).data.ok).toBe(true);
+    expect((await download(a, att.attachmentId)).status).toBe(404);
+    expect((await callTool(token, 'list_ai_drafts')).items.find((d: { id: string }) => d.id === one.draftIds[0])).toMatchObject({ status: 'discarded' });
+
+    const batch = await submit('draft-key-05', 2);
+    const ids = [await upload(token, batch.draftIds[0], PNG), await upload(token, batch.draftIds[1], PDF, 'b.pdf')].map((x) => x.attachmentId);
+    expect((await a.post(`/api/drafts/batches/${batch.batchId}/discard`)).data.ok).toBe(true);
+    for (const x of ids) expect((await download(a, x)).status).toBe(404);
+  });
+
+  it('确认交易草稿（单条或整批）后附件转挂到生成的交易，可在交易详情查看下载；删除交易时附件一并删除', async () => {
+    const { a, token, submit } = await setup();
+    const one = await submit('draft-key-06');
+    const att = await upload(token, one.draftIds[0], PDF, '小票.pdf');
+    const ok = await a.post(`/api/drafts/${one.draftIds[0]}/confirm`, {});
+    expect(ok.data.ok).toBe(true);
+    const txId = ok.data.data.id as string;
+    const list = await a.get(`/api/transactions/${txId}/attachments`);
+    expect(list.status).toBe(200);
+    expect(list.data.items).toEqual([expect.objectContaining({ id: att.attachmentId, fileName: '小票.pdf', mimeType: 'application/pdf', size: PDF.length })]);
+    expect((await download(a, att.attachmentId)).bytes.equals(PDF)).toBe(true);
+
+    const batch = await submit('draft-key-07', 2, 20);
+    const [x, y] = [await upload(token, batch.draftIds[0], PNG), await upload(token, batch.draftIds[1], JPEG, 'b.jpg')];
+    expect((await a.post(`/api/drafts/batches/${batch.batchId}/confirm`)).data.ok).toBe(true);
+    const st = (await callTool(token, 'list_ai_drafts', { batchId: batch.batchId })).items as { id: string; resultId: string }[];
+    for (const [d, file] of [[batch.draftIds[0], x], [batch.draftIds[1], y]] as const) {
+      const resultId = st.find((s) => s.id === d)!.resultId;
+      expect((await a.get(`/api/transactions/${resultId}/attachments`)).data.items.map((i: { id: string }) => i.id)).toEqual([file.attachmentId]);
+    }
+
+    const tx = (await a.get(`/api/transactions/${txId}`)).data;
+    expect((await a.del(`/api/transactions/${txId}?version=${tx.version}`)).status).toBe(200);
+    expect((await download(a, att.attachmentId)).status).toBe(404);
+  });
+
+  it('确认订阅草稿后附件在订阅详情；修改提议确认后挂到被修改的交易或订阅；删除提议确认后附件随记录删除', async () => {
+    const { a, card, token } = await setup();
+    const subDraft = await callTool(token, 'submit_subscription_draft', { idempotencyKey: 'sub-key-0002', sourceNote: '邮件', name: 'Netflix', amount: 68, accountId: card.id, cycleUnit: 'month', startDate: '2026-12-10' });
+    const s1 = await upload(token, subDraft.draftIds[0], PNG, '订阅邮件.png');
+    const subId = (await a.post(`/api/drafts/${subDraft.draftIds[0]}/confirm`, {})).data.data.id as string;
+    expect((await a.get(`/api/subscriptions/${subId}`)).data.attachments).toEqual([expect.objectContaining({ id: s1.attachmentId, fileName: '订阅邮件.png', mimeType: 'image/png' })]);
+
+    const subMod = await callTool(token, 'propose_modify', { idempotencyKey: 'sub-mod-key-1', sourceNote: '涨价邮件', targetType: 'subscription', targetId: subId, changes: { amount: 78 } });
+    const s2 = await upload(token, subMod.draftIds[0], PDF, '涨价.pdf');
+    expect((await a.post(`/api/drafts/${subMod.draftIds[0]}/confirm`, {})).data.ok).toBe(true);
+    expect((await a.get(`/api/subscriptions/${subId}`)).data.attachments.map((x: { id: string }) => x.id)).toEqual([s1.attachmentId, s2.attachmentId]);
+
+    const tx = (await a.post('/api/transactions', { kind: 'expense', amount: 3200, accountId: card.id, date: '2026-12-03', merchantName: '咖啡店' })).data.data;
+    const txMod = await callTool(token, 'propose_modify', { idempotencyKey: 'tx-mod-key-1', sourceNote: '截图', targetType: 'transaction', targetId: tx.id, changes: { amount: 35 } });
+    const t1 = await upload(token, txMod.draftIds[0], JPEG, '小票.jpg');
+    expect((await a.post(`/api/drafts/${txMod.draftIds[0]}/confirm`, {})).data.ok).toBe(true);
+    expect((await a.get(`/api/transactions/${tx.id}/attachments`)).data.items.map((x: { id: string }) => x.id)).toEqual([t1.attachmentId]);
+
+    const txDel = await callTool(token, 'propose_delete', { idempotencyKey: 'tx-del-key-1', sourceNote: '重复', targetType: 'transaction', targetId: tx.id });
+    const t2 = await upload(token, txDel.draftIds[0], PNG, '重复.png');
+    expect((await a.post(`/api/drafts/${txDel.draftIds[0]}/confirm`, {})).data.ok).toBe(true);
+    expect((await download(a, t1.attachmentId)).status).toBe(404);
+    expect((await download(a, t2.attachmentId)).status).toBe(404);
+    // 订阅的附件不受影响
+    expect((await download(a, s1.attachmentId)).status).toBe(200);
+  });
+
+  it('附件下载按用户隔离：别的用户与未登录都拿不到', async () => {
+    const { admin, a, token, submit } = await setup();
+    const one = await submit('draft-key-08');
+    const att = await upload(token, one.draftIds[0], PNG);
+    const txId = (await a.post(`/api/drafts/${one.draftIds[0]}/confirm`, {})).data.data.id as string;
+    const b = await userVia(admin, 'bob');
+    const stolen = await download(b, att.attachmentId);
+    expect(stolen.status).toBe(404);
+    expect(stolen.bytes.includes(PNG)).toBe(false);
+    expect((await b.get(`/api/transactions/${txId}/attachments`)).status).toBe(404);
+    expect((await download(null, att.attachmentId)).status).toBe(401);
+    expect((await download(a, att.attachmentId)).status).toBe(200);
+  });
+
+  it('全量导出含附件（base64），恢复后附件仍可查看下载；内容与类型对不上的文件整份拒绝', async () => {
+    const { admin, a, token, submit } = await setup();
+    const [d1, d2] = (await submit('draft-key-09', 2)).draftIds;
+    await upload(token, d1, PNG, '待确认.png');
+    await upload(token, d2, PDF, '已入账.pdf');
+    expect((await a.post(`/api/drafts/${d2}/confirm`, {})).data.ok).toBe(true);
+    const dump = (await a.get('/api/export/json')).data;
+    expect(dump.data.attachments.map((x: { fileName: string; content: string }) => [x.fileName, x.content])).toEqual([['待确认.png', b64(PNG)], ['已入账.pdf', b64(PDF)]]);
+
+    const b = await userVia(admin, 'bob');
+    expect((await b.post('/api/export/restore', dump)).status).toBe(200);
+    const [draft] = await pending(b);
+    expect(draft.attachments).toEqual([expect.objectContaining({ fileName: '待确认.png', mimeType: 'image/png', size: PNG.length })]);
+    expect((await download(b, draft.attachments[0].id)).bytes.equals(PNG)).toBe(true);
+    const tx = (await b.get('/api/transactions')).data.items[0];
+    const [pdf] = (await b.get(`/api/transactions/${tx.id}/attachments`)).data.items;
+    expect(pdf).toMatchObject({ fileName: '已入账.pdf', mimeType: 'application/pdf' });
+    expect((await download(b, pdf.id)).bytes.equals(PDF)).toBe(true);
+
+    const c = await userVia(admin, 'carol');
+    const bad = structuredClone(dump);
+    bad.data.attachments[0].mimeType = 'application/pdf';
+    expect((await c.post('/api/export/restore', bad)).status).toBe(422);
+    const notB64 = structuredClone(dump);
+    notB64.data.attachments[0].content = '不是 base64';
+    expect((await c.post('/api/export/restore', notB64)).status).toBe(422);
+    expect((await c.get('/api/accounts')).data.items).toEqual([]);
+  });
+
+  it('整库备份恢复后附件仍在', async () => {
+    const { a, token, submit } = await setup();
+    const { draftIds: [id] } = await submit('draft-key-10');
+    const att = await upload(token, id, PDF, '账单.pdf');
+    const r = await runBackup(deps.db, dir, new Date(nowMs));
+    expect(r.ok).toBe(true);
+    // 用备份文件起一个新服务，原账号登录后附件照样能看
+    app = createApp({ ...deps, db: openDatabase(path.join(dir, 'backups', (r as { fileName: string }).fileName)) });
+    const again = new Client();
+    expect((await again.post('/api/auth/login', { username: 'alice', password: 'alice password 123' })).status).toBe(200);
+    expect((await attachmentsOf(again, id))!.map((x) => x.id)).toEqual([att.attachmentId]);
+    expect((await download(again, att.attachmentId)).bytes.equals(PDF)).toBe(true);
+    void a;
+  });
+
+  it('日志里不出现附件内容（含被拒绝的上传）', async () => {
+    vi.stubEnv('VITEST', '');
+    vi.stubEnv('NODE_ENV', 'production');
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...x) => void lines.push(x.join(' ')));
+    vi.spyOn(console, 'error').mockImplementation((...x) => void lines.push(x.join(' ')));
+    try {
+      const { a, token, submit } = await setup();
+      const { draftIds: [id] } = await submit('draft-key-11');
+      const secret = Buffer.concat([PNG, Buffer.from('SECRET-RECEIPT-CONTENT-0123456789')]);
+      const att = await upload(token, id, secret, 'r.png');
+      await uploadError(token, id, Buffer.from('SECRET-NOT-AN-IMAGE-0123456789'), 'x.png');
+      await uploadError(token, id, Buffer.concat([PNG, Buffer.alloc(UPLOAD)]), 'big.png');
+      await download(a, att.attachmentId);
+      await a.get('/api/export/json');
+      expect(lines.length).toBeGreaterThan(0);
+      const all = lines.join('\n');
+      expect(all).not.toContain('SECRET');
+      expect(all).not.toContain(b64(secret).slice(0, 40));
+      expect(all).not.toContain(b64(secret).slice(-40));
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

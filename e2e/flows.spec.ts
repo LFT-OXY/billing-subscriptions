@@ -1,4 +1,5 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、AI 草稿按批次处理、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、AI 草稿按批次处理、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则、AI 附件
+import { deflateSync } from 'node:zlib';
 import iconv from 'iconv-lite';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -1201,4 +1202,99 @@ test('草稿箱：AI 经 MCP 提交的一批草稿显示「AI · 令牌名 · �
   await page.goto('/transactions');
   await expect(page.getByRole('button', { name: /^AI 面包房/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^AI 书店/ })).toHaveCount(0);
+});
+
+/** 生成一张真实可显示的 PNG（模拟小票截图：浅底加几条深色横线），给附件缩略图与预览用 */
+function receiptPng(w = 120, h = 160) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf: Buffer) => {
+    let c = 0xffffffff;
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(body));
+    return Buffer.concat([len, body, sum]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const rows = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const line = y % 18 > 12 && y > 20 && y < h - 20;
+    for (let x = 0; x < w; x++) {
+      const ink = line && x > 14 && x < (y % 36 > 18 ? w - 14 : w - 48);
+      rows.fill(ink ? 60 : 247, y * (w * 3 + 1) + 1 + x * 3, y * (w * 3 + 1) + 4 + x * 3);
+    }
+  }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+test('草稿箱：AI 经 MCP 给草稿上传截图和 PDF 后，在草稿详情看缩略图、放大预览、下载 PDF；确认后附件在交易详情里', async ({ page }) => {
+  await login(page);
+  const acc = (await (await page.request.post('/api/accounts', { data: { name: '附件测试卡', type: 'credit', currency: 'CNY', openingBalance: 0 } })).json()).data as { id: string };
+  const cat = ((await (await page.request.get('/api/categories')).json()).items as { id: string; kind: string; parentId: string | null }[]).find((c) => c.kind === 'expense' && c.parentId)!;
+  const { token } = await (await page.request.post('/api/mcp-tokens', { data: { name: '附件助手', scope: 'submit' } })).json() as { token: string };
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const r = await page.request.post('/mcp', {
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25' },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+    });
+    expect(r.status()).toBe(200);
+    const text = await r.text();
+    const body = JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data:'))!.slice(5));
+    expect(body.result.isError ?? false).toBe(false);
+    return JSON.parse(body.result.content[0].text);
+  };
+  const date = shanghaiToday();
+  const { draftIds } = await tool('submit_transaction_drafts', {
+    idempotencyKey: 'e2e-attach-batch', sourceNote: '小票照片',
+    items: [{ kind: 'expense', date, amount: 42, accountId: acc.id, merchantName: '附件超市', categoryId: cat.id }, { kind: 'expense', date, amount: 9, accountId: acc.id, merchantName: '无附件便利店', categoryId: cat.id }],
+  }) as { draftIds: string[] };
+  const png = receiptPng();
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n');
+  await tool('upload_attachment', { idempotencyKey: 'e2e-attach-png', draftId: draftIds[0], fileName: '小票.png', dataBase64: png.toString('base64') });
+  await tool('upload_attachment', { idempotencyKey: 'e2e-attach-pdf', draftId: draftIds[0], fileName: '12 月账单.pdf', dataBase64: pdf.toString('base64') });
+
+  await page.goto('/drafts?filter=ai');
+  const row = page.locator('li li').filter({ hasText: '附件超市' });
+  const files = row.locator('[data-attachments]');
+  await expect(files).toContainText('附件（2）');
+  // 没有附件的草稿不显示附件区
+  await expect(page.locator('li li').filter({ hasText: '无附件便利店' }).locator('[data-attachments]')).toHaveCount(0);
+  const thumb = files.getByRole('button', { name: '查看大图：小票.png' });
+  await expect(thumb).toBeVisible();
+  await expect.poll(() => thumb.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(120);
+  await thumb.click();
+  const preview = page.locator('[data-attachment-preview]');
+  await expect(preview.getByRole('img', { name: '小票.png' })).toBeVisible();
+  await expect.poll(() => preview.getByRole('img', { name: '小票.png' }).evaluate((img: HTMLImageElement) => img.naturalHeight)).toBe(160);
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);
+
+  const link = files.getByRole('link', { name: '下载 12 月账单.pdf' });
+  await expect(link).toContainText('12 月账单.pdf');
+  await expect(link).toContainText(`${pdf.length} B`);
+  const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
+  expect(download.suggestedFilename()).toBe('12 月账单.pdf');
+
+  // 确认后附件跟着生成的交易，在交易详情里照样能看
+  await row.getByRole('button', { name: '确认入账' }).click();
+  await expect(page.getByText('附件超市')).toHaveCount(0);
+  await page.goto('/transactions');
+  await page.getByRole('button', { name: /^附件超市/ }).click();
+  const detail = page.getByRole('dialog');
+  await expect(detail.locator('[data-attachments]')).toContainText('附件（2）');
+  await expect(detail.getByRole('button', { name: '查看大图：小票.png' })).toBeVisible();
+  await expect(detail.getByRole('link', { name: '下载 12 月账单.pdf' })).toBeVisible();
 });
