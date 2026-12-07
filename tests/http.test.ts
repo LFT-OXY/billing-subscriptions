@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../server/db/index.ts';
 import { createApp, type AppDeps } from '../server/http/app.ts';
 import { totpAt } from '../server/auth/totp.ts';
+import { LedgerService } from '../server/services/ledger.ts';
+import { ledgerOf } from '../server/services/accounts-admin.ts';
 
 const ORIGIN = 'http://localhost';
 let dir: string;
@@ -432,5 +434,60 @@ describe('会话续期', () => {
     // 登录满 30 天后仍然有效（数据库里的过期时间也从续期那次起算）
     nowMs += 2 * 86400e3;
     expect((await admin.get('/api/me')).status).toBe(200);
+  });
+});
+
+describe('交易查询：来源、类型可多选', () => {
+  // 三个来源，各有支出、收入，信用卡上再有一笔退款（退款经草稿确认入账）
+  async function seed() {
+    const admin = await setupAdmin();
+    const acc = async (name: string, type: string) => (await admin.post('/api/accounts', { name, type, currency: 'CNY' })).data.data.id as string;
+    const card = await acc('招行信用卡', 'credit');
+    const debit = await acc('建行储蓄卡', 'debit');
+    const cash = await acc('现金', 'cash');
+    const cats = (await admin.get('/api/categories')).data.items as { id: string; name: string }[];
+    const coffee = cats.find((c) => c.name === '咖啡茶饮')!.id;
+    const add = async (kind: 'expense' | 'income', accountId: string, merchantName: string, amount: number, date: string, categoryId?: string) =>
+      expect((await admin.post('/api/transactions', { kind, amount, accountId, merchantName, date, categoryId })).status).toBe(200);
+    await add('expense', card, '盒马', 26800, '2026-11-28');
+    await add('expense', card, '咖啡', 1800, '2026-12-02', coffee);
+    await add('income', card, '返现', 500, '2026-12-01');
+    await add('expense', debit, '盒马', 4500, '2026-12-03');
+    await add('income', debit, '工资', 1000000, '2026-12-01');
+    await add('expense', cash, '早餐', 800, '2026-12-03');
+    const me = (await admin.get('/api/me')).data;
+    const L = new LedgerService(deps.db, { ledgerId: ledgerOf(deps.db, me.user.id).id, userId: me.user.id, today: () => '2026-12-05' });
+    const draft = L.submitTransactionDraft('manual', { kind: 'refund', amount: 1800, date: '2026-12-04', accountId: card, merchantName: '盒马 退款' });
+    expect(draft.ok).toBe(true);
+    expect((await admin.post(`/api/drafts/${draft.data!.id}/confirm`)).status).toBe(200);
+    const names = async (qs: string) => {
+      const r = await admin.get(`/api/transactions?${qs}`);
+      expect(r.status).toBe(200);
+      return (r.data.items as { merchantName: string }[]).map((x) => x.merchantName).sort();
+    };
+    const merchants = (await admin.get('/api/merchants')).data.items as { id: string; name: string }[];
+    const hema = merchants.find((m) => m.name === '盒马')!.id;
+    return { card, debit, cash, coffee, hema, names };
+  }
+  it('多个来源：只返回这几个来源的交易；不传来源为全部', async () => {
+    const { card, debit, names } = await seed();
+    expect(await names(`accountId=${card}&accountId=${debit}`)).toEqual(['咖啡', '工资', '盒马', '盒马', '盒马 退款', '返现']);
+    expect(await names(`accountId=${debit}`)).toEqual(['工资', '盒马']);
+    expect(await names('')).toHaveLength(7);
+  });
+  it('多个类型：支出与退款一起查，不含收入；不传类型为全部', async () => {
+    const { names } = await seed();
+    expect(await names('kind=expense&kind=refund')).toEqual(['咖啡', '早餐', '盒马', '盒马', '盒马 退款']);
+    expect(await names('kind=income')).toEqual(['工资', '返现']);
+  });
+  it('多来源、多类型与关键词、日期、分类、商户、金额组合生效', async () => {
+    const { card, debit, cash, coffee, hema, names } = await seed();
+    const both = `accountId=${card}&accountId=${debit}`;
+    expect(await names(`${both}&kind=expense&kind=refund&keyword=${encodeURIComponent('盒马')}`)).toEqual(['盒马', '盒马', '盒马 退款']);
+    expect(await names(`${both}&kind=expense&kind=refund&from=2026-12-01&to=2026-12-31`)).toEqual(['咖啡', '盒马', '盒马 退款']);
+    expect(await names(`${both}&kind=expense&min=2000&max=30000`)).toEqual(['盒马', '盒马']);
+    expect(await names(`${both}&kind=expense&kind=income&categoryId=${coffee}`)).toEqual(['咖啡']);
+    expect(await names(`accountId=${debit}&accountId=${cash}&kind=expense&merchantId=${hema}`)).toEqual(['盒马']);
+    expect(await names(`accountId=${cash}&accountId=${debit}&kind=expense&from=2026-12-03&to=2026-12-03`)).toEqual(['早餐', '盒马']);
   });
 });

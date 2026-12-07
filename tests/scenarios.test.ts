@@ -56,7 +56,7 @@ describe('场景：疑似重复与退款', () => {
     expect(rejected).toEqual({ ok: false, message: '疑似重复：先选「两条都保留」或「丢弃这条」' });
     expect(L().resolveDuplicate(metro.id, 'discard').message).toBe('已丢弃重复的一条：上海地铁 ¥4.00');
     expect(L().confirmDraft(draftBy('京东', '2026-12-03').id).message).toBe('已入账：京东 退款 +¥129.00，已关联 12月1日 的原支出');
-    const refund = L().listTransactions({ kind: 'refund' }).find((x) => x.merchantName.includes('京东'))!;
+    const refund = L().listTransactions({ kinds: ['refund'] }).find((x) => x.merchantName.includes('京东'))!;
     expect([sourceKey(refund.accountId), refund.amount]).toEqual(['alipay', 12900]);
     expect(month()).toEqual({ e: 5390, g: 18290, r: 12900, i: 0, sub: 0 });
     expect(L().draftSummary()).toMatchObject({ total: 21, alipay: 16, ai: 5, suspectedDuplicate: 1, refund: 0, clean: 13 });

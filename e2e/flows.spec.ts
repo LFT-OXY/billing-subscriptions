@@ -1,4 +1,4 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、订阅到期自动记账 / 只提醒 / 跳过某期、AI 草稿按批次处理、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则、AI 附件、Bark 通知渠道、Telegram 未配置时的提示
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、订阅到期自动记账 / 只提醒 / 跳过某期、AI 草稿按批次处理、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则、AI 附件、Bark 通知渠道、Telegram 未配置时的提示、交易筛选收拢（来源多选、可删标签、刷新保留）
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { deflateSync } from 'node:zlib';
@@ -532,6 +532,7 @@ test('分类与商户：头像菜单进入，标签写进地址刷新不丢；�
   await menuOf('投资收益', '上移');
   await expect.poll(topOrder).toEqual(['投资收益', '收入']);
   await page.goto('/transactions');
+  await page.getByRole('button', { name: '筛选' }).click();
   await page.locator('#f-cat').click();
   await expect.poll(() => page.getByRole('listbox').locator('[data-slot=select-group-label]').allTextContents()).toEqual(['餐饮', '交通', '购物', '居住', '数字订阅', '宠物', '保险', '投资收益', '收入']);
   await page.keyboard.press('Escape');
@@ -1147,6 +1148,65 @@ test('交易：编辑弹窗打开期间分类被迁移删除，只改备注保�
   await expect(dialog.getByRole('button', { name: '保存' })).toBeEnabled();
   await dialog.getByRole('button', { name: '保存' }).click();
   await expect(dialog).toBeHidden();
+});
+
+test('交易筛选：顶部只有搜索、日期与「筛选」；面板里勾两个来源、选类型，条件成可删标签写进地址，刷新保留，点 × 只去掉一条，「全部清除」去掉全部', async ({ page }) => {
+  await login(page);
+  const acc = async (name: string, type: string, last4?: string) => (await (await page.request.post('/api/accounts', { data: { name, type, currency: 'CNY', last4 } })).json()).data.id as string;
+  const [card, debit, cash] = [await acc('筛选信用卡', 'credit', '0123'), await acc('筛选储蓄卡', 'debit', '4567'), await acc('筛选现金', 'cash')];
+  const today = shanghaiToday();
+  for (const [kind, accountId, merchantName] of [['expense', card, '筛选甲店'], ['income', card, '筛选返现'], ['expense', debit, '筛选乙店'], ['expense', cash, '筛选丙店']] as const)
+    expect((await page.request.post('/api/transactions', { data: { kind, amount: 1200, accountId, merchantName, date: today } })).ok()).toBe(true);
+  await page.goto('/transactions');
+  // 顶部一行只有三个控件，旧的平铺筛选（来源下拉、金额输入）不在页面上
+  await expect(page.getByLabel('关键词')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^日期范围：全部时间/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: '筛选', exact: true })).toBeVisible();
+  await expect(page.getByLabel('最低')).toHaveCount(0);
+
+  await page.getByRole('button', { name: '筛选', exact: true }).click();
+  await page.getByRole('button', { name: '来源：全部来源' }).click();
+  const list = page.getByRole('group', { name: '来源' });
+  await list.getByRole('checkbox', { name: /筛选信用卡/ }).click();
+  await list.getByRole('checkbox', { name: /筛选储蓄卡/ }).click();
+  await page.getByRole('group', { name: '类型' }).getByRole('button', { name: '支出' }).click();
+  await page.getByRole('button', { name: '完成' }).click();
+
+  const tags = page.getByRole('button', { name: /^去掉条件：/ });
+  await expect(tags).toHaveCount(2);
+  await expect(page.getByRole('button', { name: '去掉条件：来源：2 个' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '去掉条件：类型：支出' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '筛选，已选 2 个条件' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^筛选甲店/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^筛选乙店/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^筛选返现/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^筛选丙店/ })).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.getAll('accountId').sort()).toEqual([card, debit].sort());
+  expect(new URL(page.url()).searchParams.getAll('kind')).toEqual(['expense']);
+
+  // 刷新后条件仍在
+  await page.reload();
+  await expect(tags).toHaveCount(2);
+  await expect(page.getByRole('button', { name: /^筛选乙店/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^筛选丙店/ })).toHaveCount(0);
+
+  // 点来源标签的 × 只去掉来源，类型还在
+  await page.getByRole('button', { name: '去掉条件：来源：2 个' }).click();
+  await expect(tags).toHaveCount(1);
+  await expect(page.getByRole('button', { name: '去掉条件：类型：支出' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^筛选丙店/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^筛选返现/ })).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.getAll('accountId')).toEqual([]);
+
+  // 日期选「本月」写进地址；「全部清除」去掉全部标签
+  await page.getByRole('button', { name: /^日期范围：/ }).click();
+  await page.getByRole('radio', { name: '本月' }).click();
+  await expect(page.getByRole('button', { name: /^日期范围：本月/ })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('from')).toBe(`${today.slice(0, 7)}-01`);
+  await page.getByRole('button', { name: '全部清除' }).click();
+  await expect(tags).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^筛选返现/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: '筛选', exact: true })).toBeVisible();
 });
 
 test('设置：AI 接入创建「确认草稿」档令牌要二次确认，明文只显示一次，关闭后列表不出现明文；吊销后令牌立即不能用', async ({ page }) => {

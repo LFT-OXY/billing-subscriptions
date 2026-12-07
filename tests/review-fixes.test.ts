@@ -43,7 +43,7 @@ describe('同一份账单里退款排在原支出前面', () => {
       row({ line: 2, time: '2026-12-01 10:00', amount: 12900, counterparty: '京东', platformTxId: 'P100' }),
     ] });
     L.confirmAllClean();
-    const refund = L.listTransactions({ kind: 'refund' })[0];
+    const refund = L.listTransactions({ kinds: ['refund'] })[0];
     expect(refund.refundOfTx).toMatchObject({ date: '2026-12-01' });
     expect(L.monthSummary('2026-12').expense).toBe(0);
   });
@@ -60,7 +60,7 @@ describe('同一份账单里退款排在原支出前面', () => {
     const [refundDraft, expenseDraft] = L.listDrafts('all');
     L.confirmDraft(refundDraft.id);
     L.confirmDraft(expenseDraft.id);
-    expect(L.listTransactions({ kind: 'refund' })[0].refundOfTx).toMatchObject({ date: '2026-12-01' });
+    expect(L.listTransactions({ kinds: ['refund'] })[0].refundOfTx).toMatchObject({ date: '2026-12-01' });
   });
 });
 

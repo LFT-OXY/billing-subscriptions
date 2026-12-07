@@ -27,7 +27,7 @@
 - 迁移在事务里执行，迁移文件里的 `PRAGMA foreign_keys=OFF` 不生效；drizzle 用「建新表 → 拷数据 → 删旧表」重建父表时，`ON DELETE CASCADE` 的子表行会被级联删掉。重建前把要保留的子表行（只取存活父行的）暂存到临时表，重建后放回并删掉临时表；迁移测试断言子表行还在、临时表已不存在。范例 `server/db/migrations/0010_three_tx_kinds.sql:7`–`:47`、`tests/migrations.test.ts:114`。
 - 删列 / 删表的迁移要有迁移测试：在上一版结构的库上执行迁移，用 `PRAGMA table_info(<表>)` 断言实际列——drizzle 查询只读 schema 里的列，迁移漏掉某条 `DROP` 时经 `listAccounts` 之类的查询照样通过。「只接受保留字段」的测试同理：drizzle 插入会静默丢掉多余字段，`not.toHaveProperty` 永远通过，要断言返回对象的完整键集合。范例 `tests/migrations.test.ts:39`、`tests/ledger.test.ts`（`SOURCE_KEYS`）。
 
-> **注意**：`merchant_merges`（商户合并记录，工单 07）把撤销所需的数据存成 JSON 快照（被并入商户原始行、原别名、原规则、被迁移交易与草稿 ID、新加别名 ID），不进全量导出（导出 / 恢复说明写明「合并历史不随导出迁移」），`keep_id` 不加外键（保留商户之后可能被删或被并入，撤销时由 `mergeKeepGone` 拒绝）。快照里的 ID 不在 `REF_KEYS` 管辖内，所以凡是会让快照里的引用失效的操作都要同步改写快照：目前是 `deleteCategory`（有目标改指、无目标清空默认分类并丢规则，`server/services/ledger.ts:314`）。给快照新增引用字段，或新增会删 / 改分类、商户的操作时，要同步检查这里。行为由 `tests/merchant-merge.test.ts:247`、`:305` 兜底。
+> **注意**：`merchant_merges`（商户合并记录，工单 07）把撤销所需的数据存成 JSON 快照（被并入商户原始行、原别名、原规则、被迁移交易与草稿 ID、新加别名 ID），不进全量导出（导出 / 恢复说明写明「合并历史不随导出迁移」），`keep_id` 不加外键（保留商户之后可能被删或被并入，撤销时由 `mergeKeepGone` 拒绝）。快照里的 ID 不在 `REF_KEYS` 管辖内，所以凡是会让快照里的引用失效的操作都要同步改写快照：目前是 `deleteCategory`（有目标改指、无目标清空默认分类并丢规则，`server/services/ledger.ts:316`）。给快照新增引用字段，或新增会删 / 改分类、商户的操作时，要同步检查这里。行为由 `tests/merchant-merge.test.ts:247`、`:305` 兜底。
 
 ## Common Mistake: 在 `inArray` 批量查询时漏掉账本条件
 
@@ -38,6 +38,6 @@
 
 **修正**：`restoreAll` 先为文件里每个 id 生成新 id，**只改写引用字段**（`REF_KEYS`：id、各种表间 `*Id`、`refundOf`、草稿负载与标记里的交易 id；平台单号、备注等普通字符串不动）。引用对不上文件自身记录时：必填引用列整份拒绝，防止把数据挂到别人的账本上；可空列与草稿负载、标记里的历史引用（如已确认草稿的 `resultId`）恢复为空。写入前逐列校验类型、整数、枚举取值、日期与币种，不合法整份拒绝（`tests/review-fixes.test.ts`）——见质量规则表。
 
-> **注意**：`REF_KEYS`（引用字段）与 `DATE_COLUMNS`（日期列）是 `server/services/ledger.ts` 里按列名手写的白名单。给表新增引用列或日期列时必须同步加进去，否则恢复时引用不会被改写（串账本或被拒），日期不被校验。（P3 工单 05 附件表新增 `transactionId`，已加入 `REF_KEYS`，`server/services/ledger.ts:197`；附件内容在导出里是 base64，恢复时校验内容与声明类型一致、按实际内容重算大小。）目前没有测试兜底（规则表「Docs only」）。
+> **注意**：`REF_KEYS`（引用字段）与 `DATE_COLUMNS`（日期列）是 `server/services/ledger.ts` 里按列名手写的白名单。给表新增引用列或日期列时必须同步加进去，否则恢复时引用不会被改写（串账本或被拒），日期不被校验。（P3 工单 05 附件表新增 `transactionId`，已加入 `REF_KEYS`，`server/services/ledger.ts:199`；附件内容在导出里是 base64，恢复时校验内容与声明类型一致、按实际内容重算大小。）目前没有测试兜底（规则表「Docs only」）。
 
 > **注意**：删除分类（`deleteCategory(id, targetId?)`，`server/services/ledger.ts`）是「迁移再删」：交易、订阅或规则（`category_rules`）还在用而没给目标时，返回 `ok:false` 与各类数量（HTTP 409），什么都不改；给了目标（同收支类型、不是自己或自己的子分类）时，在同一事务里把交易、订阅、商户默认分类、规则、待确认草稿（`categoryId`、修改提议的 `before` / `after`）改指目标后删除。没给目标且只有商户默认分类或草稿在用时直接删：商户分类清空、草稿里的分类置空。有子分类的大类不能删（422）。迁移是系统整理，**不改交易、订阅的版本号**（撤销导入按版本号为 1 判断「没改过」，修改提议也不能因此冲突）。给任何表新增指向分类的列时，必须在这里同步加上迁移或清理，否则删分类后恢复时必填列整份被拒、可空列被悄悄清空。行为由 `tests/categories.test.ts` 兜底；「新列有没有加进来」没有测试兜底（规则表「Docs only」）。

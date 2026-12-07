@@ -5,7 +5,7 @@ export const ui = {
   common: {
     pickCategory: '请选择分类',
     save: '保存', cancel: '取消', close: '关闭', confirm: '确认', delete: '删除', edit: '编辑', back: '返回', retry: '重试', loading: '加载中', all: '全部', none: '无',
-    optional: '选填', required: '必填', more: '更多', done: '完成', skip: '跳过', next: '下一步', add: '添加', remove: '移除', reset: '清除筛选', apply: '应用',
+    optional: '选填', required: '必填', more: '更多', done: '完成', skip: '跳过', next: '下一步', add: '添加', remove: '移除', apply: '应用',
     loadFailed: '没能加载这部分内容', loadFailedHint: '可能是网络中断或服务正在重启。', networkError: '连不上服务，请检查网络后重试', sessionExpired: '登录已过期，请重新登录',
     yuan: '元', days: (n: number) => `${n} 天`, count: (n: number) => `${n} 条`, items: (n: number) => `${n} 笔`, moreCount: (n: number) => `还有 ${n} 个`, unknown: '未知', saving: '保存中…', page: '页',
   },
@@ -79,11 +79,15 @@ export const ui = {
     size: (b: number) => (b < 1024 ? `${b} B` : b < 1024 * 1024 ? `${Math.round(b / 1024)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`),
   },
   tx: {
-    title: '交易', lead: '所有已入账的记录', keyword: '关键词', keywordPh: '商户或备注', date: '日期', from: '开始', to: '结束', account: '来源', category: '分类', merchant: '商户', amount: '金额（元）', min: '最低', max: '最高',
-    allAccounts: '全部来源', allCategories: '全部分类', allMerchants: '全部商户', emptyTitle: '还没有交易', emptyLead: '记一笔或导入一份账单，入账的记录会按日期排在这里。', noMatch: '没有符合条件的交易', noMatchLead: '换个关键词或放宽日期、金额范围试试。',
+    title: '交易', lead: '所有已入账的记录', keyword: '关键词', date: '日期', from: '开始', to: '结束', account: '来源', category: '分类', merchant: '商户', amount: '金额（元）', min: '最低', max: '最高',
+    allCategories: '全部分类', allMerchants: '全部商户', emptyTitle: '还没有交易', emptyLead: '记一笔或导入一份账单，入账的记录会按日期排在这里。', noMatch: '没有符合条件的交易', noMatchLead: '换个关键词或放宽日期、金额范围试试。',
     dayCount: (n: number) => `${n} 笔`, loadMore: '加载更多', original: (s: string) => `原币 ${s}`, fxFallback: '替代日期汇率', refundOf: (s: string) => `退款 · 原支出 ${s}`, byOriginal: (s: string) => `按原支出：${s}`, subscription: (s: string) => s,
     detail: '交易详情', kind: '类型', source: '录入方式', version: (n: number) => `第 ${n} 版`, platformTxId: '平台交易单号', merchantOrderId: '商户单号', counterparty: '交易对方', payMethod: '付款方式原文', status: '状态原文',
     deleteTitle: '删除这笔交易？', deleteBody: '删除后不能恢复；如果是订阅自动记的一笔，那一期会转为已跳过，不再补记。', undoAuto: '撤销自动记账', note: '备注', time: '时间', export: '导出 CSV',
+    // 筛选收拢：常驻搜索、日期按钮与「筛选」，其余条件在面板里
+    searchPh: '搜索商户、备注', filter: '筛选', filterCount: (n: number) => `筛选，已选 ${n} 个条件`, clearFilters: '清除条件', kinds: '类型', amountShort: '金额', dateRange: '日期范围', custom: '自选',
+    presets: { all: '全部时间', month: '本月', last: '上月', last3: '近 3 个月', last30: '近 30 天', year: '今年' } as Record<string, string>,
+    tag: (k: string, v: string) => `${k}：${v}`, nSources: (n: number) => `${n} 个`, kindSep: '、', unbounded: '不限', rangeSep: ' – ', openEnd: '…',
   },
   quickAdd: {
     title: '记一笔', expense: '支出', income: '收入', amount: '金额', payAccount: '付款来源', inAccount: '入账来源',

@@ -178,7 +178,7 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
     if (q.from && q.to && q.from > q.to) return fail(msg.mcp.badRange);
     // 多取一条判断是否还有下一页
     const rows = ledger.listTransactions({
-      from: q.from || undefined, to: q.to || undefined, accountId: q.accountId || undefined, categoryId: q.categoryId || undefined,
+      from: q.from || undefined, to: q.to || undefined, accountIds: q.accountId ? [q.accountId] : undefined, categoryId: q.categoryId || undefined,
       merchantId: q.merchantId || undefined, keyword: q.keyword || undefined, limit: limit + 1, offset,
     });
     return json({

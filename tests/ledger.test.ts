@@ -114,7 +114,7 @@ describe('账户与记账', () => {
     const names = (q: Parameters<typeof L.listTransactions>[0]) => L.listTransactions(q).map((t) => `${t.merchantName}${t.amount}`);
     expect(names({ keyword: '拿铁' })).toEqual(['瑞幸咖啡3600']);
     expect(names({ from: '2026-12-02', to: '2026-12-03' })).toEqual(['京东12900']);
-    expect(names({ accountId: a.card })).toEqual(['京东12900']);
+    expect(names({ accountIds: [a.card] })).toEqual(['京东12900']);
     expect(names({ categoryId: L.categoryIdByKey('food')! })).toEqual(['瑞幸咖啡1500', '瑞幸咖啡3600']);
     const m = L.merchantFor('瑞幸咖啡')!;
     expect(names({ merchantId: m.id, min: 2000 })).toEqual(['瑞幸咖啡3600']);

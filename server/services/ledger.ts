@@ -163,12 +163,14 @@ export interface TxQuery {
   keyword?: string;
   from?: string;
   to?: string;
-  accountId?: string;
+  /** 多个来源取并集；不传或为空表示全部来源 */
+  accountIds?: string[];
   categoryId?: string;
   merchantId?: string;
   min?: number;
   max?: number;
-  kind?: TxKind;
+  /** 多个类型取并集；不传或为空表示全部类型 */
+  kinds?: TxKind[];
   limit?: number;
   offset?: number;
 }
@@ -1065,7 +1067,7 @@ export class LedgerService {
     }
     if (q.from) conds.push(gte(transactions.date, q.from));
     if (q.to) conds.push(lte(transactions.date, q.to));
-    if (q.accountId) conds.push(eq(transactions.accountId, q.accountId));
+    if (q.accountIds?.length) conds.push(inArray(transactions.accountId, q.accountIds));
     if (q.categoryId) {
       const ids = [q.categoryId, ...[...cats.values()].filter((c) => c.parentId === q.categoryId).map((c) => c.id)];
       // 与统计口径一致：关联了原支出的退款按原支出的分类筛选（原支出没有分类时用退款自己的），统计页点分类跳过来才对得上
@@ -1076,7 +1078,7 @@ export class LedgerService {
     if (q.merchantId) conds.push(eq(transactions.merchantId, q.merchantId));
     if (q.min != null) conds.push(sql`abs(${transactions.amount}) >= ${q.min}`);
     if (q.max != null) conds.push(sql`abs(${transactions.amount}) <= ${q.max}`);
-    if (q.kind) conds.push(eq(transactions.kind, q.kind));
+    if (q.kinds?.length) conds.push(inArray(transactions.kind, q.kinds));
     let query = this.db.select().from(transactions).where(and(...conds)).orderBy(desc(transactions.date), sql`coalesce(${transactions.time}, '') desc`, desc(transactions.createdAt)).$dynamic();
     if (q.limit) query = query.limit(q.limit).offset(q.offset ?? 0);
     const rows = query.all();

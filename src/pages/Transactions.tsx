@@ -1,50 +1,84 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
-import { ArrowDown, ArrowUp, Download, FileText, Info, PenLine, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, Download, FileText, Info, PenLine, RotateCcw, Search, SlidersHorizontal, Trash2, Undo2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
+import { cn } from 'cn';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Attachments } from '@/components/Attachments';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Card, categoryItems, ConfirmDialog, EmptyState, ErrorState, Field, Money, PageHeader, SkeletonRows, StatusTag, mdw } from '@/components/common';
+import { FilterTags, SourcePicker, ToggleChips, type SourceGroup } from '@/components/filters';
 import { Select } from '@/components/ui/select';
 import { DatePicker } from '@/components/ui/calendar';
 import { useQuickAdd } from '@/components/QuickAdd';
 import { api, ApiError, type Result } from '@/lib/api';
 import { formatMoney, t, toMajor, toMinor } from '@/lib/i18n';
-import { useAccounts, useCategories, useLedgerAction, useMerchants, useTransactions } from '@/lib/queries';
-import type { Attachment, Tx } from '@/lib/types';
+import { useAccounts, useCategories, useLedgerAction, useMe, useMerchants, useTransactions } from '@/lib/queries';
+import type { Account, Attachment, Tx } from '@/lib/types';
+import { addDays, addMonths, monthEnd } from '@shared/dates.ts';
 
 const x = t.ui.tx;
 const KIND_ICON = { expense: ArrowUp, income: ArrowDown, refund: RotateCcw };
-const FILTER_KEYS = ['keyword', 'from', 'to', 'accountId', 'categoryId', 'merchantId', 'min', 'max'] as const;
+const KINDS = ['expense', 'income', 'refund'] as const;
+type Kind = (typeof KINDS)[number];
+// 网址里的条件：来源 accountId、类型 kind 可重复出现（多选）；金额按元写，查询时换成分
+const SINGLE_KEYS = ['keyword', 'from', 'to', 'categoryId', 'merchantId', 'min', 'max'] as const;
+const MULTI_KEYS = ['accountId', 'kind'] as const;
+// 面板里的条件：这些才显示为可删标签、计入「筛选」按钮上的数量
+const PANEL_KEYS = ['accountId', 'kind', 'categoryId', 'merchantId', 'min', 'max'] as const;
 const PAGE = 100;
+// 来源分组顺序与设计稿一致：信用卡、花呗 / 白条、储蓄卡、支付平台、现金
+const SOURCE_ORDER: Account['type'][] = ['credit', 'credit_line', 'debit', 'platform', 'cash'];
+
+type Preset = 'all' | 'month' | 'last' | 'last3' | 'last30' | 'year';
+const PRESETS: Preset[] = ['all', 'month', 'last', 'last3', 'last30', 'year'];
+/** 常用日期范围的起止；「本月」「今年」与统计页一样含今天以后的日子 */
+function presetRange(p: Preset, today: string): [string, string] {
+  const ym = today.slice(0, 7);
+  if (p === 'month') return [`${ym}-01`, monthEnd(ym)];
+  if (p === 'last') return [`${addMonths(ym, -1)}-01`, monthEnd(addMonths(ym, -1))];
+  if (p === 'last3') return [`${addMonths(ym, -2)}-01`, monthEnd(ym)];
+  if (p === 'last30') return [addDays(today, -29), today];
+  if (p === 'year') return [`${today.slice(0, 4)}-01-01`, `${today.slice(0, 4)}-12-31`];
+  return ['', ''];
+}
+
+const DESKTOP = '(min-width: 768px)';
+/** 桌面用弹层、手机用底部抽屉：跟随视口宽度切换 */
+function useDesktop() {
+  return useSyncExternalStore(
+    (cb) => { const m = window.matchMedia(DESKTOP); m.addEventListener('change', cb); return () => m.removeEventListener('change', cb); },
+    () => window.matchMedia(DESKTOP).matches,
+  );
+}
 
 export function Transactions() {
   const [params, setParams] = useSearchParams();
   const [limit, setLimit] = useState(PAGE);
-  const accounts = useAccounts(true);
-  const cats = useCategories();
-  const merchants = useMerchants();
   const quick = useQuickAdd();
   const [open, setOpen] = useState<Tx | null>(null);
-  // 筛选写在网址里；金额按元输入，查询时换成分
   const qs = useMemo(() => {
     const p = new URLSearchParams();
-    for (const k of FILTER_KEYS) {
+    for (const k of SINGLE_KEYS) {
       const v = params.get(k);
       if (!v) continue;
       p.set(k, k === 'min' || k === 'max' ? String(toMinor(Number(v))) : v);
     }
+    for (const k of MULTI_KEYS) for (const v of params.getAll(k)) if (v) p.append(k, v);
     p.set('limit', String(limit));
     return p.toString();
   }, [params, limit]);
   const q = useTransactions(qs);
-  const filtered = FILTER_KEYS.some((k) => params.get(k));
-  const set = (k: string, v: string) => {
+  const filtered = [...SINGLE_KEYS, ...MULTI_KEYS].some((k) => params.get(k));
+  /** 改一组网址参数：数组写成重复的同名参数，空值删掉 */
+  const update = (changes: Record<string, string | string[]>) => {
     const next = new URLSearchParams(params);
-    if (v) next.set(k, v);
-    else next.delete(k);
+    for (const [k, v] of Object.entries(changes)) {
+      next.delete(k);
+      for (const one of Array.isArray(v) ? v : [v]) if (one) next.append(k, one);
+    }
     setParams(next, { replace: true });
     setLimit(PAGE);
   };
@@ -53,45 +87,10 @@ export function Transactions() {
     for (const tx of q.data?.items ?? []) m.set(tx.date, [...(m.get(tx.date) ?? []), tx]);
     return [...m];
   }, [q.data]);
-  const catList = cats.data?.items ?? [];
   return (
     <>
       <PageHeader title={x.title} subtitle={x.lead} actions={<a href="/api/export/transactions.csv" className={buttonVariants({ variant: 'secondary' })}><Download aria-hidden />{x.export}</a>} />
-      <Card className="mb-4">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.3fr_1.6fr_1fr_1fr_1fr_1.2fr]">
-          <Field label={x.keyword} htmlFor="f-kw">
-            <div className="relative"><Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-text-2" aria-hidden />
-              <Input id="f-kw" key={`kw-${params.get('keyword') ?? ''}`} className="pl-9" placeholder={x.keywordPh} defaultValue={params.get('keyword') ?? ''} onKeyDown={(e) => e.key === 'Enter' && set('keyword', (e.target as HTMLInputElement).value.trim())} onBlur={(e) => set('keyword', e.target.value.trim())} />
-            </div>
-          </Field>
-          <Field label={x.date}>
-            <div className="flex items-center gap-1.5">
-              <DatePicker aria-label={x.from} clearable value={params.get('from') ?? ''} onChange={(v) => set('from', v)} />
-              <span className="text-text-2">–</span>
-              <DatePicker aria-label={x.to} clearable value={params.get('to') ?? ''} onChange={(v) => set('to', v)} />
-            </div>
-          </Field>
-          <Field label={x.account} htmlFor="f-acc">
-            <Select id="f-acc" value={params.get('accountId') ?? ''} onValueChange={(v) => set('accountId', v)}
-              items={[{ value: '', label: x.allAccounts }, ...(accounts.data?.items ?? []).map((a) => ({ value: a.id, label: a.name }))]} />
-          </Field>
-          <Field label={x.category} htmlFor="f-cat">
-            <Select id="f-cat" value={params.get('categoryId') ?? ''} onValueChange={(v) => set('categoryId', v)} items={[{ value: '', label: x.allCategories }, ...categoryItems(catList)]} />
-          </Field>
-          <Field label={x.merchant} htmlFor="f-m">
-            <Select id="f-m" value={params.get('merchantId') ?? ''} onValueChange={(v) => set('merchantId', v)}
-              items={[{ value: '', label: x.allMerchants }, ...(merchants.data?.items ?? []).map((m) => ({ value: m.id, label: m.name }))]} />
-          </Field>
-          <Field label={x.amount}>
-            <div className="flex items-center gap-1.5">
-              <Input key={`min-${params.get('min') ?? ''}`} inputMode="decimal" aria-label={x.min} placeholder={x.min} className="num" defaultValue={params.get('min') ?? ''} onBlur={(e) => set('min', e.target.value.trim())} />
-              <span className="text-text-2">–</span>
-              <Input key={`max-${params.get('max') ?? ''}`} inputMode="decimal" aria-label={x.max} placeholder={x.max} className="num" defaultValue={params.get('max') ?? ''} onBlur={(e) => set('max', e.target.value.trim())} />
-            </div>
-          </Field>
-        </div>
-        {filtered && <div className="mt-3 text-right"><button className="text-[14px] font-semibold text-accent-text" onClick={() => setParams({}, { replace: true })}>{t.ui.common.reset}</button></div>}
-      </Card>
+      <FilterBar params={params} update={update} />
       {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card> : q.isPending ? <Card><SkeletonRows rows={6} /></Card> : !groups.length ? (
         <Card>{filtered ? <EmptyState icon={Search} title={x.noMatch} lead={x.noMatchLead} /> : <EmptyState icon={FileText} title={x.emptyTitle} lead={x.emptyLead} action={<Button onClick={quick.open}>{t.ui.nav.quickAdd}</Button>} />}</Card>
       ) : (
@@ -106,6 +105,153 @@ export function Transactions() {
         </div>
       )}
       <TxDialog tx={open} onClose={() => setOpen(null)} />
+    </>
+  );
+}
+
+type Update = (changes: Record<string, string | string[]>) => void;
+
+/** 顶部一行：搜索框、日期按钮、「筛选」按钮；下面是已选条件的可删标签 */
+function FilterBar({ params, update }: { params: URLSearchParams; update: Update }) {
+  const accounts = useAccounts(true);
+  const cats = useCategories();
+  const merchants = useMerchants();
+  const accList = accounts.data?.items ?? [];
+  const catList = cats.data?.items ?? [];
+  const sources = params.getAll('accountId').filter(Boolean);
+  const kinds = params.getAll('kind').filter((k): k is Kind => (KINDS as readonly string[]).includes(k));
+  const min = params.get('min') ?? '';
+  const max = params.get('max') ?? '';
+  const catName = (id: string) => {
+    const c = catList.find((v) => v.id === id);
+    const parent = c?.parentId ? catList.find((v) => v.id === c.parentId) : null;
+    return c ? (parent ? `${parent.name} / ${c.name}` : c.name) : t.ui.common.unknown;
+  };
+  const tags = [
+    sources.length && { key: 'accountId', label: x.tag(x.account, sources.length === 1 ? accList.find((a) => a.id === sources[0])?.name ?? t.ui.common.unknown : x.nSources(sources.length)), onRemove: () => update({ accountId: [] }) },
+    kinds.length && { key: 'kind', label: x.tag(x.kinds, kinds.map((k) => t.kind[k]).join(x.kindSep)), onRemove: () => update({ kind: [] }) },
+    params.get('categoryId') && { key: 'categoryId', label: x.tag(x.category, catName(params.get('categoryId')!)), onRemove: () => update({ categoryId: '' }) },
+    params.get('merchantId') && { key: 'merchantId', label: x.tag(x.merchant, merchants.data?.items.find((m) => m.id === params.get('merchantId'))?.name ?? t.ui.common.unknown), onRemove: () => update({ merchantId: '' }) },
+    (min || max) && { key: 'amount', label: x.tag(x.amountShort, `${min || x.unbounded}${x.rangeSep}${max || x.unbounded}`), onRemove: () => update({ min: '', max: '' }) },
+  ].filter((v): v is { key: string; label: string; onRemove: () => void } => !!v);
+  const clearPanel = () => update(Object.fromEntries(PANEL_KEYS.map((k) => [k, ''])));
+  const sourceGroups: SourceGroup[] = SOURCE_ORDER.map((type) => ({
+    label: t.accountType[type],
+    items: accList.filter((a) => a.type === type).map((a) => ({ id: a.id, name: a.name, last4: a.last4 })),
+  })).filter((g) => g.items.length);
+  const panel = (
+    <div className="grid gap-4">
+      <div className="grid gap-2">
+        <p className="text-[14px] font-medium text-text-2">{x.account}</p>
+        <SourcePicker label={x.account} groups={sourceGroups} value={sources} onChange={(ids) => update({ accountId: ids })} />
+      </div>
+      <div className="grid gap-2">
+        <p className="text-[14px] font-medium text-text-2">{x.kinds}</p>
+        <ToggleChips multiple label={x.kinds} value={kinds} onChange={(v) => update({ kind: v })} options={KINDS.map((k) => ({ value: k, label: t.kind[k] }))} />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label={x.category} htmlFor="f-cat">
+          <Select id="f-cat" value={params.get('categoryId') ?? ''} onValueChange={(v) => update({ categoryId: v })} items={[{ value: '', label: x.allCategories }, ...categoryItems(catList)]} />
+        </Field>
+        <Field label={x.merchant} htmlFor="f-m">
+          <Select id="f-m" value={params.get('merchantId') ?? ''} onValueChange={(v) => update({ merchantId: v })}
+            items={[{ value: '', label: x.allMerchants }, ...(merchants.data?.items ?? []).map((m) => ({ value: m.id, label: m.name }))]} />
+        </Field>
+      </div>
+      <Field label={x.amount}>
+        <div className="flex items-center gap-1.5">
+          <Input key={`min-${min}`} inputMode="decimal" aria-label={x.min} placeholder={x.min} className="num" defaultValue={min} onBlur={(e) => update({ min: e.target.value.trim() })} />
+          <span className="text-text-2">–</span>
+          <Input key={`max-${max}`} inputMode="decimal" aria-label={x.max} placeholder={x.max} className="num" defaultValue={max} onBlur={(e) => update({ max: e.target.value.trim() })} />
+        </div>
+      </Field>
+    </div>
+  );
+  return (
+    <div className="mb-4 grid gap-3">
+      <div className="grid grid-cols-2 gap-2.5 md:flex">
+        <div className="relative col-span-2 md:flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-text-2" aria-hidden />
+          <Input type="search" aria-label={x.keyword} key={`kw-${params.get('keyword') ?? ''}`} className="pl-9" placeholder={x.searchPh} defaultValue={params.get('keyword') ?? ''}
+            onKeyDown={(e) => e.key === 'Enter' && update({ keyword: (e.target as HTMLInputElement).value.trim() })} onBlur={(e) => update({ keyword: e.target.value.trim() })} />
+        </div>
+        <DateButton from={params.get('from') ?? ''} to={params.get('to') ?? ''} onChange={(from, to) => update({ from, to })} />
+        <FilterPanel count={tags.length} onClear={clearPanel}>{panel}</FilterPanel>
+      </div>
+      <FilterTags tags={tags} onClearAll={clearPanel} />
+    </div>
+  );
+}
+
+/** 日期按钮：显示当前范围；弹层里是常用范围（2 列）与自选起止 */
+function DateButton({ from, to, onChange }: { from: string; to: string; onChange: (from: string, to: string) => void }) {
+  const me = useMe();
+  const [open, setOpen] = useState(false);
+  const today = me.data?.today ?? '';
+  const preset = PRESETS.find((p) => { const [f, e] = presetRange(p, today); return f === from && e === to; });
+  const label = preset ? x.presets[preset] : `${from || x.openEnd}${x.rangeSep}${to || x.openEnd}`;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger aria-label={`${x.dateRange}：${label}`} className={cn(buttonVariants({ variant: 'secondary' }), 'h-11 min-w-0 justify-center md:w-auto')}>
+        <CalendarDays aria-hidden />
+        <span className="num truncate">{label}</span>
+        <ChevronDown className="size-4 shrink-0 text-text-2" aria-hidden />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="glass-pop w-[300px] gap-3 p-3">
+        <ToggleChips label={x.dateRange} value={preset ?? ('' as Preset)} className="grid grid-cols-2 [&>button]:justify-center"
+          options={PRESETS.map((p) => ({ value: p, label: x.presets[p] }))}
+          onChange={(p) => { const [f, e] = presetRange(p, today); onChange(f, e); setOpen(false); }} />
+        <p className="px-0.5 text-[13px] font-medium text-text-2">{x.custom}</p>
+        <div className="flex items-center gap-1.5">
+          <DatePicker aria-label={x.from} clearable value={from} onChange={(v) => onChange(v, to)} />
+          <span className="text-text-2">–</span>
+          <DatePicker aria-label={x.to} clearable value={to} onChange={(v) => onChange(from, v)} />
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** 「筛选」按钮与面板：桌面弹层（约 380px），手机底部抽屉；条件改了立刻生效，「完成」只是收起 */
+function FilterPanel({ count, onClear, children }: { count: number; onClear: () => void; children: ReactNode }) {
+  const desktop = useDesktop();
+  const [open, setOpen] = useState(false);
+  const trigger = (
+    <>
+      <SlidersHorizontal aria-hidden />
+      {x.filter}
+      {count > 0 && <span className="num grid h-5 min-w-5 place-items-center rounded-full bg-white/25 px-1.5 text-[13px] font-semibold">{count}</span>}
+    </>
+  );
+  const triggerClass = cn(buttonVariants({ variant: count ? 'default' : 'secondary' }), 'h-11 min-w-0 justify-center');
+  const label = count ? x.filterCount(count) : x.filter;
+  const footer = (
+    <div className="flex items-center justify-between border-t border-sep pt-3">
+      <Button variant="ghost" onClick={onClear}>{x.clearFilters}</Button>
+      <Button onClick={() => setOpen(false)}>{t.ui.common.done}</Button>
+    </div>
+  );
+  if (desktop) {
+    return (
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger aria-label={label} className={triggerClass}>{trigger}</PopoverTrigger>
+        <PopoverContent align="end" className="glass-pop max-h-[calc(100dvh-120px)] w-[380px] gap-4 overflow-y-auto p-4">
+          {children}
+          {footer}
+        </PopoverContent>
+      </Popover>
+    );
+  }
+  return (
+    <>
+      <button type="button" aria-label={label} aria-haspopup="dialog" className={triggerClass} onClick={() => setOpen(true)}>{trigger}</button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogTitle className="pr-10 text-[19px] font-semibold">{x.filter}</DialogTitle>
+          {children}
+          {footer}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

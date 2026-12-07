@@ -313,8 +313,10 @@ export function createApp(deps: AppDeps) {
   authed.get('/transactions', (c) => {
     const q = c.req.query();
     const query: TxQuery = {
-      keyword: q.keyword || undefined, from: q.from || undefined, to: q.to || undefined, accountId: q.accountId || undefined, categoryId: q.categoryId || undefined,
-      merchantId: q.merchantId || undefined, min: num(q.min), max: num(q.max), kind: (q.kind as TxQuery['kind']) || undefined, limit: Math.min(num(q.limit) ?? 200, 1000), offset: num(q.offset) ?? 0,
+      keyword: q.keyword || undefined, from: q.from || undefined, to: q.to || undefined, categoryId: q.categoryId || undefined,
+      merchantId: q.merchantId || undefined, min: num(q.min), max: num(q.max),
+      // 来源、类型可多选：同名参数重复出现，如 accountId=a&accountId=b；空值忽略
+      accountIds: (c.req.queries('accountId') ?? []).filter(Boolean), kinds: (c.req.queries('kind') ?? []).filter(Boolean) as NonNullable<TxQuery['kinds']>, limit: Math.min(num(q.limit) ?? 200, 1000), offset: num(q.offset) ?? 0,
     };
     const items = L(c).listTransactions(query);
     return c.json({ items, hasMore: items.length === query.limit });

@@ -256,7 +256,7 @@ describe('分类占比：服务层', () => {
   it('点分类打开的交易页能对上：退款本身没有分类时，也按原支出的分类出现在筛选结果里', () => {
     const env = createReportsEnv();
     const L = env.ledger;
-    const refund = L.listTransactions({ kind: 'refund' }).find((x) => x.refundOf);
+    const refund = L.listTransactions({ kinds: ['refund'] }).find((x) => x.refundOf);
     expect(refund).toBeDefined();
     expect(L.editTransaction(refund!.id, { categoryId: null }, refund!.version).ok).toBe(true);
     const from = `${monthOf(refund!.date)}-01`;
