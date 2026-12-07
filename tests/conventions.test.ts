@@ -53,3 +53,27 @@ describe('图表系列色只用于图形，文字与数值用文字色令牌', (
     expect(hits).toEqual([]);
   });
 });
+
+describe('写操作只经两个封装，组件里不另写 useMutation', () => {
+  it('useMutation( 只出现在 useLedgerAction（账本）与 useApiMutation（非账本）里各一次', () => {
+    const ALLOWED: Record<string, number> = { 'src/lib/queries.ts': 1, 'src/pages/Settings.tsx': 1 };
+    const hits = files(path.join(root, 'src'), /\.tsx?$/).flatMap((f) => {
+      const n = (stripComments(readFileSync(f, 'utf8')).match(/\buseMutation\s*\(/g) ?? []).length;
+      return n > (ALLOWED[rel(f)] ?? 0) ? [`${rel(f)}  useMutation( ×${n}`] : [];
+    });
+    expect(hits).toEqual([]);
+  });
+});
+
+describe('蓝色操作色用 accent-c / accent-text，不用 Tailwind 的 accent（映射到灰色 --fill）', () => {
+  it('src/ 下（shadcn 组件 src/components/ui/ 除外）不出现 bg-accent、border-accent 等灰色 accent 类与 var(--accent)', () => {
+    // shadcn 组件里的 focus:bg-accent 就是要灰色悬停底，保留
+    const GREY_ACCENT = /\b(?:bg|text|border|ring|outline|fill|stroke|from|via|to|divide|decoration|shadow|caret)-accent(?![\w-])|-accent-foreground\b|var\(--accent\)/;
+    const hits = files(path.join(root, 'src'), /\.tsx?$/)
+      .filter((f) => !rel(f).startsWith('src/components/ui/'))
+      .flatMap((f) => stripComments(readFileSync(f, 'utf8')).split('\n').map((l, i) => [rel(f), i + 1, l] as const))
+      .filter(([, , l]) => GREY_ACCENT.test(l))
+      .map(([f, n, l]) => `${f}:${n}  ${l.trim().slice(0, 80)}`);
+    expect(hits).toEqual([]);
+  });
+});
