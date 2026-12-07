@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { Archive, ArchiveRestore, Banknote, CreditCard, Landmark, Pencil, Plus, Wallet } from 'lucide-react';
+import { Archive, ArchiveRestore, Banknote, CreditCard, Landmark, MoreHorizontal, Pencil, Plus, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Card, EmptyState, ErrorState, Field, PageHeader, SkeletonRows, StatusTag } from '@/components/common';
 import { Select } from '@/components/ui/select';
 import { api, ApiError, type Result } from '@/lib/api';
@@ -45,19 +46,30 @@ export function Accounts() {
                 <Card className="px-5 py-1">
                   <ul>
                     {list.map((x) => (
-                      <li key={x.id} className="flex flex-wrap items-center gap-3 border-t border-sep py-3.5 first:border-t-0">
+                      <li key={x.id} className="flex items-center gap-3 border-t border-sep py-3.5 first:border-t-0">
                         <span className="grid size-10 shrink-0 place-items-center rounded-[12px] bg-fill text-text-2"><Icon className="size-5" aria-hidden /></span>
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-[16px] font-medium">{x.name}</p>
-                          <p className="num flex flex-wrap gap-x-2 text-[14px] text-text-2">
+                          <p className="num flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] text-text-2">
                             <span>{x.typeLabel}</span>{x.last4 && <span>{a.last4(x.last4)}</span>}{x.currency !== 'CNY' && <span>{x.currency}</span>}
+                            {/* 手机上标签放进副标题行，不和名称抢宽度 */}
+                            {x.noBillImport && <span className="md:hidden"><StatusTag tone="neutral" label={a.noBill} /></span>}
                           </p>
                         </div>
-                        {x.noBillImport && <StatusTag tone="neutral" label={a.noBill} />}
-                        <div className="flex gap-1.5">
+                        {x.noBillImport && <span className="shrink-0 max-md:hidden"><StatusTag tone="neutral" label={a.noBill} /></span>}
+                        <div className="flex shrink-0 gap-1.5 max-md:hidden">
                           <Button size="sm" variant="ghost" onClick={() => setForm({ edit: x })}><Pencil aria-hidden />{t.ui.common.edit}</Button>
                           <Button size="sm" variant="ghost" onClick={() => archive.mutate({ id: x.id })}><Archive aria-hidden />{a.archive}</Button>
                         </div>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger aria-label={a.more(x.name)} className="-m-1.5 grid size-11 shrink-0 place-items-center rounded-full text-text-2 outline-none hover:bg-fill hover:text-text focus-visible:ring-3 focus-visible:ring-ring/50 md:hidden">
+                            <MoreHorizontal className="size-[18px]" aria-hidden />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onClick={() => setForm({ edit: x })}><Pencil aria-hidden />{t.ui.common.edit}</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => archive.mutate({ id: x.id })}><Archive aria-hidden />{a.archive}</DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </li>
                     ))}
                   </ul>

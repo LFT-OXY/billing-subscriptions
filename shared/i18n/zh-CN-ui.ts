@@ -92,7 +92,7 @@ export const ui = {
   },
   accounts: {
     title: '来源', lead: '每笔钱从哪付，记账和筛选时用', add: '添加来源', groups: { credit: '信用卡与花呗', debit: '储蓄卡', platform: '支付平台', cash: '现金' } as Record<string, string>,
-    last4: (s: string) => `尾号 ${s}`, noBill: '无账单导入', noBillHint: '这个来源上的订阅到期当天自动记账', archive: '归档', unarchive: '恢复', archived: '已归档',
+    last4: (s: string) => `尾号 ${s}`, more: (n: string) => `「${n}」的更多操作`, noBill: '无账单导入', noBillHint: '这个来源上的订阅到期当天自动记账', archive: '归档', unarchive: '恢复', archived: '已归档',
     formAdd: '添加来源', formEdit: '编辑来源', name: '名称', namePh: '例如：招商银行信用卡', type: '类型', currency: '币种', last4Label: '卡号后四位',
     emptyTitle: '还没有来源', emptyLead: '先添加一个常用的付款来源，记账和导入账单都要用到它。', showArchived: (n: number) => `已归档（${n}）`,
   },

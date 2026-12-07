@@ -33,13 +33,16 @@ function row(o: Partial<StandardRow> & { amount: number; counterparty: string })
   return { line: seq, time: '2026-12-03 10:00:00', direction: '支出', goods: '', payMethod: '余额', status: '交易成功', platformTxId: `T${seq}`, merchantOrderId: `M${seq}`, txType: '', note: '', raw: { 原文: `第 ${seq} 行` }, ...o };
 }
 
+/** 来源记录的全部字段：名称、类型、币种、卡号后四位、归档，加上标识、排序、版本等内部字段（无账单导入由工单 04 删除） */
+const SOURCE_KEYS = ['id', 'ledgerId', 'name', 'type', 'currency', 'last4', 'noBillImport', 'archived', 'sort', 'version', 'createdAt'];
+
 describe('账户与记账', () => {
   it('来源只有名称、类型、币种、卡号后四位和归档，不带余额、期初、校准、还款日', () => {
     const env = createTestEnv();
     const a = basicAccounts(env);
     const card = env.ledger.listAccounts().find((x) => x.id === a.card)!;
     expect(card).toMatchObject({ name: '招行信用卡', type: 'credit', currency: 'CNY', last4: '0123', archived: false });
-    for (const k of ['openingBalance', 'openingDate', 'repaymentDay', 'lastCalibratedOn', 'balance', 'balanceCNY']) expect(card).not.toHaveProperty(k);
+    expect(Object.keys(card).sort()).toEqual([...SOURCE_KEYS, 'typeLabel'].sort());
   });
   it('新建、编辑来源只接受保留字段：传入余额、期初、还款日被忽略', () => {
     const L = createTestEnv().ledger;
@@ -48,9 +51,12 @@ describe('账户与记账', () => {
     expect(added.ok).toBe(true);
     const edited = L.updateAccount(added.data!.id, { name: '花呗 2', last4: '8888', ...extra } as never, added.data!.version);
     expect(edited.ok).toBe(true);
+    // 新建、编辑返回的记录与列表里的来源都只有保留字段：多传的字段没有被存下
+    expect(Object.keys(added.data!).sort()).toEqual([...SOURCE_KEYS].sort());
+    expect(Object.keys(edited.data!).sort()).toEqual([...SOURCE_KEYS].sort());
     const acc = L.listAccounts().find((x) => x.id === added.data!.id)!;
     expect(acc).toMatchObject({ name: '花呗 2', type: 'credit_line', last4: '8888' });
-    for (const k of Object.keys(extra)) expect(acc).not.toHaveProperty(k);
+    expect(Object.keys(acc).sort()).toEqual([...SOURCE_KEYS, 'typeLabel'].sort());
   });
   it('记一笔：金额为 0、同一账户转账、跨币种缺到账金额被拒绝，并指出字段', () => {
     const env = createTestEnv();

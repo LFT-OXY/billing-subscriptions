@@ -53,6 +53,10 @@ describe('迁移：来源去掉余额相关列', () => {
     sqlite.close();
 
     const db = openDatabase(file);
+    const columns = (db.$client.prepare('PRAGMA table_info(accounts)').all() as { name: string }[]).map((c) => c.name);
+    for (const c of ['opening_balance', 'opening_date', 'repayment_day', 'last_calibrated_on']) expect(columns).not.toContain(c);
+    // 无账单导入留给工单 04 的迁移
+    expect(columns).toEqual(expect.arrayContaining(['name', 'type', 'currency', 'last4', 'archived', 'no_bill_import']));
     const L = new LedgerService(db, { ledgerId: 'L1', userId: 'u1', today: () => '2026-12-05' });
     const all = L.listAccounts({ includeArchived: true });
     expect(all.map((a) => a.name)).toEqual(['招行信用卡', '现金', '旧钱包']);

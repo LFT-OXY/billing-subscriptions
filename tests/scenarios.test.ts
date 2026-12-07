@@ -13,6 +13,14 @@ const L = () => env.ledger;
 const draftBy = (merchant: string, date: string, amount?: number) =>
   L().listDrafts('all').find((d) => d.kind === 'transaction' && d.payload.merchantName.includes(merchant) && d.payload.date === date && (amount == null || d.payload.amount === amount))!;
 const proposal = () => L().listDrafts('all').find((d) => d.kind === 'modify' || d.kind === 'delete')!;
+/** 交易所在来源在种子里的键名（cmb、alipay…） */
+const sourceKey = (accountId: string | null | undefined) => Object.entries(env.acc).find(([, id]) => id === accountId)?.[0];
+/** 一组交易按来源汇总的净额：支出、转出为负，收入、退款为正 */
+const netBySource = (txs: { kind: string; amount: number; accountId: string }[]) => {
+  const m: Record<string, number> = {};
+  for (const x of txs) m[sourceKey(x.accountId)!] = (m[sourceKey(x.accountId)!] ?? 0) + (x.kind === 'expense' || x.kind === 'transfer' ? -x.amount : x.amount);
+  return m;
+};
 const month = () => {
   const m = L().monthSummary('2026-12');
   return { e: m.expense, g: m.grossExpense, r: m.refund, i: m.income, a: m.adjustment, sub: m.subscription };
@@ -30,7 +38,10 @@ describe('种子数据与原型一致', () => {
 describe('场景：导入并确认（正常路径）', () => {
   it('交易关闭被跳过、批量确认 17 条、爱奇艺自动对上 11 月 26 日那期', () => {
     expect(importSample(env, 'wechatDec').message).toBe('已导入「微信支付账单(20261204-20261205).xlsx」：5 条进入草稿箱，跳过 1 笔交易关闭');
+    const before = new Set(L().listTransactions({}).map((x) => x.id));
     expect(L().confirmAllClean().message).toBe('批量确认 17 条；11 条有问题要单独处理，仍在草稿箱');
+    // 确认的 17 条按付款方式落到对应来源
+    expect(netBySource(L().listTransactions({}).filter((x) => !before.has(x.id)))).toEqual({ cmb: -33430, alipay: -2920, wechat: 800 });
     expect(periodLabel('爱奇艺', '2026-11-26')).toBe('已对上');
     expect(month()).toEqual({ e: 60440, g: 73340, r: 12900, i: 6600, a: 0, sub: 6100 });
     expect(L().draftSummary()).toMatchObject({ total: 11, alipay: 6, wechat: 2, ai: 3, suspectedDuplicate: 2, unknownMerchant: 6, unmapped: 2, proposals: 1, clean: 0 });
@@ -48,6 +59,8 @@ describe('场景：疑似重复与退款', () => {
     expect(rejected).toEqual({ ok: false, message: '疑似重复：先选「两条都保留」或「丢弃这条」' });
     expect(L().resolveDuplicate(metro.id, 'discard').message).toBe('已丢弃重复的一条：上海地铁 ¥4.00');
     expect(L().confirmDraft(draftBy('京东', '2026-12-03').id).message).toBe('已入账：京东 退款 +¥129.00，已关联 12月1日 的原支出');
+    const refund = L().listTransactions({ kind: 'refund' }).find((x) => x.merchantName.includes('京东'))!;
+    expect([sourceKey(refund.accountId), refund.amount]).toEqual(['alipay', 12900]);
     expect(month()).toEqual({ e: 5390, g: 18290, r: 12900, i: 0, a: 0, sub: 3600 });
     expect(L().draftSummary()).toMatchObject({ total: 21, alipay: 16, ai: 5, suspectedDuplicate: 1, refund: 0, clean: 13 });
   });
@@ -66,6 +79,8 @@ describe('场景：撤销导入（改过的保留）', () => {
     expect(L().editTransaction(meituan.id, { amount: toMinor(35) }).message).toBe('已修改：美团外卖（第 2 版）');
     const batch = L().listBatches()[0];
     expect(L().undoBatch(batch.id).message).toBe('已撤销「微信支付账单(20261204-20261205).xlsx」：删除 2 笔交易、丢弃 2 条草稿；1 笔入账后被你改过，已保留');
+    const kept = L().getTransaction(meituan.id)!;
+    expect([sourceKey(kept.accountId), kept.amount]).toEqual(['wechat', 3500]);
     expect(month()).toEqual({ e: 58140, g: 71040, r: 12900, i: 0, a: 0, sub: 3600 });
     expect(L().draftSummary()).toMatchObject({ total: 9, alipay: 6, wechat: 0, ai: 3 });
     expect(periodLabel('爱奇艺', '2026-11-26')).toBe('可能漏扣，已过 9 天');
@@ -108,6 +123,8 @@ describe('场景：订阅到期、漏扣与自动记账', () => {
     L().runDaily();
     expect(periodLabel('iCloud', '2026-12-06')).toBe('可能漏扣，已过 14 天');
     expect(periodLabel('房租', '2026-12-18')).toBe('已自动记账');
+    const rent = L().listTransactions({ from: '2026-12-18', to: '2026-12-18' }).find((x) => x.source === 'subscription-auto')!;
+    expect([sourceKey(rent.accountId), rent.amount]).toEqual(['ccb', 320000]);
     expect(periodLabel('Nintendo', '2026-12-20')).toBe('今天扣费');
     expect(periodLabel('Notion', '2026-12-28')).toBe('8 天后试用转正');
     expect(L().skipPeriod(L().subscriptionDetail(env.subs[0].id)!.periods.find((p) => p.due === '2026-12-06')!.id).message).toBe('已跳过 iCloud+ 200GB 12月6日 这一期');
@@ -132,6 +149,11 @@ describe('场景：记一笔与还款', () => {
   it('支出计入、转账不计收支', () => {
     expect(L().addTransaction({ kind: 'expense', amount: toMinor(32), accountId: env.acc.wechat, merchantName: '美团外卖' }).message).toBe('已记一笔支出：美团外卖 ¥32.00');
     expect(L().addTransaction({ kind: 'transfer', amount: toMinor(2000), accountId: env.acc.ccb, toAccountId: env.acc.cmb, note: '信用卡还款' }).message).toBe('已记一笔转账：招商银行信用卡 ¥2,000.00');
+    const today = L().listTransactions({ from: '2026-12-05', to: '2026-12-05' });
+    const meal = today.find((x) => x.kind === 'expense' && x.merchantName === '美团外卖' && x.source === 'manual')!;
+    const transfer = today.find((x) => x.kind === 'transfer')!;
+    expect([sourceKey(meal.accountId), meal.amount]).toEqual(['wechat', 3200]);
+    expect([sourceKey(transfer.accountId), sourceKey(transfer.toAccountId), transfer.amount, transfer.toAmount]).toEqual(['ccb', 'cmb', 200000, 200000]);
     expect(month()).toEqual({ e: 21490, g: 21490, r: 0, i: 0, a: 0, sub: 3600 });
   });
 });
