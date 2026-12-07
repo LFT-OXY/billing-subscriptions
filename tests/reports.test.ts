@@ -1,4 +1,5 @@
 // 统计：月度趋势（工单 12-06-billing-p2-reports #02）。服务层用内存 SQLite，接口层用临时库。
+import { randomUUID } from 'node:crypto';
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { toMinor } from '../shared/money.ts';
 import { monthEnd, monthOf } from '../shared/dates.ts';
-import { categories } from '../server/db/schema.ts';
+import { categories, transactions } from '../server/db/schema.ts';
 import { openDatabase } from '../server/db/index.ts';
 import { createApp } from '../server/http/app.ts';
 import { RuleError } from '../server/services/errors.ts';
@@ -17,8 +18,8 @@ import { createReportsEnv, REPORT_MONTHS } from './fixtures/reports-scenario.ts'
 function simpleLedger() {
   const env = createTestEnv('2026-12-06');
   const L = env.ledger;
-  const cash = L.addAccount({ name: '现金', type: 'cash', currency: 'CNY', openingBalance: toMinor(10000), openingDate: '2025-01-01' }).data!.id;
-  const card = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0, openingDate: '2025-01-01' }).data!.id;
+  const cash = L.addAccount({ name: '现金', type: 'cash', currency: 'CNY' }).data!.id;
+  const card = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY' }).data!.id;
   const food = L.categoryIdByKey('food')!;
   const add = (kind: 'expense' | 'income' | 'transfer', amount: number, date: string, extra: Record<string, unknown> = {}) =>
     L.addTransaction({ kind, amount: toMinor(amount), accountId: cash, date, merchantName: '某商户', ...extra });
@@ -28,7 +29,8 @@ function simpleLedger() {
   add('income', 2000, '2026-11-05');
   add('transfer', 800, '2026-11-06', { toAccountId: card });
   add('expense', 60, '2026-12-01');
-  L.calibrateBalance(cash, toMinor(10000 - 100 - 300 - 500 + 2000 - 800 - 60 - 7));
+  // 余额校准已删除；库里已有的余额调整（工单 03 迁移删除）在此之前仍不计入收支
+  env.db.insert(transactions).values({ id: randomUUID(), ledgerId: L.ledgerId, kind: 'adjustment', date: '2026-12-06', amount: toMinor(-7), currency: 'CNY', accountId: cash, merchantName: '余额调整', source: 'manual' }).run();
   return { env, L, food };
 }
 
@@ -143,7 +145,7 @@ describe('月度趋势接口', () => {
     try {
       const a = await s.user('alice');
       const b = await s.user('bob');
-      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 10000 })).data.data;
+      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
       expect((await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '午饭', date: '2026-12-02' })).status).toBe(200);
       const ra = await a.get('/api/stats/trend?range=12m');
       expect(ra.status).toBe(200);
@@ -181,7 +183,7 @@ describe('分类占比：服务层', () => {
   function twoLevelLedger() {
     const env = createTestEnv('2026-12-06');
     const L = env.ledger;
-    const cash = L.addAccount({ name: '现金', type: 'cash', currency: 'CNY', openingBalance: toMinor(10000), openingDate: '2025-01-01' }).data!.id;
+    const cash = L.addAccount({ name: '现金', type: 'cash', currency: 'CNY' }).data!.id;
     const id = (k: string) => L.categoryIdByKey(k)!;
     const add = (kind: 'expense' | 'income', amount: number, date: string, categoryId?: string) =>
       L.addTransaction({ kind, amount: toMinor(amount), accountId: cash, date, merchantName: `商户${amount}`, ...(categoryId ? { categoryId } : {}) });
@@ -295,7 +297,7 @@ describe('分类占比接口', () => {
     try {
       const a = await s.user('alice');
       const b = await s.user('bob');
-      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 10000 })).data.data;
+      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
       expect((await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '午饭', date: '2026-12-02' })).status).toBe(200);
       const q = '/api/stats/categories?from=2026-12-01&to=2026-12-31';
       const ra = await a.get(q);
@@ -324,7 +326,7 @@ describe('订阅成本：服务层', () => {
   function costLedger() {
     const env = createTestEnv('2026-12-06');
     const L = env.ledger;
-    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: toMinor(10000), openingDate: '2025-01-01' }).data!.id;
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY' }).data!.id;
     const add = (name: string, amount: number, currency: 'CNY' | 'USD' | 'JPY', extra: Record<string, unknown> = {}) =>
       L.addSubscription({ name, amount, currency, accountId: acc, startDate: '2026-11-20', cycle: { unit: 'month', every: 1 }, ...extra }).data!;
     return { env, L, add };
@@ -389,7 +391,7 @@ describe('订阅成本接口', () => {
       };
       const a = await user('alice');
       const b = await user('bob');
-      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 10000 })).data.data;
+      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
       expect((await a.post('/api/subscriptions', { name: '房租', amount: 350000, currency: 'CNY', accountId: acc.id, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } })).status).toBe(200);
       const ra = await a.get('/api/stats/subscriptions');
       expect(ra.status).toBe(200);

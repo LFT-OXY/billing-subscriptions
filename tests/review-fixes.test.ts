@@ -18,7 +18,7 @@ describe('订阅恢复扣费', () => {
   it('停用一段时间后恢复，不补出停用期间已经过去的各期', () => {
     const env = createTestEnv('2026-12-05');
     const L = env.ledger;
-    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0, noBillImport: true }).data!.id;
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', noBillImport: true }).data!.id;
     const sub = L.addSubscription({ name: '房租', amount: toMinor(3200), currency: 'CNY', accountId: acc, startDate: '2026-12-10', cycle: { unit: 'month', every: 1 } }).data!;
     L.setSubscriptionStatus(sub.id, 'cancelled');
     env.clock.set('2027-03-05');
@@ -35,7 +35,7 @@ describe('同一份账单里退款排在原支出前面', () => {
   it('批量确认先入账原支出，退款关联得上', () => {
     const env = createTestEnv();
     const L = env.ledger;
-    const acc = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const acc = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY' }).data!.id;
     L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') });
     L.mapPayMethod('alipay', '余额', acc);
     L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [
@@ -50,7 +50,7 @@ describe('同一份账单里退款排在原支出前面', () => {
   it('先单独确认退款、后确认原支出，也会补关联', () => {
     const env = createTestEnv();
     const L = env.ledger;
-    const acc = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const acc = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY' }).data!.id;
     L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') });
     L.mapPayMethod('alipay', '余额', acc);
     L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [
@@ -68,7 +68,7 @@ describe('数据隔离', () => {
   it('修改账户时忽略账本归属等不可编辑字段', () => {
     const a = createTestEnv();
     const b = createTestEnv('2026-12-05', { db: a.db, username: 'bob' });
-    const acc = a.ledger.addAccount({ name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 }).data!;
+    const acc = a.ledger.addAccount({ name: '现金', type: 'cash', currency: 'CNY' }).data!;
     a.ledger.updateAccount(acc.id, { name: '零钱包', ledgerId: b.ledger.ledgerId } as never, 1);
     const stored = a.db.select().from(accounts).all().find((x) => x.id === acc.id)!;
     expect([stored.ledgerId, stored.name]).toEqual([a.ledger.ledgerId, '零钱包']);
@@ -77,7 +77,7 @@ describe('数据隔离', () => {
   it('恢复数据时拒绝指向文件之外的 ID 和不合法的设置', () => {
     const a = createTestEnv();
     const victim = createTestEnv('2026-12-05', { db: a.db, username: 'victim' });
-    const foreign = victim.ledger.addAccount({ name: '别人的卡', type: 'debit', currency: 'CNY', openingBalance: 100 }).data!.id;
+    const foreign = victim.ledger.addAccount({ name: '别人的卡', type: 'debit', currency: 'CNY' }).data!.id;
     const attacker = createTestEnv('2026-12-05', { db: a.db, username: 'mallory' });
     const dump = attacker.ledger.exportAll();
     const evil = { ...dump, data: { ...dump.data, payMethodMaps: [{ platform: 'alipay', raw: '余额', accountId: foreign }] } };
@@ -111,9 +111,8 @@ describe('数据目录文件删除', () => {
 describe('修改转账后仍是合法转账', () => {
   const setup = () => {
     const L = createTestEnv('2026-12-05').ledger;
-    const add = (name: string, currency: 'CNY' | 'USD') => L.addAccount({ name, type: 'debit', currency, openingBalance: 0, openingDate: '2026-12-01' }).data!.id;
+    const add = (name: string, currency: 'CNY' | 'USD') => L.addAccount({ name, type: 'debit', currency }).data!.id;
     const a = { cash: add('现金', 'CNY'), card: add('储蓄卡', 'CNY'), usd: add('美元卡', 'USD') };
-    const balance = (id: string) => L.listAccounts({ includeArchived: true }).find((x) => x.id === id)!.balance;
     const ruleOf = (fn: () => unknown) => {
       try {
         fn();
@@ -123,13 +122,13 @@ describe('修改转账后仍是合法转账', () => {
       }
       throw new Error('没有被拒绝');
     };
-    return { L, a, balance, ruleOf };
+    return { L, a, ruleOf };
   };
-  it('同币种转账 ¥100 改成 ¥200，转出少 200、转入多 200', () => {
-    const { L, a, balance } = setup();
+  it('同币种转账 ¥100 改成 ¥200，转出金额与到账金额都是 200', () => {
+    const { L, a } = setup();
     const tx = L.addTransaction({ kind: 'transfer', amount: toMinor(100), accountId: a.cash, toAccountId: a.card, date: '2026-12-02' }).data!;
     L.editTransaction(tx.id, { amount: toMinor(200) });
-    expect([balance(a.cash), balance(a.card)]).toEqual([-toMinor(200), toMinor(200)]);
+    expect(L.getTransaction(tx.id)).toMatchObject({ accountId: a.cash, amount: toMinor(200), toAccountId: a.card, toAmount: toMinor(200) });
   });
   it('只把转出账户改成与转入账户相同时被拒绝，字段为 accountId', () => {
     const { L, a, ruleOf } = setup();
@@ -149,7 +148,7 @@ describe('没有汇率时不记 0 元', () => {
   it('美元订阅扣在人民币无账单导入账户、没有美元汇率时不自动记账，有汇率后下一次每日核对补记', () => {
     const env = createTestEnv('2026-12-05');
     const L = env.ledger;
-    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0, noBillImport: true }).data!.id;
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', noBillImport: true }).data!.id;
     const sub = L.addSubscription({ name: 'ChatGPT Plus', amount: toMinor(20, 'USD'), currency: 'USD', accountId: acc, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } }).data!;
     L.runDaily();
     const autoTx = () => L.listTransactions({}).filter((x) => x.source === 'subscription-auto');
@@ -164,7 +163,7 @@ describe('没有汇率时不记 0 元', () => {
   });
   it('确认草稿需要换算却没有汇率时被拒绝，说明缺哪种币种的汇率，不入账', () => {
     const L = createTestEnv().ledger;
-    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD', openingBalance: 0 }).data!.id;
+    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD' }).data!.id;
     L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') });
     L.mapPayMethod('alipay', '余额', usd);
     L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row({ line: 1, time: '2026-12-03 10:00', amount: 12900, counterparty: '京东', platformTxId: 'FX1' })] });
@@ -177,7 +176,7 @@ describe('没有汇率时不记 0 元', () => {
   });
   it('缺汇率被拒绝的确认不留下任何写入：不新建商户、不记分类规则，草稿仍待确认', () => {
     const L = createTestEnv().ledger;
-    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD', openingBalance: 0 }).data!.id;
+    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD' }).data!.id;
     const jd = L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') }).id;
     L.mapPayMethod('alipay', '余额', usd);
     L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [
@@ -201,8 +200,8 @@ describe('没有汇率时不记 0 元', () => {
   });
   it('批量确认里缺汇率的一条只留在草稿箱，不新建商户，其他照常入账', () => {
     const L = createTestEnv().ledger;
-    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD', openingBalance: 0 }).data!.id;
-    const cny = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD' }).data!.id;
+    const cny = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY' }).data!.id;
     L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') });
     L.mapPayMethod('alipay', '余额', usd);
     L.mapPayMethod('alipay', '银行卡', cny);
@@ -222,8 +221,8 @@ describe('没有汇率时不记 0 元', () => {
   it('关联交易时其中一边没有汇率，不按 0 元记金额变化', () => {
     const env = createTestEnv('2026-12-05');
     const L = env.ledger;
-    const cny = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0 }).data!.id;
-    const jpy = L.addAccount({ name: '日元卡', type: 'debit', currency: 'JPY', openingBalance: 0 }).data!.id;
+    const cny = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY' }).data!.id;
+    const jpy = L.addAccount({ name: '日元卡', type: 'debit', currency: 'JPY' }).data!.id;
     const sub = L.addSubscription({ name: '视频会员', amount: toMinor(30), currency: 'CNY', accountId: cny, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } }).data!;
     const tx = L.addTransaction({ kind: 'expense', amount: toMinor(600, 'JPY'), accountId: jpy, merchantName: '视频会员', date: '2026-12-05' }).data!;
     const p = L.periodsOf(sub.id).find((x) => x.due === '2026-12-05')!;
@@ -232,7 +231,7 @@ describe('没有汇率时不记 0 元', () => {
   });
   it('没有汇率时扣费提醒写原币金额，不写 ¥0.00', () => {
     const L = createTestEnv('2026-12-05').ledger;
-    const acc = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const acc = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY' }).data!.id;
     L.addSubscription({ name: 'ChatGPT Plus', amount: toMinor(20, 'USD'), currency: 'USD', accountId: acc, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 } });
     L.runDaily();
     expect(L.listReminders().filter((r) => r.kind === 'due-tomorrow').map((r) => r.title)).toEqual(['ChatGPT Plus 明天扣费 $20.00']);
@@ -243,8 +242,8 @@ describe('修改已对上的交易后重新核对', () => {
   const setup = () => {
     const env = createTestEnv('2026-12-05');
     const L = env.ledger;
-    const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
-    const other = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY' }).data!.id;
+    const other = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY' }).data!.id;
     const sub = L.addSubscription({ name: 'B站大会员', amount: toMinor(15), currency: 'CNY', accountId: card, startDate: '2026-12-03', cycle: { unit: 'month', every: 1 } }).data!;
     const view = () => L.subscriptionDetail(sub.id)!.periods.find((x) => x.due === '2026-12-03')!;
     return { L, card, other, sub, view };
@@ -290,7 +289,7 @@ describe('撤销导入后重新导入同一份账单', () => {
   const setup = () => {
     const env = createTestEnv('2026-12-05');
     const L = env.ledger;
-    const acc = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const acc = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY' }).data!.id;
     L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') });
     L.mapPayMethod('alipay', '余额', acc);
     const rows = [
@@ -331,7 +330,7 @@ describe('撤销导入后重新导入同一份账单', () => {
 describe('备份恢复：自己导出的文件一定能恢复，恢复时逐行校验', () => {
   const setup = () => {
     const a = createTestEnv();
-    const acc = a.ledger.addAccount({ name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const acc = a.ledger.addAccount({ name: '现金', type: 'cash', currency: 'CNY' }).data!.id;
     const target = createTestEnv('2026-12-05', { db: a.db, username: 'bob' });
     return { L: a.ledger, acc, target: target.ledger };
   };
@@ -373,7 +372,7 @@ describe('备份恢复：自己导出的文件一定能恢复，恢复时逐行�
 describe('未知交易状态一律需人工处理', () => {
   it('状态为空的支出行进草稿后，直接确认被拒绝，阻止项是需人工处理，不入账', () => {
     const L = createTestEnv().ledger;
-    const acc = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const acc = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY' }).data!.id;
     L.addMerchant({ name: '京东', categoryId: L.categoryIdByKey('shopping-online') });
     L.mapPayMethod('alipay', '余额', acc);
     const res = L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row({ line: 1, time: '2026-12-03 10:00', amount: 12900, counterparty: '京东', status: '', platformTxId: 'EMPTY1' })] });
@@ -413,7 +412,7 @@ describe('确认修改提议走与直接修改相同的校验', () => {
   const setup = () => {
     const env = createTestEnv('2026-12-05');
     const L = env.ledger;
-    const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY' }).data!.id;
     const tx = L.addTransaction({ kind: 'expense', amount: toMinor(30), accountId: card, merchantName: '超市', date: '2026-12-03' }).data!;
     const propose = (changes: Parameters<typeof L.proposeModify>[2]) => L.proposeModify('ai', tx.id, changes, '').data!.id;
     const pendingIds = () => L.listDrafts('all').map((d) => d.id);
@@ -436,15 +435,15 @@ describe('确认修改提议走与直接修改相同的校验', () => {
   it('改到别的账本的账户的提议确认被拒绝，提议仍在草稿箱', () => {
     const { env, L, card, tx, propose, pendingIds } = setup();
     const bob = createTestEnv('2026-12-05', { db: env.db, username: 'bob' }).ledger;
-    const foreign = bob.addAccount({ name: '别人的卡', type: 'debit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const foreign = bob.addAccount({ name: '别人的卡', type: 'debit', currency: 'CNY' }).data!.id;
     const id = propose({ accountId: foreign });
-    expect(() => L.confirmDraft(id)).toThrow('请选择账户');
+    expect(() => L.confirmDraft(id)).toThrow('请选择来源');
     expect(pendingIds()).toEqual([id]);
     expect(L.getTransaction(tx.id)).toMatchObject({ accountId: card, version: 1 });
   });
   it('改账户的提议确认后，交易币种与新账户一致', () => {
     const { L, tx, propose, pendingIds } = setup();
-    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD', openingBalance: 0 }).data!.id;
+    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD' }).data!.id;
     const id = propose({ accountId: usd });
     expect(L.confirmDraft(id).ok).toBe(true);
     expect(L.getTransaction(tx.id)).toMatchObject({ accountId: usd, currency: 'USD', version: 2 });
@@ -453,7 +452,7 @@ describe('确认修改提议走与直接修改相同的校验', () => {
   it('改了已对上交易金额的提议确认后，那期的核对结果按新金额重算', () => {
     const env = createTestEnv('2026-12-05');
     const L = env.ledger;
-    const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY' }).data!.id;
     const sub = L.addSubscription({ name: 'B站大会员', amount: toMinor(15), currency: 'CNY', accountId: card, startDate: '2026-12-03', cycle: { unit: 'month', every: 1 } }).data!;
     const view = () => L.subscriptionDetail(sub.id)!.periods.find((x) => x.due === '2026-12-03')!;
     const tx = L.addTransaction({ kind: 'expense', amount: toMinor(15), accountId: card, merchantName: 'B站大会员', date: '2026-12-03' }).data!;
@@ -468,7 +467,7 @@ describe('删除分类：还在用就要求先选迁移目标，删除后导出�
   const setup = () => {
     const env = createTestEnv('2026-12-05');
     const L = env.ledger;
-    const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY' }).data!.id;
     const cat = L.addCategory({ name: '咖啡' }).data!.id;
     const other = L.addCategory({ name: '杂项' }).data!.id;
     const catIds = () => L.listCategories().map((c) => c.id);
@@ -575,10 +574,9 @@ describe('删除分类：还在用就要求先选迁移目标，删除后导出�
 describe('修改转账：补填到账金额、拒绝改到已归档账户', () => {
   const setup = () => {
     const L = createTestEnv('2026-12-05').ledger;
-    const add = (name: string, currency: 'CNY' | 'USD') => L.addAccount({ name, type: 'debit', currency, openingBalance: 0, openingDate: '2026-12-01' }).data!.id;
+    const add = (name: string, currency: 'CNY' | 'USD') => L.addAccount({ name, type: 'debit', currency }).data!.id;
     const a = { cash: add('现金', 'CNY'), card: add('储蓄卡', 'CNY'), usd: add('美元卡', 'USD'), old: add('旧卡', 'CNY') };
     L.archiveAccount(a.old);
-    const balance = (id: string) => L.listAccounts({ includeArchived: true }).find((x) => x.id === id)!.balance;
     const ruleOf = (fn: () => unknown) => {
       try {
         fn();
@@ -590,20 +588,19 @@ describe('修改转账：补填到账金额、拒绝改到已归档账户', () =
     };
     const cross = () => L.addTransaction({ kind: 'transfer', amount: toMinor(71.3), accountId: a.cash, toAccountId: a.usd, toAmount: toMinor(10, 'USD'), date: '2026-12-02' }).data!;
     const same = () => L.addTransaction({ kind: 'transfer', amount: toMinor(100), accountId: a.cash, toAccountId: a.card, date: '2026-12-02' }).data!;
-    return { L, a, balance, ruleOf, cross, same };
+    return { L, a, ruleOf, cross, same };
   };
-  it('跨币种转账改金额并同时给出到账金额，保存成功，两个账户余额按新值计算', () => {
-    const { L, a, balance, cross } = setup();
+  it('跨币种转账改金额并同时给出到账金额，保存成功，转出与到账金额按新值记录', () => {
+    const { L, a, cross } = setup();
     const tx = cross();
     expect(L.editTransaction(tx.id, { amount: toMinor(142.6), toAmount: toMinor(20, 'USD') }, tx.version).ok).toBe(true);
-    expect([balance(a.cash), balance(a.usd)]).toEqual([-toMinor(142.6), toMinor(20, 'USD')]);
+    expect(L.getTransaction(tx.id)).toMatchObject({ accountId: a.cash, amount: toMinor(142.6), toAccountId: a.usd, toAmount: toMinor(20, 'USD') });
   });
   it('跨币种转账只改日期和备注（表单照样带上原金额）不需要到账金额', () => {
-    const { L, a, balance, cross } = setup();
+    const { L, a, cross } = setup();
     const tx = cross();
     expect(L.editTransaction(tx.id, { date: '2026-12-03', amount: tx.amount, note: '换汇' }, tx.version).ok).toBe(true);
-    expect(L.getTransaction(tx.id)).toMatchObject({ date: '2026-12-03', note: '换汇', toAmount: toMinor(10, 'USD') });
-    expect(balance(a.usd)).toBe(toMinor(10, 'USD'));
+    expect(L.getTransaction(tx.id)).toMatchObject({ date: '2026-12-03', note: '换汇', toAccountId: a.usd, toAmount: toMinor(10, 'USD') });
   });
   it('跨币种转账改了金额、到账金额清空（表单发 null）时被拒绝，字段为 toAmount', () => {
     const { L, ruleOf, cross } = setup();
@@ -627,7 +624,7 @@ describe('修改转账：补填到账金额、拒绝改到已归档账户', () =
   it('改到已归档账户的修改提议确认被拒绝，提议留在草稿箱，交易不变', () => {
     const { L, a, same } = setup();
     const tx = same();
-    const card2 = L.addAccount({ name: '工资卡', type: 'debit', currency: 'CNY', openingBalance: 0, openingDate: '2026-12-01' }).data!.id;
+    const card2 = L.addAccount({ name: '工资卡', type: 'debit', currency: 'CNY' }).data!.id;
     const id = L.proposeModify('ai', tx.id, { accountId: card2 }, '').data!.id;
     L.archiveAccount(card2);
     expect(() => L.confirmDraft(id)).toThrow('「工资卡」已归档，不能再记账');

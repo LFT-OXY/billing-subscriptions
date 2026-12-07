@@ -184,7 +184,7 @@ describe('MCP 令牌接口', () => {
   it('全量导出不含令牌；从导出恢复后令牌全部失效，恢复结果说明这一点', async () => {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');
-    await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 100 });
+    await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' });
     const { token } = await newToken(a, 'restore-me');
     const dump = (await a.get('/api/export/json')).data;
     const s = JSON.stringify(dump);
@@ -327,12 +327,12 @@ describe('/mcp 协议与工具', () => {
     expect((r.body?.result?.tools ?? []).map((x: { name: string }) => x.name).sort()).toEqual(QUERY_TOOLS);
   });
 
-  it('查询账户、分类（两级）、商户（含别名）、汇率，只返回令牌所属用户的数据', async () => {
+  it('查询来源、分类（两级）、商户（含别名）、汇率，只返回令牌所属用户的数据', async () => {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');
     const b = await userVia(admin, 'bob');
-    const acc = (await a.post('/api/accounts', { name: '招行储蓄', type: 'debit', currency: 'CNY', openingBalance: 12345 })).data.data;
-    await b.post('/api/accounts', { name: 'Bob 的现金', type: 'cash', currency: 'CNY', openingBalance: 1 });
+    const acc = (await a.post('/api/accounts', { name: '招行储蓄', type: 'debit', currency: 'CNY' })).data.data;
+    await b.post('/api/accounts', { name: 'Bob 的现金', type: 'cash', currency: 'CNY' });
     const parent = (await a.post('/api/categories', { name: '数码', kind: 'expense' })).data.data;
     await a.post('/api/categories', { name: '配件', parentId: parent.id });
     await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '盒马' });
@@ -343,11 +343,12 @@ describe('/mcp 协议与工具', () => {
     await b.put('/api/fx', { date: '2026-12-01', currency: 'USD', rate: 9.9 });
     const { token } = await newToken(a);
 
-    const archived = (await a.post('/api/accounts', { name: '旧钱包', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const archived = (await a.post('/api/accounts', { name: '旧钱包', type: 'cash', currency: 'CNY' })).data.data;
     expect((await a.post(`/api/accounts/${archived.id}/archive`)).status).toBe(200);
     const accounts = await callTool(token, 'list_accounts');
     expect(accounts.items.map((x: { name: string }) => x.name)).toEqual(['招行储蓄']);
-    expect(accounts.items[0]).toMatchObject({ id: acc.id, currency: 'CNY', balance: '111.45' });
+    // 来源只返回保留字段，不再有余额
+    expect(accounts.items[0]).toEqual({ id: acc.id, name: '招行储蓄', type: 'debit', typeLabel: '储蓄卡', currency: 'CNY', last4: null, archived: false });
     // includeArchived: true 时连已归档账户一起返回
     const withArchived = await callTool(token, 'list_accounts', { includeArchived: true });
     expect(withArchived.items.map((x: { name: string }) => x.name).sort()).toEqual(['招行储蓄', '旧钱包'].sort());
@@ -373,8 +374,8 @@ describe('/mcp 协议与工具', () => {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');
     const b = await userVia(admin, 'bob');
-    const cash = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 100000 })).data.data;
-    const card = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
+    const cash = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
+    const card = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY' })).data.data;
     const food = (await a.post('/api/categories', { name: '餐饮', kind: 'expense' })).data.data;
     const coffee = (await a.post('/api/categories', { name: '咖啡', parentId: food.id })).data.data;
     const add = async (x: Record<string, unknown>) => (await a.post('/api/transactions', { kind: 'expense', ...x })).data.data;
@@ -382,7 +383,7 @@ describe('/mcp 协议与工具', () => {
     const t2 = await add({ amount: 2800, accountId: card.id, merchantName: '瑞幸', categoryId: coffee.id, date: '2026-11-20' });
     const t3 = await add({ amount: 5600, accountId: card.id, merchantName: '海底捞', categoryId: food.id, date: '2026-11-28' });
     const t4 = await add({ amount: 3000, accountId: cash.id, merchantName: '星巴克', categoryId: coffee.id, date: '2026-12-02' });
-    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 现金', type: 'cash', currency: 'CNY', openingBalance: 1000 })).data.data;
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 现金', type: 'cash', currency: 'CNY' })).data.data;
     await b.post('/api/transactions', { kind: 'expense', amount: 999, accountId: bobAcc.id, merchantName: '星巴克', date: '2026-11-10' });
     const { token } = await newToken(a);
     const ids = (r: { items: { id: string }[] }) => r.items.map((x) => x.id);
@@ -409,7 +410,7 @@ describe('/mcp 协议与工具', () => {
   it('查询交易分页：limit / offset / hasMore，每页最多 200 条', async () => {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');
-    const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
     const made: string[] = [];
     for (let d = 1; d <= 5; d++) made.unshift((await a.post('/api/transactions', { kind: 'expense', amount: 100 * d, accountId: acc.id, merchantName: `店${d}`, date: `2026-11-0${d}` })).data.data.id);
     const { token } = await newToken(a);
@@ -519,12 +520,12 @@ describe('/mcp 协议与工具', () => {
     const a = await userVia(admin, 'alice');
     const b = await userVia(admin, 'bob');
     // 今天 2026-12-05
-    const acc = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
+    const acc = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY' })).data.data;
     await a.post('/api/transactions', { kind: 'expense', amount: 2100, accountId: acc.id, merchantName: 'iCloud', date: '2026-11-06' });
     const icloud = (await a.post('/api/subscriptions', { name: 'iCloud', amount: 2100, currency: 'CNY', accountId: acc.id, startDate: '2026-11-06', cycle: { unit: 'month', every: 1 } })).data.data;
     const netflix = (await a.post('/api/subscriptions', { name: 'Netflix', amount: 6800, currency: 'CNY', accountId: acc.id, startDate: '2026-12-03', cycle: { unit: 'month', every: 1 } })).data.data;
     const spotify = (await a.post('/api/subscriptions', { name: 'Spotify', amount: 1500, currency: 'CNY', accountId: acc.id, startDate: '2026-11-20', cycle: { unit: 'month', every: 1 } })).data.data;
-    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'credit', currency: 'CNY' })).data.data;
     await b.post('/api/subscriptions', { name: 'Bob 的会员', amount: 100, currency: 'CNY', accountId: bobAcc.id, startDate: '2026-11-20', cycle: { unit: 'month', every: 1 } });
     const { token } = await newToken(a);
 
@@ -548,7 +549,7 @@ describe('/mcp 协议与工具', () => {
   it('列订阅默认不含已取消的，includeCancelled 时包含', async () => {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');
-    const acc = (await a.post('/api/accounts', { name: '卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
+    const acc = (await a.post('/api/accounts', { name: '卡', type: 'credit', currency: 'CNY' })).data.data;
     const sub = (await a.post('/api/subscriptions', { name: '旧会员', amount: 1000, currency: 'CNY', accountId: acc.id, startDate: '2026-12-10', cycle: { unit: 'month', every: 1 } })).data.data;
     expect((await a.post(`/api/subscriptions/${sub.id}/status`, { status: 'cancelled', version: sub.version })).status).toBe(200);
     const { token } = await newToken(a);
@@ -572,8 +573,8 @@ describe('AI 提交草稿', () => {
   async function setup() {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');
-    const card = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
-    const usd = (await a.post('/api/accounts', { name: '美元卡', type: 'credit', currency: 'USD', openingBalance: 0 })).data.data;
+    const card = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY' })).data.data;
+    const usd = (await a.post('/api/accounts', { name: '美元卡', type: 'credit', currency: 'USD' })).data.data;
     const { token } = await newToken(a, 'Claude Code', 'submit');
     return { admin, a, card, usd, token };
   }
@@ -629,21 +630,21 @@ describe('AI 提交草稿', () => {
   it('参数非法时整次拒绝并返回指明第几条的可读错误', async () => {
     const { admin, a, card, token } = await setup();
     const b = await userVia(admin, 'bob');
-    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY' })).data.data;
     const call = (items: unknown[]) => callToolError(token, 'submit_transaction_drafts', { idempotencyKey: KEY, sourceNote: '账单', items });
     const noAcc = await call([item(card.id), item(bobAcc.id)]);
     expect(noAcc).toContain('第 2 条');
-    expect(noAcc).toContain('账户');
+    expect(noAcc).toContain('来源');
     expect(await call([item(card.id, { amount: -3 })])).toMatch(/第 1 条.*金额/);
     expect(await call([item(card.id, { amount: 1.234 })])).toMatch(/第 1 条.*金额/);
     expect(await call([item(card.id, { amount: '12' })])).toMatch(/第 1 条.*amount/);
     expect(await call([item(card.id, { date: '2026-02-30' })])).toMatch(/第 1 条.*YYYY-MM-DD/);
     expect(await call([item(card.id, { kind: 'gift' })])).toMatch(/第 1 条.*kind/);
     expect(await call([item(card.id, { merchant: '错名' })])).toMatch(/第 1 条.*merchant/);
-    expect(await call([item(card.id, { kind: 'transfer' })])).toMatch(/第 1 条.*转入账户/);
+    expect(await call([item(card.id, { kind: 'transfer' })])).toMatch(/第 1 条.*转入来源/);
     expect(await call([item(card.id, { categoryId: 'nope' })])).toMatch(/第 1 条/);
     // 转入账户已归档：与网页记转账同一规则，提交时就拒绝
-    const old = (await a.post('/api/accounts', { name: '旧储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0 })).data.data;
+    const old = (await a.post('/api/accounts', { name: '旧储蓄卡', type: 'debit', currency: 'CNY' })).data.data;
     expect((await a.post(`/api/accounts/${old.id}/archive`)).status).toBe(200);
     expect(await call([item(card.id), item(card.id, { kind: 'transfer', toAccountId: old.id })])).toMatch(/第 2 条.*旧储蓄卡.*已归档/);
     expect(await call([item(old.id)])).toMatch(/第 1 条.*旧储蓄卡.*已归档/);
@@ -675,7 +676,7 @@ describe('AI 提交草稿', () => {
 
     // 另一个账本可以用同一个键
     const b = await userVia(admin, 'bob');
-    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY' })).data.data;
     const { token: bobToken } = await newToken(b, 'bob', 'submit');
     expect((await callTool(bobToken, 'submit_transaction_drafts', { ...args, items: [item(bobAcc.id)] })).draftIds).toHaveLength(1);
   });
@@ -703,7 +704,7 @@ describe('AI 提交草稿', () => {
     const args = { idempotencyKey: KEY, sourceNote: '订阅确认邮件', name: 'Netflix', amount: 68, accountId: card.id, cycleUnit: 'month', startDate: '2026-12-10' };
     expect(await callToolError(token, 'submit_subscription_draft', { ...args, amount: 0 })).toContain('金额');
     expect(await callToolError(token, 'submit_subscription_draft', { ...args, cycleUnit: 'fortnight' })).toContain('cycleUnit');
-    expect(await callToolError(token, 'submit_subscription_draft', { ...args, accountId: 'nope' })).toContain('账户');
+    expect(await callToolError(token, 'submit_subscription_draft', { ...args, accountId: 'nope' })).toContain('来源');
     const r = await callTool(token, 'submit_subscription_draft', args);
     expect(r.draftIds).toHaveLength(1);
     const [d] = await pending(a);
@@ -724,7 +725,7 @@ describe('AI 提交草稿', () => {
     expect((await a.post(`/api/drafts/${d1}/confirm`, {})).data.ok).toBe(true);
     await a.post(`/api/drafts/${d2}/discard`);
     const b = await userVia(admin, 'bob');
-    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY' })).data.data;
     await callTool((await newToken(b, 'bob', 'submit')).token, 'submit_transaction_drafts', { idempotencyKey: KEY, sourceNote: 'bob', items: [item(bobAcc.id)] });
 
     for (const scope of ['read', 'submit', 'confirm']) {
@@ -787,8 +788,8 @@ describe('AI 修改 / 删除提议', () => {
   async function setup() {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');
-    const card = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
-    const cash = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const card = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY' })).data.data;
+    const cash = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
     const cats = (await a.get('/api/categories')).data.items as { id: string; kind: string; parentId: string | null }[];
     const [food, other] = cats.filter((c) => c.kind === 'expense' && c.parentId).map((c) => c.id);
     const tx = (await a.post('/api/transactions', { kind: 'expense', amount: 3200, accountId: card.id, date: '2026-12-03', merchantName: '咖啡店', categoryId: food })).data.data;
@@ -845,7 +846,7 @@ describe('AI 修改 / 删除提议', () => {
   it('目标不存在、属于别的账本、订阅不能删、修改内容非法时返回可读错误且不产生草稿', async () => {
     const { admin, a, sub, tx, token } = await setup();
     const b = await userVia(admin, 'bob');
-    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY' })).data.data;
     const bobCat = (await b.get('/api/categories')).data.items.find((c: { kind: string; parentId: string | null }) => c.kind === 'expense' && c.parentId).id;
     const bobTx = (await b.post('/api/transactions', { kind: 'expense', amount: 100, accountId: bobAcc.id, date: '2026-12-03', merchantName: '书店', categoryId: bobCat })).data.data;
     const bobSub = (await b.post('/api/subscriptions', { name: 'Spotify', amount: 1500, currency: 'CNY', accountId: bobAcc.id, cycle: { unit: 'month', every: 1 }, startDate: '2026-12-10' })).data.data;
@@ -873,11 +874,11 @@ describe('AI 修改 / 删除提议', () => {
     expect(await modify({ changes: { amount: -1 } })).toContain('金额');
     expect(await modify({ changes: { amount: 1.234 } })).toContain('金额');
     expect(await modify({ changes: { date: '2026-02-30' } })).toContain('YYYY-MM-DD');
-    expect(await modify({ changes: { accountId: bobAcc.id } })).toContain('账户');
+    expect(await modify({ changes: { accountId: bobAcc.id } })).toContain('来源');
     expect(await modify({ changes: { categoryId: 'nope' } })).toMatch(/[一-龥]/);
     expect(await modify({ changes: { merchantName: '  ' } })).toContain('merchantName');
     expect(await modify({ changes: { amount: 32 } })).toContain('相同');
-    const old = (await a.post('/api/accounts', { name: '旧储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0 })).data.data;
+    const old = (await a.post('/api/accounts', { name: '旧储蓄卡', type: 'debit', currency: 'CNY' })).data.data;
     expect((await a.post(`/api/accounts/${old.id}/archive`)).status).toBe(200);
     expect(await modify({ changes: { accountId: old.id } })).toMatch(/旧储蓄卡.*已归档/);
     // 订阅可提议修改的字段另有一套
@@ -1003,7 +1004,7 @@ describe('AI 附件', () => {
   async function setup() {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');
-    const card = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
+    const card = (await a.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY' })).data.data;
     const cat = (await a.get('/api/categories')).data.items.find((c: { kind: string; parentId: string | null }) => c.kind === 'expense' && c.parentId).id as string;
     const { token } = await newToken(a, 'Claude Code', 'submit');
     // base 让不同批次的金额错开，免得已入账的同额交易把新草稿标成疑似重复
@@ -1072,7 +1073,7 @@ describe('AI 附件', () => {
 
     // 别人账本的草稿：与不存在一样
     const b = await userVia(admin, 'bob');
-    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const bobAcc = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY' })).data.data;
     const { token: bobToken } = await newToken(b, 'bob', 'submit');
     const bobDraft = (await callTool(bobToken, 'submit_transaction_drafts', { idempotencyKey: 'bob-key-0001', sourceNote: '截图', items: [{ kind: 'expense', date: '2026-12-04', amount: 5, accountId: bobAcc.id, merchantName: '面馆' }] })).draftIds[0];
     expect(await uploadError(token, bobDraft, PNG)).toContain('草稿不存在');
@@ -1292,8 +1293,8 @@ describe('AI 确认草稿', () => {
   const pending = async (c: Client) => (await c.get('/api/drafts')).data.items as any[];
   /** 一个用户的账本：人民币卡、美元卡、一个支出二级分类、按关键词 Netflix 对账的月订阅（12-01 起） */
   async function ledgerOf(c: Client) {
-    const card = (await c.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data;
-    const usd = (await c.post('/api/accounts', { name: '美元卡', type: 'credit', currency: 'USD', openingBalance: 0 })).data.data;
+    const card = (await c.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY' })).data.data;
+    const usd = (await c.post('/api/accounts', { name: '美元卡', type: 'credit', currency: 'USD' })).data.data;
     const cat = (await c.get('/api/categories')).data.items.find((x: { kind: string; parentId: string | null }) => x.kind === 'expense' && x.parentId) as { id: string };
     const sub = (await c.post('/api/subscriptions', { name: 'Netflix', amount: 6800, currency: 'CNY', accountId: card.id, cycle: { unit: 'month', every: 1 }, startDate: '2026-12-01', keywords: ['Netflix'], categoryId: cat.id })).data.data;
     return { card, usd, cat: cat.id, sub };
@@ -1381,7 +1382,7 @@ describe('AI 确认草稿', () => {
     const del = (await callTool(submitToken, 'propose_delete', { idempotencyKey: 'confirm-del-1', sourceNote: '重复', targetType: 'transaction', targetId: existing.id })).draftIds[0];
     expect((await a.post(`/api/drafts/${done}/confirm`, {})).data.ok).toBe(true);
     const b = await userVia(admin, 'bob');
-    const bobCard = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const bobCard = (await b.post('/api/accounts', { name: 'Bob 卡', type: 'cash', currency: 'CNY' })).data.data;
     const bobCat = (await b.get('/api/categories')).data.items.find((x: { kind: string; parentId: string | null }) => x.kind === 'expense' && x.parentId).id;
     const { draftIds: [bobs] } = await submit((await newToken(b, 'bob', 'submit')).token, [tx(bobCard.id, { categoryId: bobCat })]);
 

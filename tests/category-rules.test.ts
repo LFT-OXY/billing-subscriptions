@@ -19,7 +19,7 @@ function row(counterparty: string, direction: '支出' | '收入' = '支出'): S
 function setup() {
   const env = createTestEnv('2026-12-05');
   const L = env.ledger;
-  const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
+  const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY' }).data!.id;
   const cat = (k: string) => L.categoryIdByKey(k)!;
   // 用这个商户名提交一条 AI 草稿，返回草稿自动填的分类
   const draftCategory = (merchantName: string) => {
@@ -324,7 +324,7 @@ describe('规则接口：只作用于自己的账本', () => {
     try {
       const a = await s.user('alice');
       const b = await s.user('bob');
-      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 10000 })).data.data;
+      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
       await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '咖啡馆', date: '2026-12-04' });
       const merchantId = (await a.get('/api/merchants')).data.items[0].id as string;
       const catsA = (await a.get('/api/categories')).data.items as { id: string; name: string }[];

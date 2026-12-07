@@ -61,7 +61,7 @@ test('统计：只有订阅、没有交易时，空状态旁照常显示订阅�
     expect((await p.request.post('/api/auth/login', { data: user })).ok()).toBe(true);
     expect((await p.request.post('/api/me/onboarded')).ok()).toBe(true);
     const today = shanghaiToday();
-    const acc = await (await p.request.post('/api/accounts', { data: { name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0 } })).json();
+    const acc = await (await p.request.post('/api/accounts', { data: { name: '储蓄卡', type: 'debit', currency: 'CNY' } })).json();
     expect((await p.request.post('/api/subscriptions', { data: { name: '只有订阅的会员', amount: 3000, currency: 'CNY', accountId: acc.data.id, startDate: today, cycle: { unit: 'month', every: 1 } } })).ok()).toBe(true);
 
     await p.goto('/reports');
@@ -80,11 +80,11 @@ test('统计：只有订阅、没有交易时，空状态旁照常显示订阅�
 test('记一笔：金额为 0 被拒绝并在字段旁提示；保存后出现在交易里', async ({ page }) => {
   await login(page);
   await page.goto('/accounts');
-  await page.getByRole('button', { name: '添加账户' }).first().click();
+  await page.getByRole('button', { name: '添加来源' }).first().click();
   await page.getByLabel('名称').fill('支付宝余额');
   await pick(page.getByLabel('类型'), '支付平台');
   await page.getByRole('button', { name: '保存' }).click();
-  await expect(page.getByText('已添加账户：支付宝余额')).toBeVisible();
+  await expect(page.getByText('已添加来源：支付宝余额')).toBeVisible();
 
   await page.getByRole('button', { name: '记一笔' }).click();
   const dialog = page.getByRole('dialog');
@@ -1080,7 +1080,7 @@ test('手机：头像菜单进入「分类与商户」；分类与商户的「�
 
 test('交易：编辑弹窗打开期间分类被迁移删除，只改备注保存被拒，原因显示在分类字段旁，交易分类仍是迁移目标', async ({ page }) => {
   await login(page);
-  const cash = (await (await page.request.post('/api/accounts', { data: { name: '旧表单账户', type: 'cash', currency: 'CNY', openingBalance: 0 } })).json()).data as { id: string };
+  const cash = (await (await page.request.post('/api/accounts', { data: { name: '旧表单账户', type: 'cash', currency: 'CNY' } })).json()).data as { id: string };
   const newCat = async (name: string) => (await (await page.request.post('/api/categories', { data: { name } })).json()).data.id as string;
   const [stale, target] = [await newCat('旧表单分类'), await newCat('迁移目标分类')];
   expect((await page.request.post('/api/transactions', { data: { kind: 'expense', amount: 1800, accountId: cash.id, merchantName: '旧表单咖啡', categoryId: stale } })).ok()).toBe(true);
@@ -1156,7 +1156,7 @@ test('设置：AI 接入创建「确认草稿」档令牌要二次确认，明�
 
 test('草稿箱：AI 经 MCP 提交的一批草稿显示「AI · 令牌名 · 来源说明」，可整批确认没问题的、整批丢弃', async ({ page }) => {
   await login(page);
-  const acc = (await (await page.request.post('/api/accounts', { data: { name: 'AI 测试卡', type: 'credit', currency: 'CNY', openingBalance: 0 } })).json()).data as { id: string };
+  const acc = (await (await page.request.post('/api/accounts', { data: { name: 'AI 测试卡', type: 'credit', currency: 'CNY' } })).json()).data as { id: string };
   const cat = ((await (await page.request.get('/api/categories')).json()).items as { id: string; kind: string; parentId: string | null }[]).find((c) => c.kind === 'expense' && c.parentId)!;
   const { token } = await (await page.request.post('/api/mcp-tokens', { data: { name: '识别助手', scope: 'submit' } })).json() as { token: string };
   const submit = async (idempotencyKey: string, sourceNote: string, items: Record<string, unknown>[]) => {
@@ -1253,7 +1253,7 @@ function receiptPng(w = 120, h = 160) {
 
 test('草稿箱：AI 经 MCP 给草稿上传截图和 PDF 后，在草稿详情看缩略图、放大预览、下载 PDF；确认后附件在交易详情里', async ({ page }) => {
   await login(page);
-  const acc = (await (await page.request.post('/api/accounts', { data: { name: '附件测试卡', type: 'credit', currency: 'CNY', openingBalance: 0 } })).json()).data as { id: string };
+  const acc = (await (await page.request.post('/api/accounts', { data: { name: '附件测试卡', type: 'credit', currency: 'CNY' } })).json()).data as { id: string };
   const cat = ((await (await page.request.get('/api/categories')).json()).items as { id: string; kind: string; parentId: string | null }[]).find((c) => c.kind === 'expense' && c.parentId)!;
   const { token } = await (await page.request.post('/api/mcp-tokens', { data: { name: '附件助手', scope: 'submit' } })).json() as { token: string };
   const tool = async (name: string, args: Record<string, unknown>) => {

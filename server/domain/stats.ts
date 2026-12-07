@@ -109,12 +109,3 @@ export function trendMonths(range: '12m' | number, today: string): string[] {
   const end = range === '12m' ? monthOf(today) : `${range}-12`;
   return Array.from({ length: 12 }, (_, i) => addMonths(end, i - 11));
 }
-export function balanceEffect(
-  tx: { kind: string; accountId: string; amount: number; toAccountId: string | null; toAmount: number | null },
-  accountId: string,
-): number {
-  let b = 0;
-  if (tx.accountId === accountId) b += tx.kind === 'expense' || tx.kind === 'transfer' ? -tx.amount : tx.amount;
-  if (tx.kind === 'transfer' && tx.toAccountId === accountId) b += tx.toAmount ?? 0;
-  return b;
-}

@@ -169,7 +169,7 @@ describe('批量改汇率后统计与总览立即用新汇率', () => {
     const env = createTestEnv('2026-12-06');
     const L = env.ledger;
     env.setRate('USD', '2026-11-01', 7);
-    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD', openingBalance: toMinor(1000), openingDate: '2025-01-01' }).data!.id;
+    const usd = L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD' }).data!.id;
     L.addTransaction({ kind: 'expense', amount: toMinor(10), accountId: usd, date: '2026-11-10', merchantName: '某商户', categoryId: L.categoryIdByKey('food') });
     return { env, L };
   }
@@ -201,7 +201,7 @@ describe('批量改汇率后订阅成本立即用新汇率', () => {
     const env = createTestEnv('2026-12-06');
     const L = env.ledger;
     env.setRate('USD', '2026-12-05', 7.2);
-    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0, openingDate: '2025-01-01' }).data!.id;
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY' }).data!.id;
     L.addSubscription({ name: 'ChatGPT Plus', amount: 2000, currency: 'USD', accountId: acc, startDate: '2026-11-20', cycle: { unit: 'month', every: 1 } });
     const gpt = () => L.subscriptionCostReport().items.find((x) => x.name === 'ChatGPT Plus')!;
     expect(gpt()).toMatchObject({ monthlyCNY: 14400, fxDate: '2026-12-05' });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { balanceEffect, summarizeByCategory, summarizeByMonth, trendMonths, trendTotals, type StatItem } from './stats.ts';
+import { summarizeByCategory, summarizeByMonth, trendMonths, trendTotals, type StatItem } from './stats.ts';
 
 const item = (o: Partial<StatItem> & Pick<StatItem, 'kind' | 'valueCNY'>): StatItem => ({
   isSubscription: false, topCategoryId: null, topCategory: '未分类', subCategoryId: null, subCategory: '', fxFallback: false, date: '2026-12-03', ...o,
@@ -154,19 +154,5 @@ describe('趋势的时间范围', () => {
   });
   it('自然年：1 月到 12 月', () => {
     expect(trendMonths(2025, '2026-12-06')).toEqual(['2025-01', '2025-02', '2025-03', '2025-04', '2025-05', '2025-06', '2025-07', '2025-08', '2025-09', '2025-10', '2025-11', '2025-12']);
-  });
-});
-
-describe('余额影响', () => {
-  const base = { accountId: 'a', amount: 1000, toAccountId: null, toAmount: null };
-  it('支出、转出减；收入、退款加；余额调整按正负；转入按到账金额', () => {
-    expect(balanceEffect({ ...base, kind: 'expense' }, 'a')).toBe(-1000);
-    expect(balanceEffect({ ...base, kind: 'income' }, 'a')).toBe(1000);
-    expect(balanceEffect({ ...base, kind: 'refund' }, 'a')).toBe(1000);
-    expect(balanceEffect({ ...base, kind: 'adjustment', amount: -50 }, 'a')).toBe(-50);
-    const fx = { kind: 'transfer', accountId: 'a', amount: 100000, toAccountId: 'b', toAmount: 2100000 };
-    expect(balanceEffect(fx, 'a')).toBe(-100000);
-    expect(balanceEffect(fx, 'b')).toBe(2100000);
-    expect(balanceEffect(fx, 'c')).toBe(0);
   });
 });

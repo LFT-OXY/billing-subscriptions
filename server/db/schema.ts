@@ -77,19 +77,16 @@ export const appSettings = sqliteTable('app_settings', {
   value: text('value').notNull(),
 });
 
+/** 来源（界面称「来源」，表名沿用 accounts）：只是标签，不记余额 */
 export const accounts = sqliteTable('accounts', {
   id: id(),
   ledgerId: ledgerId(),
   name: text('name').notNull(),
   type: text('type', { enum: ['cash', 'debit', 'credit', 'credit_line', 'platform'] }).notNull(),
   currency: text('currency', { enum: ['CNY', 'USD', 'JPY'] }).notNull().default('CNY'),
-  openingBalance: integer('opening_balance').notNull().default(0),
-  openingDate: text('opening_date').notNull(),
   last4: text('last4'),
-  repaymentDay: integer('repayment_day'),
   noBillImport: integer('no_bill_import', { mode: 'boolean' }).notNull().default(false),
   archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
-  lastCalibratedOn: text('last_calibrated_on'),
   sort: integer('sort').notNull().default(0),
   version: integer('version').notNull().default(1),
   createdAt: createdAt(),

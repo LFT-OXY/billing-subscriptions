@@ -579,7 +579,7 @@ describe('Telegram 草稿汇总', () => {
   const at = (iso: string) => { nowMs = Date.parse(iso); };
   /** 一个用户的账本：人民币卡与一个支出二级分类；tx / sub 提交 AI 或手动草稿，imported 写一条支付宝导入草稿，proposal 写一条修改提议 */
   async function ledger(c: Client) {
-    const card = (await c.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 })).data.data as { id: string };
+    const card = (await c.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY' })).data.data as { id: string };
     const cat = ((await c.get('/api/categories')).data.items as { id: string; kind: string; parentId: string | null }[]).find((x) => x.kind === 'expense' && x.parentId)!.id;
     const ledgerId = ledgerOf(db, c.id).id;
     const l = new LedgerService(db, { ledgerId, userId: c.id, today: () => '2026-12-05' });

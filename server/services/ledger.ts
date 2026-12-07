@@ -16,7 +16,7 @@ import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cy
 import { subscriptionCosts, type LatestRates, type SubCost } from '../domain/sub-cost.ts';
 import { blockers, isRefundOf, isSuspectedDuplicate } from '../domain/drafts.ts';
 import { exceedsTolerance, fitsPeriod, periodStatus } from '../domain/periods.ts';
-import { balanceEffect, summarizeByCategory, summarizeByMonth, trendMonths, trendTotals, type CategoryShare, type StatItem } from '../domain/stats.ts';
+import { summarizeByCategory, summarizeByMonth, trendMonths, trendTotals, type CategoryShare, type StatItem } from '../domain/stats.ts';
 import type { Cycle, DraftFlags, DraftKind, Platform, StandardRow, TxKind, TxSource } from '../domain/types.ts';
 import { notFound, rule, RowsRuleError, RuleError, type Result, type RowError } from './errors.ts';
 import { rateFor, type FxDay } from './fx.ts';
@@ -203,7 +203,7 @@ const REF_KEYS = new Set([
 ]);
 const isRefKey = (k: string) => REF_KEYS.has(k);
 /** 只存 'YYYY-MM-DD' 的列 */
-const DATE_COLUMNS = new Set(['date', 'openingDate', 'startDate', 'trackFrom', 'trialEnd', 'endsOn', 'due', 'onDate', 'learnedOn', 'lastCalibratedOn']);
+const DATE_COLUMNS = new Set(['date', 'startDate', 'trackFrom', 'trialEnd', 'endsOn', 'due', 'onDate', 'learnedOn']);
 /** 恢复数据逐列校验：必填、类型、整数金额、枚举取值、日期与币种 */
 function restoreValueOk(key: string, col: SQLiteColumn, v: unknown) {
   if (v === undefined) return !col.notNull || col.hasDefault;
@@ -225,7 +225,6 @@ function restoreValueOk(key: string, col: SQLiteColumn, v: unknown) {
   }
 }
 const LINK_RANGE_DAYS = 20;
-const REPAYMENT_REMIND_DAYS = 3;
 const nowIso = () => new Date().toISOString();
 // 账单里付款方式为空的行（多为收入）：钱进了平台余额。这是账单格式的取值，不是界面文字
 const DEFAULT_PAY_METHOD: Record<Platform, string> = { alipay: '余额', wechat: '零钱' };
@@ -927,78 +926,35 @@ export class LedgerService {
   private accountMap() {
     return new Map(this.db.select().from(accounts).where(eq(accounts.ledgerId, this.ledgerId)).all().map((a) => [a.id, a]));
   }
-  private balances(): Map<string, number> {
-    const rows = this.db
-      .select({ id: transactions.accountId, kind: transactions.kind, sum: sql<number>`sum(${transactions.amount})` })
-      .from(transactions).where(eq(transactions.ledgerId, this.ledgerId)).groupBy(transactions.accountId, transactions.kind).all();
-    const incoming = this.db
-      .select({ id: transactions.toAccountId, sum: sql<number>`sum(${transactions.toAmount})` })
-      .from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.kind, 'transfer'))).groupBy(transactions.toAccountId).all();
-    const m = new Map<string, number>();
-    const add = (id: string, v: number) => m.set(id, (m.get(id) ?? 0) + v);
-    for (const r of rows) add(r.id, balanceEffect({ kind: r.kind, accountId: r.id, amount: r.sum, toAccountId: null, toAmount: null }, r.id));
-    for (const r of incoming) if (r.id) add(r.id, r.sum ?? 0);
-    return m;
-  }
   listAccounts(opts: { includeArchived?: boolean } = {}) {
-    const bal = this.balances();
-    const fx = this.fxMemo();
     return this.db.select().from(accounts).where(and(eq(accounts.ledgerId, this.ledgerId), opts.includeArchived ? undefined : eq(accounts.archived, false)))
       .orderBy(asc(accounts.sort), asc(accounts.createdAt)).all()
-      .map((a) => {
-        const balance = a.openingBalance + (bal.get(a.id) ?? 0);
-        return { ...a, balance, balanceCNY: fx(balance, a.currency, this.today).value, typeLabel: t.accountType[a.type] };
-      });
+      .map((a) => ({ ...a, typeLabel: t.accountType[a.type] }));
   }
-  netWorth() {
-    return this.listAccounts().reduce((n, a) => n + a.balanceCNY, 0);
-  }
-  private validateAccountInput(x: Partial<{ name: string; type: AccountType; currency: Currency; openingBalance: number; openingDate: string; repaymentDay: number | null; last4: string | null }>, partial: boolean) {
+  private validateAccountInput(x: Partial<{ name: string; type: AccountType; currency: Currency; last4: string | null }>, partial: boolean) {
     if (!partial || x.name !== undefined) if (!x.name?.trim()) rule(t.rule.nameRequired, 'name');
     if (!partial || x.type !== undefined) if (!x.type || !(x.type in t.accountType)) rule(t.rule.selectAccount, 'type');
     if (!partial || x.currency !== undefined) if (!isCurrency(x.currency)) rule(t.rule.invalidCurrency, 'currency');
-    if (x.openingBalance !== undefined && !Number.isInteger(x.openingBalance)) rule(t.rule.amountPositive, 'openingBalance');
-    if (!partial || x.openingDate !== undefined) if (!isIsoDate(x.openingDate)) rule(t.rule.invalidDate, 'openingDate');
-    if (x.repaymentDay != null && !(Number.isInteger(x.repaymentDay) && x.repaymentDay >= 1 && x.repaymentDay <= 28)) rule(t.rule.repaymentDayRange, 'repaymentDay');
   }
-  addAccount(input: { name: string; type: AccountType; currency: Currency; openingBalance: number; openingDate?: string; last4?: string | null; repaymentDay?: number | null; noBillImport?: boolean }): Result<AccountRow> {
-    const x = { ...input, openingDate: input.openingDate ?? this.today };
-    this.validateAccountInput(x, false);
+  addAccount(input: { name: string; type: AccountType; currency: Currency; last4?: string | null; noBillImport?: boolean }): Result<AccountRow> {
+    this.validateAccountInput(input, false);
     const row = this.db.insert(accounts).values({
-      id: randomUUID(), ledgerId: this.ledgerId, name: x.name.trim(), type: x.type, currency: x.currency, openingBalance: x.openingBalance ?? 0, openingDate: x.openingDate,
-      last4: x.last4 || null, repaymentDay: x.repaymentDay ?? null, noBillImport: !!x.noBillImport, sort: Date.now() % 1e9,
+      id: randomUUID(), ledgerId: this.ledgerId, name: input.name.trim(), type: input.type, currency: input.currency,
+      last4: input.last4 || null, noBillImport: !!input.noBillImport, sort: Date.now() % 1e9,
     }).returning().get();
     return { ok: true, message: t.result.accountAdded(row.name), data: row };
   }
-  updateAccount(id: string, changes: Partial<{ name: string; type: AccountType; currency: Currency; openingBalance: number; openingDate: string; last4: string | null; repaymentDay: number | null; noBillImport: boolean }>, expectedVersion?: number): Result<AccountRow> {
+  updateAccount(id: string, changes: Partial<{ name: string; type: AccountType; currency: Currency; last4: string | null; noBillImport: boolean }>, expectedVersion?: number): Result<AccountRow> {
     return this.atomic(() => {
       const a = this.account(id) ?? notFound(t.rule.accountNotFound);
       assertVersion(a.version, expectedVersion);
       this.validateAccountInput(changes, true);
-      // 只接受可编辑字段，其余（如 ledgerId、余额相关的派生值）一律忽略
+      // 只接受可编辑字段，其余（如 ledgerId、已删除的余额相关字段）一律忽略
       const set: Partial<AccountRow> = {};
-      for (const k of ['name', 'type', 'openingBalance', 'openingDate', 'last4', 'repaymentDay', 'noBillImport'] as const) if (changes[k] !== undefined) (set as Record<string, unknown>)[k] = changes[k];
+      for (const k of ['name', 'type', 'last4', 'noBillImport'] as const) if (changes[k] !== undefined) (set as Record<string, unknown>)[k] = changes[k];
       const row = this.db.update(accounts).set({ ...set, name: changes.name?.trim() ?? a.name, version: a.version + 1 }).where(eq(accounts.id, id)).returning().get();
       this.settle();
       return { ok: true, message: t.result.accountSaved(row.name), data: row };
-    });
-  }
-  previewCalibration(accountId: string, actual: number) {
-    const a = this.listAccounts({ includeArchived: true }).find((x) => x.id === accountId) ?? notFound(t.rule.accountNotFound);
-    return { current: a.balance, diff: actual - a.balance };
-  }
-  calibrateBalance(accountId: string, actual: number): Result {
-    if (!Number.isInteger(actual)) rule(t.rule.amountPositive, 'actual');
-    return this.atomic(() => {
-      const acc = this.account(accountId) ?? notFound(t.rule.accountNotFound);
-      const { diff } = this.previewCalibration(accountId, actual);
-      this.db.update(accounts).set({ lastCalibratedOn: this.today }).where(eq(accounts.id, acc.id)).run();
-      if (!diff) return { ok: true, message: t.result.calibrateSame(acc.name) };
-      this.db.insert(transactions).values({
-        id: randomUUID(), ledgerId: this.ledgerId, kind: 'adjustment', date: this.today, time: null, amount: diff, currency: acc.currency, accountId: acc.id,
-        merchantName: t.balanceAdjustment, note: t.result.calibrateNote(formatMoney(actual, acc.currency)), source: 'manual',
-      }).run();
-      return { ok: true, message: t.result.calibrated(acc.name, formatMoney(diff, acc.currency, { sign: true })) };
     });
   }
   archiveAccount(accountId: string): Result {
@@ -1009,8 +965,7 @@ export class LedgerService {
         .get()!.n;
       if (n) rule(t.rule.archiveBlocked(n, acc.name));
       this.db.update(accounts).set({ archived: true, version: acc.version + 1 }).where(eq(accounts.id, acc.id)).run();
-      const bal = this.previewCalibration(acc.id, 0).current;
-      return { ok: true, message: t.result.archived(acc.name, bal ? formatMoney(bal, acc.currency) : null) };
+      return { ok: true, message: t.result.archived(acc.name) };
     });
   }
   unarchiveAccount(accountId: string): Result {
@@ -2396,7 +2351,6 @@ export class LedgerService {
     this.db.insert(reminders).values({ id: randomUUID(), userId: this.scope.userId, ledgerId: this.ledgerId, kind, refKey, title, link, tone }).onConflictDoNothing().run();
   }
   generateReminders() {
-    const today = this.today;
     for (const v of this.upcoming(7)) {
       const s = { name: v.name };
       // 折合人民币为 0 而原币金额不为 0，说明缺汇率：提醒里写原币金额
@@ -2413,13 +2367,6 @@ export class LedgerService {
         this.remind('price-change', `price:${v.priceChange.id}`, t.reminder.priceChange(v.name, formatMoney(v.priceChange.fromAmount), formatMoney(v.priceChange.toAmount)), `/subscriptions/${v.subscriptionId}`, 'warning');
       }
     }
-    for (const a of this.listAccounts()) {
-      if (!a.repaymentDay || (a.type !== 'credit' && a.type !== 'credit_line')) continue;
-      let due = `${today.slice(0, 8)}${String(a.repaymentDay).padStart(2, '0')}`;
-      if (due < today) due = `${addDays(`${today.slice(0, 7)}-28`, 5).slice(0, 8)}${String(a.repaymentDay).padStart(2, '0')}`;
-      if (diffDays(due, today) <= REPAYMENT_REMIND_DAYS) this.remind('repayment', `repay:${a.id}:${due}`, t.reminder.repayment(a.name, t.date.md(due)), '/accounts', 'accent');
-    }
-    this.remind('calibrate', `calibrate:${monthOf(today)}`, t.reminder.calibrate(t.date.ym(monthOf(today))), '/accounts', 'neutral');
   }
   runDaily() {
     this.atomic(() => {

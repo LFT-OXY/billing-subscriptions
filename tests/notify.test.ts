@@ -8,7 +8,9 @@ import { isIP, Socket, type AddressInfo, type LookupFunction } from 'node:net';
 import { createServer as createTlsServer } from 'node:tls';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase, type DB } from '../server/db/index.ts';
-import { reminders } from '../server/db/schema.ts';
+import { eq } from 'drizzle-orm';
+import { ledgers, reminders } from '../server/db/schema.ts';
+import { LedgerService } from '../server/services/ledger.ts';
 import { createApp } from '../server/http/app.ts';
 import { createScheduler } from '../server/jobs/scheduler.ts';
 import { pinnedFetch } from '../server/services/notify-bark.ts';
@@ -262,11 +264,15 @@ describe('推送投递', () => {
     expect(bark.pushes.filter((p) => p.body.body === '整库备份失败：磁盘已满').map((p) => p.body.device_key)).toEqual(['AdminKey']);
     expect(bark.pushes.some((p) => p.body.body === '成员不该收到的备份失败')).toBe(false);
   });
-  it('调度器每天生成的提醒（余额校准）同一轮里推送出去', async () => {
+  it('调度器每天生成的提醒（明天扣费）同一轮里推送出去', async () => {
     const u = await setupAdmin();
     await u.put('/api/notify/bark', { deviceKey: KEY });
+    const ledger = db.select().from(ledgers).where(eq(ledgers.ownerUserId, u.id)).get()!;
+    const L = new LedgerService(db, { ledgerId: ledger.id, userId: u.id, today: () => '2026-12-05' });
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY' }).data!.id;
+    L.addSubscription({ name: '视频会员', amount: 3000, currency: 'CNY', accountId: acc, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 } });
     await scheduler().tick();
-    expect(bark.pushes.some((p) => p.body.title === '余额校准')).toBe(true);
+    expect(bark.pushes.some((p) => p.body.title === '订阅即将扣费')).toBe(true);
   });
 });
 
@@ -275,7 +281,7 @@ describe('失败重试与自动停用', () => {
     const u = await setupAdmin();
     await u.put('/api/notify/bark', { deviceKey: KEY });
     const s = scheduler();
-    await s.tick(); // 先把余额校准等每日提醒推掉
+    await s.tick(); // 先把每日提醒推掉
     bark.pushes = [];
     bark.mode = 'down';
     addReminder(u.id, 'trial', '会失败的提醒');

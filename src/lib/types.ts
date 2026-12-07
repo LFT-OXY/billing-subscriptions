@@ -9,8 +9,8 @@ export interface Me {
   unreadReminders: number;
 }
 export interface Account {
-  id: string; name: string; type: 'cash' | 'debit' | 'credit' | 'credit_line' | 'platform'; currency: Currency; openingBalance: number; openingDate: string;
-  last4: string | null; repaymentDay: number | null; noBillImport: boolean; archived: boolean; balance: number; balanceCNY: number; typeLabel: string; version: number; lastCalibratedOn: string | null;
+  id: string; name: string; type: 'cash' | 'debit' | 'credit' | 'credit_line' | 'platform'; currency: Currency;
+  last4: string | null; noBillImport: boolean; archived: boolean; typeLabel: string; version: number;
 }
 export interface PeriodView {
   id: string; subscriptionId: string; name: string; icon: string; due: string; expected: number; currency: Currency; expectedCNY: number; fxFallback: boolean; accountName: string;
@@ -79,7 +79,7 @@ export interface SubscriptionCost {
 export interface SubscriptionCosts { asOf: string; items: SubscriptionCost[]; totals: { count: number; monthlyCNY: number; yearlyCNY: number } }
 export interface Overview {
   today: string; upcoming: PeriodView[]; upcomingTotal: number; attention: PeriodView[]; recentChecks: PeriodView[]; drafts: { summary: DraftSummary; counts: DraftCounts };
-  month: MonthSummary; accounts: Account[]; netWorth: number; subscriptionCount: number; costs: { count: number; monthlyCNY: number; yearlyCNY: number }; unreadReminders: number; empty: boolean;
+  month: MonthSummary; subscriptionCount: number; costs: { count: number; monthlyCNY: number; yearlyCNY: number }; unreadReminders: number; empty: boolean;
 }
 export interface CategoryUsage { transactions: number; subscriptions: number; rules: number }
 export interface Category { id: string; name: string; parentId: string | null; kind: 'expense' | 'income'; sort: number; builtinKey: string | null; usage: CategoryUsage }

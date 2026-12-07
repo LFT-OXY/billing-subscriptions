@@ -119,12 +119,12 @@ const SOURCE_NOTE_DESC = `来源说明，不超过 ${SOURCE_NOTE_MAX} 字符，�
 /** 查询工具：三档令牌都可见 */
 function registerQueryTools(server: McpServer, ledger: LedgerService) {
   server.registerTool('list_accounts', {
-    description: '列出账本里的账户（id、名称、类型、币种、当前余额）。余额为该账户币种的金额字符串。',
-    inputSchema: toolArgs({ includeArchived: lenient(z.boolean(), '是否包含已归档账户，默认不包含') }),
+    description: '列出账本里的来源（付款来源标签：id、名称、类型、币种、卡号后四位、是否归档），不含余额。',
+    inputSchema: toolArgs({ includeArchived: lenient(z.boolean(), '是否包含已归档来源，默认不包含') }),
     annotations: { readOnlyHint: true },
   }, (q) => badParam(q, ACCOUNT_PARAMS) ?? json({
     items: ledger.listAccounts({ includeArchived: !!q.includeArchived }).map((a) => ({
-      id: a.id, name: a.name, type: a.type, typeLabel: a.typeLabel, currency: a.currency, balance: amount(a.balance, a.currency), archived: a.archived, last4: a.last4,
+      id: a.id, name: a.name, type: a.type, typeLabel: a.typeLabel, currency: a.currency, last4: a.last4, archived: a.archived,
     })),
   }));
 
@@ -152,12 +152,12 @@ function registerQueryTools(server: McpServer, ledger: LedgerService) {
   }));
 
   server.registerTool('list_transactions', {
-    description: '按条件分页查询交易，按日期从新到旧。条件可组合：日期范围（含两端）、账户（含转入该账户的转账）、分类（一级分类包含其下二级）、商户、关键词（匹配商户名、备注、对方）。'
+    description: '按条件分页查询交易，按日期从新到旧。条件可组合：日期范围（含两端）、来源（含转入该来源的转账）、分类（一级分类包含其下二级）、商户、关键词（匹配商户名、备注、对方）。'
       + '金额为交易币种的金额字符串，amountCNY 为按交易日汇率折合的人民币。hasMore 为 true 时用 offset + limit 取下一页。',
     inputSchema: toolArgs({
       from: lenient(z.string(), '开始日期，YYYY-MM-DD'),
       to: lenient(z.string(), '结束日期，YYYY-MM-DD'),
-      accountId: lenient(z.string(), '账户 id（list_accounts）'),
+      accountId: lenient(z.string(), '来源 id（list_accounts）'),
       categoryId: lenient(z.string(), '分类 id（list_categories）'),
       merchantId: lenient(z.string(), '商户 id（list_merchants）'),
       keyword: lenient(z.string(), '关键词'),
@@ -251,9 +251,9 @@ function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName
     date: required(z.string(), '日期，YYYY-MM-DD'),
     time: lenient(z.string(), '时间，HH:MM'),
     amount: required(z.number(), '金额，主单位的正数（例如 12.5 表示 12.50 元），小数位不超过币种精度'),
-    currency: lenient(z.string(), '币种 CNY、USD 或 JPY，默认用账户币种'),
-    accountId: required(z.string(), '付款账户 id（list_accounts）；转账时为转出账户'),
-    toAccountId: lenient(z.string(), '转账的转入账户 id，只在 transfer 时必填'),
+    currency: lenient(z.string(), '币种 CNY、USD 或 JPY，默认用来源币种'),
+    accountId: required(z.string(), '付款来源 id（list_accounts）；转账时为转出来源'),
+    toAccountId: lenient(z.string(), '转账的转入来源 id，只在 transfer 时必填'),
     merchantName: lenient(z.string(), '商户名称（transfer 以外必填），能对上已有商户或别名时自动归到该商户'),
     categoryId: lenient(z.string(), '分类 id（list_categories），不填时按商户的默认分类'),
     note: lenient(z.string(), '备注'),
@@ -285,8 +285,8 @@ function registerSubmitTools(server: McpServer, ledger: LedgerService, tokenName
       sourceNote: required(z.string(), SOURCE_NOTE_DESC),
       name: required(z.string(), '订阅名称'),
       amount: required(z.number(), '每期金额，主单位的正数'),
-      currency: lenient(z.string(), '币种 CNY、USD 或 JPY，默认用账户币种'),
-      accountId: required(z.string(), '扣费账户 id（list_accounts）'),
+      currency: lenient(z.string(), '币种 CNY、USD 或 JPY，默认用来源币种'),
+      accountId: required(z.string(), '扣费来源 id（list_accounts）'),
       cycleUnit: required(z.string(), '周期单位：day、week、month 或 year'),
       cycleEvery: lenient(z.number(), '每几个周期单位扣一次，默认 1'),
       startDate: required(z.string(), '首次扣费日，YYYY-MM-DD'),

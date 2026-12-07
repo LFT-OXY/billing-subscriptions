@@ -25,7 +25,7 @@ describe('汇率拉取', () => {
   it('每天拉取 USD、JPY 对人民币；请求里只有币种和日期，不含账本数据', async () => {
     const { user, ledger } = createUserWithLedger(db, { username: 'alice', password: 'correct horse battery', role: 'user' });
     const L = new LedgerService(db, { ledgerId: ledger.id, userId: user.id, today: () => '2026-12-05' });
-    L.addAccount({ name: '招商银行信用卡 秘密备注', type: 'credit', currency: 'CNY', openingBalance: -260000 });
+    L.addAccount({ name: '招商银行信用卡 秘密备注', type: 'credit', currency: 'CNY' });
     const seen: { url: string; init?: RequestInit }[] = [];
     const r = await fetchRates(db, new Date('2026-12-05T01:00:00Z'), {
       fetchImpl: async (url, init) => {
@@ -82,7 +82,10 @@ describe('整库备份', () => {
 
 describe('定时任务', () => {
   it('按用户时区每天跑一次、拉汇率、按间隔备份', async () => {
-    createUserWithLedger(db, { username: 'alice', password: 'correct horse battery', role: 'admin' });
+    const { user, ledger } = createUserWithLedger(db, { username: 'alice', password: 'correct horse battery', role: 'admin' });
+    const L = new LedgerService(db, { ledgerId: ledger.id, userId: user.id, today: () => '2026-12-05' });
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY' }).data!.id;
+    L.addSubscription({ name: '视频会员', amount: 3000, currency: 'CNY', accountId: acc, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 } });
     let now = new Date('2026-12-05T01:00:00Z');
     let fetches = 0;
     const s = createScheduler({ db, dataDir: dir, now: () => now, fetchImpl: async () => { fetches++; return ok({ '2026-12-04': 7.1 }); } });
@@ -94,12 +97,13 @@ describe('定时任务', () => {
     await s.tick();
     expect(fetches).toBe(4);
     expect(readdirSync(path.join(dir, 'backups'))).toHaveLength(2);
-    expect(db.select().from(reminders).all().some((r) => r.kind === 'calibrate')).toBe(true);
+    // 每日核对跑过：生成了明天扣费的提醒
+    expect(db.select().from(reminders).all().some((r) => r.kind === 'due-tomorrow')).toBe(true);
   });
   it('同一轮里先拉汇率、再跑每日核对：外币订阅当天按新汇率自动记账', async () => {
     const { user, ledger } = createUserWithLedger(db, { username: 'alice', password: 'correct horse battery', role: 'user' });
     const L = new LedgerService(db, { ledgerId: ledger.id, userId: user.id, today: () => '2026-12-05' });
-    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', openingBalance: 0, noBillImport: true }).data!.id;
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY', noBillImport: true }).data!.id;
     L.addSubscription({ name: 'ChatGPT Plus', amount: 2000, currency: 'USD', accountId: acc, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 } });
     const s = createScheduler({ db, dataDir: dir, now: () => new Date('2026-12-06T01:00:00Z'), fetchImpl: async () => ok({ '2026-12-05': 7.1 }) });
     await s.tick();

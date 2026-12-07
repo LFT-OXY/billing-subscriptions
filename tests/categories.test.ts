@@ -12,7 +12,7 @@ import { createTestEnv } from './fixtures/env.ts';
 function setup() {
   const env = createTestEnv('2026-12-05');
   const L = env.ledger;
-  const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
+  const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY' }).data!.id;
   const id = (k: string) => L.categoryIdByKey(k)!;
   const names = (parentId: string | null, kind: 'expense' | 'income' = 'expense') =>
     L.listCategories().filter((c) => c.parentId === parentId && c.kind === kind).map((c) => c.name);
@@ -143,7 +143,7 @@ describe('删除分类：没在用直接删，在用时先迁到目标分类', (
   });
   it('迁移不改交易、订阅的版本号（系统整理不算用户修改），迁移后撤销导入照样撤掉导入的交易', () => {
     const { L, id, spend, subOn } = setup();
-    const alipay = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const alipay = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY' }).data!.id;
     L.addMerchant({ name: '京东', categoryId: id('shopping-online') });
     L.mapPayMethod('alipay', '余额', alipay);
     const row = { line: 1, time: '2026-12-01 10:00', amount: 1000, counterparty: '京东', platformTxId: 'U1', direction: '支出', goods: '', payMethod: '余额', status: '交易成功', merchantOrderId: '', txType: '', note: '', raw: {} };
@@ -250,7 +250,7 @@ describe('分类接口：只作用于自己的账本', () => {
       const coffee = aCats.find((c) => c.name === '咖啡茶饮')!;
       const dining = aCats.find((c) => c.name === '正餐')!;
       const transport = aCats.find((c) => c.name === '交通')!;
-      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 10000 })).data.data;
+      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
       expect((await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '咖啡', categoryId: coffee.id })).status).toBe(200);
       expect((await catsOf(a)).find((c) => c.id === coffee.id)!.usage).toEqual({ transactions: 1, subscriptions: 0, rules: 0 });
 
@@ -303,12 +303,12 @@ describe('分类接口：只作用于自己的账本', () => {
       const aCats = (await a.get('/api/categories')).data.items as { id: string; name: string }[];
       const coffee = aCats.find((c) => c.name === '咖啡茶饮')!;
       const dining = aCats.find((c) => c.name === '正餐')!;
-      const bAcc = (await b.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+      const bAcc = (await b.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
       const cross = await b.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: bAcc.id, merchantName: '咖啡', categoryId: coffee.id });
       expect(cross.status).toBe(422);
       expect(cross.data.error.field).toBe('categoryId');
 
-      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
       const tx = (await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '咖啡', categoryId: coffee.id })).data.data;
       expect((await a.del(`/api/categories/${coffee.id}?targetId=${dining.id}`)).status).toBe(200);
       const stale = await a.put(`/api/transactions/${tx.id}`, { version: tx.version, changes: { note: '补备注', categoryId: coffee.id } });
@@ -377,7 +377,7 @@ describe('写入分类时校验分类引用（工单 12-06-billing-p2-reports #1
   });
   it('复现：需人工处理的导入草稿带支出分类，行内改成收入后批量确认，其他干净草稿照常确认，这一条留在草稿箱并标出分类问题', () => {
     const { L, id } = setup();
-    const alipay = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0 }).data!.id;
+    const alipay = L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY' }).data!.id;
     L.addMerchant({ name: '美团外卖', categoryId: id('food-delivery') });
     L.mapPayMethod('alipay', '余额', alipay);
     const row = (platformTxId: string, status: string) => ({ line: 1, time: '2026-12-01 10:00', amount: 1000, counterparty: '美团外卖', platformTxId, direction: '支出', goods: '', payMethod: '余额', status, merchantOrderId: '', txType: '', note: '', raw: {} });

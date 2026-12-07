@@ -151,7 +151,7 @@ describe('部署与账号', () => {
   });
   it('跨站来源的写请求被拒绝（CSRF）', async () => {
     const admin = await setupAdmin();
-    const r = await admin.req('POST', '/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 }, { origin: 'https://evil.example' });
+    const r = await admin.req('POST', '/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' }, { origin: 'https://evil.example' });
     expect(r.status).toBe(403);
   });
 });
@@ -161,7 +161,7 @@ describe('用户隔离', () => {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');
     const b = await userVia(admin, 'bob');
-    const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 10000 })).data.data;
+    const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
     const tx = (await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '午饭' })).data.data;
     const sub = (await a.post('/api/subscriptions', { name: 'iCloud', amount: 2100, currency: 'CNY', accountId: acc.id, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 } })).data.data;
     expect((await b.get('/api/accounts')).data.items).toEqual([]);
@@ -186,10 +186,28 @@ describe('用户隔离', () => {
   });
 });
 
+describe('来源接口不带余额', () => {
+  it('来源列表与总览不返回余额、净资产；余额校准接口已删除', async () => {
+    const admin = await setupAdmin();
+    const acc = (await admin.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', last4: '0123', openingBalance: -500 })).data.data;
+    const list = await admin.get('/api/accounts');
+    expect(list.status).toBe(200);
+    expect(list.data).not.toHaveProperty('netWorth');
+    expect(list.data.items).toEqual([expect.objectContaining({ id: acc.id, name: '招行信用卡', type: 'credit', currency: 'CNY', last4: '0123', archived: false })]);
+    for (const k of ['openingBalance', 'openingDate', 'repaymentDay', 'lastCalibratedOn', 'balance', 'balanceCNY']) expect(list.data.items[0]).not.toHaveProperty(k);
+    const overview = await admin.get('/api/overview');
+    expect(overview.status).toBe(200);
+    expect(overview.data).not.toHaveProperty('accounts');
+    expect(overview.data).not.toHaveProperty('netWorth');
+    expect((await admin.get(`/api/accounts/${acc.id}/calibrate?actual=100`)).status).toBe(404);
+    expect((await admin.post(`/api/accounts/${acc.id}/calibrate`, { actual: 100 })).status).toBe(404);
+  });
+});
+
 describe('乐观并发', () => {
   it('带旧版本号修改交易返回 409', async () => {
     const admin = await setupAdmin();
-    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
     const tx = (await admin.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '午饭' })).data.data;
     expect((await admin.put(`/api/transactions/${tx.id}`, { changes: { note: 'a' }, version: 1 })).status).toBe(200);
     const stale = await admin.put(`/api/transactions/${tx.id}`, { changes: { note: 'b' }, version: 1 });
@@ -198,7 +216,7 @@ describe('乐观并发', () => {
   });
   it('修改接口必须带版本号', async () => {
     const admin = await setupAdmin();
-    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
     const tx = (await admin.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '午饭' })).data.data;
     const r = await admin.put(`/api/transactions/${tx.id}`, { changes: { note: 'a' } });
     expect([r.status, r.data.error.field]).toEqual([422, 'version']);
@@ -207,7 +225,7 @@ describe('乐观并发', () => {
   });
   // 订阅带一条待确认的金额变化：订阅 ¥15，手动关联一笔 ¥25 的扣费
   async function subWithPriceChange(admin: Client) {
-    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
     const sub = (await admin.post('/api/subscriptions', { name: '哔哩哔哩', amount: 1500, currency: 'CNY', accountId: acc.id, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } })).data.data;
     const tx = (await admin.post('/api/transactions', { kind: 'expense', amount: 2500, accountId: acc.id, merchantName: '某扣费' })).data.data;
     const period = (await admin.get(`/api/subscriptions/${sub.id}`)).data.periods.find((p: { due: string }) => p.due === '2026-12-05');
@@ -256,7 +274,7 @@ describe('乐观并发', () => {
   });
   it('规则错误带字段名', async () => {
     const admin = await setupAdmin();
-    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 0 })).data.data;
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
     const r = await admin.post('/api/transactions', { kind: 'expense', amount: 0, accountId: acc.id });
     expect([r.status, r.data.error]).toEqual([422, { message: '金额要大于 0', field: 'amount' }]);
   });

@@ -64,6 +64,13 @@
       "when": 1796621707255,
       "tag": "0008_telegram_digest_ledger",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796649612346,
+      "tag": "0009_source_without_balance",
+      "breakpoints": true
     }
   ]
 }

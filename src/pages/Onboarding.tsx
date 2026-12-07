@@ -13,7 +13,7 @@ import { EASE_OUT } from '@/lib/motion';
 import { toast } from '@/lib/toast';
 
 const ob = t.ui.onboarding;
-/** 首次登录的引导：欢迎 → 添加第一个账户 → 导入第一份账单或添加第一个订阅；随时可跳过，跳过后各页显示空状态 */
+/** 首次登录的引导：欢迎 → 添加第一个来源 → 导入第一份账单或添加第一个订阅；随时可跳过，跳过后各页显示空状态 */
 export function Onboarding({ hasAccounts }: { hasAccounts: boolean }) {
   const [step, setStep] = useState(1);
   const [sub, setSub] = useState(false);

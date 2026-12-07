@@ -36,7 +36,6 @@ export function Overview() {
         <div className="grid gap-5">
           <motion.div {...enter(1)}><DraftsCard d={d} loading={q.isPending} /></motion.div>
           <motion.div {...enter(3)}><MonthCard d={d} loading={q.isPending} /></motion.div>
-          <motion.div {...enter(5)}><AccountsCard d={d} loading={q.isPending} /></motion.div>
         </div>
       </div>
       <SubscriptionFormDialog open={addSub} onOpenChange={setAddSub} />
@@ -160,7 +159,8 @@ function MonthCard({ d, loading }: { d?: O; loading: boolean }) {
       <ul className="mt-3">
         <KV icon={<Repeat className="size-[18px] text-text-2" aria-hidden />} label={o.ofSubs} value={<Money value={m.subscription} />} />
         <KV icon={<RotateCcw className="size-[18px] text-text-2" aria-hidden />} label={o.refund} value={<Money value={-m.refund} />} />
-        <KV icon={<Info className="size-[18px] text-text-2" aria-hidden />} label={o.adjustment} value={<Money value={m.adjustment} sign />} />
+        {/* 余额校准已删除，只有库里遗留的余额调整（工单 03 迁移删除）才显示这一行 */}
+        {m.adjustment !== 0 && <KV icon={<Info className="size-[18px] text-text-2" aria-hidden />} label={o.adjustment} value={<Money value={m.adjustment} sign />} />}
         <KV icon={<FileText className="size-[18px] text-text-2" aria-hidden />} label={o.income} value={<Money value={m.income} />} />
       </ul>
       {m.fxFallback && <p className="mt-2 flex items-center gap-1.5 text-[13px] text-warn-text"><Info className="size-3.5" aria-hidden />{o.fxFallback}</p>}
@@ -169,23 +169,3 @@ function MonthCard({ d, loading }: { d?: O; loading: boolean }) {
   );
 }
 
-function AccountsCard({ d, loading }: { d?: O; loading: boolean }) {
-  const [open, setOpen] = useState(false);
-  if (loading || !d || !d.accounts.length) return null;
-  return (
-    <Card>
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h2 className="text-[19px] font-semibold">{o.accounts}</h2>
-          <p className="num text-[14px] text-text-2">{o.netWorth} <Money value={d.netWorth} /></p>
-        </div>
-        <Button variant="secondary" size="sm" aria-expanded={open} onClick={() => setOpen((x) => !x)}>{open ? o.hideAccounts : o.showAccounts}</Button>
-      </div>
-      {open && (
-        <ul className="mt-3">
-          {d.accounts.map((a) => <KV key={a.id} icon={<CreditCard className="size-[18px] text-text-2" aria-hidden />} label={a.name} value={<Money value={a.balance} currency={a.currency} />} />)}
-        </ul>
-      )}
-    </Card>
-  );
-}

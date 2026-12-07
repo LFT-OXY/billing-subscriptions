@@ -5,7 +5,7 @@ import type { Account, Batch, Category, CategoryRule, CategoryShare, Draft, Draf
 
 export const useMe = () => useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/api/me'), retry: false, staleTime: 30_000 });
 export const useOverview = () => useQuery({ queryKey: ['ledger', 'overview'], queryFn: () => api.get<Overview>('/api/overview') });
-export const useAccounts = (archived = false) => useQuery({ queryKey: ['ledger', 'accounts', archived], queryFn: () => api.get<{ items: Account[]; netWorth: number }>(`/api/accounts${archived ? '?archived=1' : ''}`) });
+export const useAccounts = (archived = false) => useQuery({ queryKey: ['ledger', 'accounts', archived], queryFn: () => api.get<{ items: Account[] }>(`/api/accounts${archived ? '?archived=1' : ''}`) });
 export const useCategories = () => useQuery({ queryKey: ['ledger', 'categories'], queryFn: () => api.get<{ items: Category[] }>('/api/categories'), staleTime: 60_000 });
 export const useMerchants = () => useQuery({ queryKey: ['ledger', 'merchants'], queryFn: () => api.get<{ items: Merchant[] }>('/api/merchants'), staleTime: 60_000 });
 export const useRules = () => useQuery({ queryKey: ['ledger', 'rules'], queryFn: () => api.get<{ items: CategoryRule[] }>('/api/rules') });

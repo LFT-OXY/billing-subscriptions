@@ -21,7 +21,7 @@ describe('阻止确认的问题', () => {
   });
   it('提示文字与原型一致', () => {
     expect(blockers({ kind: 'transaction', flags: { suspectedDuplicateOf: 't1' }, categoryId: 'x' })[0].message).toBe('疑似重复：先选「两条都保留」或「丢弃这条」');
-    expect(blockers({ kind: 'transaction', flags: { unmappedPayMethod: '花呗' }, categoryId: 'x' })[0].message).toBe('付款方式「花呗」还没对应到账户');
+    expect(blockers({ kind: 'transaction', flags: { unmappedPayMethod: '花呗' }, categoryId: 'x' })[0].message).toBe('付款方式「花呗」还没对应到来源');
   });
 });
 

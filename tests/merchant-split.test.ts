@@ -19,7 +19,7 @@ function row(counterparty: string, amount = 1000): StandardRow {
 function setup() {
   const env = createTestEnv('2026-12-05');
   const L = env.ledger;
-  const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY', openingBalance: 0 }).data!.id;
+  const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY' }).data!.id;
   const cat = (k: string) => L.categoryIdByKey(k)!;
   const spend = (merchantName: string, date: string, categoryId?: string) =>
     L.addTransaction({ kind: 'expense', amount: toMinor(20), accountId: card, date, merchantName, categoryId }).data!;
@@ -317,7 +317,7 @@ describe('拆分接口：只作用于自己的账本', () => {
     try {
       const a = await s.user('alice');
       const b = await s.user('bob');
-      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY', openingBalance: 10000 })).data.data;
+      const acc = (await a.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
       await a.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, merchantName: '美团', date: '2026-12-04' });
       const ms = () => a.get('/api/merchants').then((r) => r.data.items as { id: string; name: string; aliases: { id: string; alias: string }[] }[]);
       const src = (await ms()).find((m) => m.name === '美团')!.id;

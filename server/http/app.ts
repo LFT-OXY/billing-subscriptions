@@ -295,12 +295,12 @@ export function createApp(deps: AppDeps) {
     const upcoming = l.upcoming(30);
     return c.json({
       today: l.today, upcoming, upcomingTotal: upcoming.reduce((n, v) => n + v.expectedCNY, 0), attention: l.attention(), recentChecks: l.recentChecks(40).slice(0, 8),
-      drafts: { summary: l.draftSummary(), counts: l.draftCounts() }, month: l.monthSummary(), accounts: l.listAccounts(), netWorth: l.netWorth(),
+      drafts: { summary: l.draftSummary(), counts: l.draftCounts() }, month: l.monthSummary(),
       subscriptionCount: l.listSubscriptions().length, costs: l.subscriptionCosts(), unreadReminders: l.unreadReminders(), empty: l.isEmpty(),
     });
   });
 
-  authed.get('/accounts', (c) => c.json({ items: L(c).listAccounts({ includeArchived: c.req.query('archived') === '1' }), netWorth: L(c).netWorth() }));
+  authed.get('/accounts', (c) => c.json({ items: L(c).listAccounts({ includeArchived: c.req.query('archived') === '1' }) }));
   authed.post('/accounts', async (c) => c.json(L(c).addAccount(await body(c))));
   authed.put('/accounts/:id', async (c) => {
     const b = await versioned(c);
@@ -308,8 +308,6 @@ export function createApp(deps: AppDeps) {
   });
   authed.post('/accounts/:id/archive', (c) => c.json(L(c).archiveAccount(c.req.param('id'))));
   authed.post('/accounts/:id/unarchive', (c) => c.json(L(c).unarchiveAccount(c.req.param('id'))));
-  authed.get('/accounts/:id/calibrate', (c) => c.json(L(c).previewCalibration(c.req.param('id'), Number(c.req.query('actual') ?? 0))));
-  authed.post('/accounts/:id/calibrate', async (c) => c.json(L(c).calibrateBalance(c.req.param('id'), Number((await body<{ actual: unknown }>(c)).actual))));
 
   const num = (v: string | undefined) => (v === undefined || v === '' ? undefined : Number(v));
   authed.get('/transactions', (c) => {

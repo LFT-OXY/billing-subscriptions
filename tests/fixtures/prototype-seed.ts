@@ -69,15 +69,15 @@ export function createSeedEnv(opts: Parameters<typeof createTestEnv>[1] = {}, to
   for (const [name, aliases, key] of MERCHANTS) merchantIds.set(name, L.addMerchant({ name, aliases, categoryId: cat(key) }).id);
 
   const acc: Record<string, string> = {};
-  const addAcc = (key: string, name: string, type: 'credit' | 'credit_line' | 'debit' | 'platform' | 'cash', opening: number, extra: Record<string, unknown> = {}) => {
-    acc[key] = L.addAccount({ name, type, currency: 'CNY', openingBalance: toMinor(opening), openingDate: '2026-10-01', ...extra }).data!.id;
+  const addAcc = (key: string, name: string, type: 'credit' | 'credit_line' | 'debit' | 'platform' | 'cash', extra: Record<string, unknown> = {}) => {
+    acc[key] = L.addAccount({ name, type, currency: 'CNY', ...extra }).data!.id;
   };
-  addAcc('cmb', '招商银行信用卡', 'credit', -2600, { last4: '0123', repaymentDay: 18 });
-  addAcc('huabei', '花呗', 'credit_line', 0, { repaymentDay: 10 });
-  addAcc('ccb', '建设银行储蓄卡', 'debit', 12000, { last4: '4567', noBillImport: true });
-  addAcc('alipay', '支付宝余额', 'platform', 2000);
-  addAcc('wechat', '微信零钱', 'platform', 600);
-  addAcc('cash', '现金', 'cash', 300);
+  addAcc('cmb', '招商银行信用卡', 'credit', { last4: '0123' });
+  addAcc('huabei', '花呗', 'credit_line');
+  addAcc('ccb', '建设银行储蓄卡', 'debit', { last4: '4567', noBillImport: true });
+  addAcc('alipay', '支付宝', 'platform');
+  addAcc('wechat', '微信零钱', 'platform');
+  addAcc('cash', '现金', 'cash');
   L.mapPayMethod('alipay', '余额', acc.alipay);
   L.mapPayMethod('alipay', '招商银行信用卡(0123)', acc.cmb);
   L.mapPayMethod('wechat', '零钱', acc.wechat);

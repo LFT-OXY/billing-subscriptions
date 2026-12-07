@@ -21,10 +21,10 @@ function basicAccounts(env: TestEnv) {
   const L = env.ledger;
   const id = (x: { data?: { id: string } }) => x.data!.id;
   return {
-    cash: id(L.addAccount({ name: '现金', type: 'cash', currency: 'CNY', openingBalance: toMinor(100), openingDate: '2026-12-01' })),
-    card: id(L.addAccount({ name: '招行信用卡', type: 'credit', currency: 'CNY', openingBalance: toMinor(-500), openingDate: '2026-12-01', repaymentDay: 10, last4: '0123' })),
-    usd: id(L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD', openingBalance: toMinor(100, 'USD'), openingDate: '2026-12-01' })),
-    alipay: id(L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY', openingBalance: 0, openingDate: '2026-12-01' })),
+    cash: id(L.addAccount({ name: '现金', type: 'cash', currency: 'CNY' })),
+    card: id(L.addAccount({ name: '招行信用卡', type: 'credit', currency: 'CNY', last4: '0123' })),
+    usd: id(L.addAccount({ name: '美元卡', type: 'debit', currency: 'USD' })),
+    alipay: id(L.addAccount({ name: '支付宝余额', type: 'platform', currency: 'CNY' })),
   };
 }
 let seq = 0;
@@ -34,29 +34,38 @@ function row(o: Partial<StandardRow> & { amount: number; counterparty: string })
 }
 
 describe('账户与记账', () => {
-  it('各类账户可设币种、期初余额与日期；信用卡可设还款日，负余额如实显示', () => {
+  it('来源只有名称、类型、币种、卡号后四位和归档，不带余额、期初、校准、还款日', () => {
     const env = createTestEnv();
     const a = basicAccounts(env);
     const card = env.ledger.listAccounts().find((x) => x.id === a.card)!;
-    expect(card).toMatchObject({ type: 'credit', repaymentDay: 10, balance: -50000, currency: 'CNY' });
-    expect(ruleOf(() => env.ledger.addAccount({ name: '花呗', type: 'credit_line', currency: 'CNY', openingBalance: 0, openingDate: '2026-12-01', repaymentDay: 31 }))).toMatchObject({ field: 'repaymentDay' });
+    expect(card).toMatchObject({ name: '招行信用卡', type: 'credit', currency: 'CNY', last4: '0123', archived: false });
+    for (const k of ['openingBalance', 'openingDate', 'repaymentDay', 'lastCalibratedOn', 'balance', 'balanceCNY']) expect(card).not.toHaveProperty(k);
+  });
+  it('新建、编辑来源只接受保留字段：传入余额、期初、还款日被忽略', () => {
+    const L = createTestEnv().ledger;
+    const extra = { openingBalance: toMinor(-500), openingDate: '2026-12-01', repaymentDay: 31, lastCalibratedOn: '2026-12-01' };
+    const added = L.addAccount({ name: '花呗', type: 'credit_line', currency: 'CNY', ...extra } as never);
+    expect(added.ok).toBe(true);
+    const edited = L.updateAccount(added.data!.id, { name: '花呗 2', last4: '8888', ...extra } as never, added.data!.version);
+    expect(edited.ok).toBe(true);
+    const acc = L.listAccounts().find((x) => x.id === added.data!.id)!;
+    expect(acc).toMatchObject({ name: '花呗 2', type: 'credit_line', last4: '8888' });
+    for (const k of Object.keys(extra)) expect(acc).not.toHaveProperty(k);
   });
   it('记一笔：金额为 0、同一账户转账、跨币种缺到账金额被拒绝，并指出字段', () => {
     const env = createTestEnv();
     const a = basicAccounts(env);
     const L = env.ledger;
     expect(ruleOf(() => L.addTransaction({ kind: 'expense', amount: 0, accountId: a.cash, merchantName: '午饭' }))).toEqual({ message: '金额要大于 0', field: 'amount' });
-    expect(ruleOf(() => L.addTransaction({ kind: 'transfer', amount: 100, accountId: a.cash, toAccountId: a.cash }))).toEqual({ message: '转出和转入不能是同一个账户', field: 'toAccountId' });
+    expect(ruleOf(() => L.addTransaction({ kind: 'transfer', amount: 100, accountId: a.cash, toAccountId: a.cash }))).toEqual({ message: '转出和转入不能是同一个来源', field: 'toAccountId' });
     expect(ruleOf(() => L.addTransaction({ kind: 'transfer', amount: 100, accountId: a.cash, toAccountId: a.usd }))).toEqual({ message: '跨币种转账要填写到账金额（美元）', field: 'toAmount' });
   });
-  it('转账不计入本月收支；跨币种转账两边按转出金额与到账金额变化', () => {
+  it('转账不计入本月收支；跨币种转账记下转出金额与到账金额', () => {
     const env = createTestEnv();
     const a = basicAccounts(env);
     const L = env.ledger;
-    L.addTransaction({ kind: 'transfer', amount: toMinor(71.3), accountId: a.cash, toAccountId: a.usd, toAmount: toMinor(10, 'USD'), date: '2026-12-02' });
-    const bal = Object.fromEntries(L.listAccounts().map((x) => [x.id, x.balance]));
-    expect(bal[a.cash]).toBe(toMinor(28.7));
-    expect(bal[a.usd]).toBe(toMinor(110, 'USD'));
+    const tx = L.addTransaction({ kind: 'transfer', amount: toMinor(71.3), accountId: a.cash, toAccountId: a.usd, toAmount: toMinor(10, 'USD'), date: '2026-12-02' }).data!;
+    expect(L.getTransaction(tx.id)).toMatchObject({ accountId: a.cash, amount: toMinor(71.3), currency: 'CNY', toAccountId: a.usd, toAmount: toMinor(10, 'USD'), toCurrency: 'USD' });
     expect(L.monthSummary('2026-12')).toMatchObject({ expense: 0, income: 0 });
   });
   it('外币消费同时有原币金额与折合人民币金额', () => {
@@ -99,21 +108,11 @@ describe('账户与记账', () => {
     expect(names({ min: 1000, max: 2000 })).toEqual(['瑞幸咖啡1500']);
     expect(names({ keyword: '不存在' })).toEqual([]);
   });
-  it('余额校准：显示差额，确认后记一笔余额调整，余额等于输入值，收支不变', () => {
-    const env = createTestEnv();
-    const a = basicAccounts(env);
-    const L = env.ledger;
-    expect(L.previewCalibration(a.cash, toMinor(80))).toEqual({ current: toMinor(100), diff: toMinor(-20) });
-    L.calibrateBalance(a.cash, toMinor(80));
-    expect(L.listAccounts().find((x) => x.id === a.cash)!.balance).toBe(toMinor(80));
-    expect(L.monthSummary('2026-12')).toMatchObject({ expense: 0, income: 0, adjustment: toMinor(-20) });
-    expect(L.listTransactions({})[0]).toMatchObject({ kind: 'adjustment', merchantName: '余额调整' });
-  });
   it('账户可归档与恢复；有待确认草稿用到时归档被拒绝并说明原因', () => {
     const env = createSeedEnv();
     const L = env.ledger;
-    expect(ruleOf(() => L.archiveAccount(env.acc.alipay)).message).toMatch(/^还有 \d+ 条草稿用到「支付宝余额」，先处理完再归档$/);
-    expect(L.archiveAccount(env.acc.cash).message).toBe('已归档「现金」，历史记录保留（当前余额 ¥300.00，建议先校准为 0）');
+    expect(ruleOf(() => L.archiveAccount(env.acc.alipay)).message).toMatch(/^还有 \d+ 条草稿用到「支付宝」，先处理完再归档$/);
+    expect(L.archiveAccount(env.acc.cash).message).toBe('已归档「现金」，历史记录保留');
     expect(L.listAccounts().some((x) => x.id === env.acc.cash)).toBe(false);
     expect(L.listAccounts({ includeArchived: true }).find((x) => x.id === env.acc.cash)!.archived).toBe(true);
     expect(ruleOf(() => L.addTransaction({ kind: 'expense', amount: 100, accountId: env.acc.cash, merchantName: 'x' })).message).toBe('「现金」已归档，不能再记账');
@@ -161,16 +160,15 @@ describe('账单导入', () => {
     const env = createTestEnv();
     const a = basicAccounts(env);
     const L = env.ledger;
-    const yeb = L.addAccount({ name: '余额宝', type: 'platform', currency: 'CNY', openingBalance: 0, openingDate: '2026-12-01' }).data!.id;
+    const yeb = L.addAccount({ name: '余额宝', type: 'platform', currency: 'CNY' }).data!.id;
     L.mapPayMethod('alipay', '余额', a.alipay);
     L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [row({ amount: 5000, counterparty: '余额宝', direction: '不计收支', goods: '余额宝-单次转入' })] });
     const d = L.listDrafts('all')[0];
     expect(d.payload).toMatchObject({ kind: 'transfer', accountId: a.alipay });
-    expect(d.blockers.map((b) => b.message)).toEqual(['付款方式「余额宝」还没对应到账户']);
+    expect(d.blockers.map((b) => b.message)).toEqual(['付款方式「余额宝」还没对应到来源']);
     L.mapPayMethod('alipay', '余额宝', yeb);
     expect(L.confirmDraft(d.id).ok).toBe(true);
-    const bal = Object.fromEntries(L.listAccounts().map((x) => [x.id, x.balance]));
-    expect([bal[a.alipay], bal[yeb]]).toEqual([-5000, 5000]);
+    expect(L.listTransactions({})[0]).toMatchObject({ kind: 'transfer', accountId: a.alipay, toAccountId: yeb, amount: 5000 });
     expect(L.monthSummary('2026-12')).toMatchObject({ expense: 0, income: 0 });
   });
   it('未知交易状态只让该行标「需人工处理」，其余行正常导入；选定类型后可确认', () => {
@@ -338,16 +336,17 @@ describe('汇率', () => {
 });
 
 describe('提醒中心', () => {
-  it('包含明天扣费、试用转正、金额变化、宽限期/可能漏扣、还款日、每月校准；每条有链接，可标为已读', () => {
+  it('包含明天扣费、试用转正、金额变化、宽限期/可能漏扣，不再有还款日与余额校准；每条有链接，可标为已读', () => {
     const env = createSeedEnv();
     const L = env.ledger;
-    L.runDaily(); // 12-05：明天扣费、宽限期、可能漏扣、金额变化、本月校准
+    L.runDaily(); // 12-05：明天扣费、宽限期、可能漏扣、金额变化
     env.clock.set('2026-12-08');
-    L.runDaily(); // 花呗 12-10 还款日前 3 天内
+    L.runDaily();
     env.clock.set('2026-12-22');
     L.runDaily(); // Notion 12-28 试用转正前 7 天内
     const kinds = new Set(L.listReminders().map((r) => r.kind));
-    for (const k of ['due-tomorrow', 'trial', 'price-change', 'grace', 'missed', 'repayment', 'calibrate']) expect(kinds).toContain(k);
+    for (const k of ['due-tomorrow', 'trial', 'price-change', 'grace', 'missed']) expect(kinds).toContain(k);
+    for (const k of ['repayment', 'calibrate']) expect(kinds).not.toContain(k);
     const r = L.listReminders()[0];
     expect(r.link).toMatch(/^\//);
     L.markReminderRead(r.id);
@@ -365,7 +364,7 @@ describe('备份与导出', () => {
     // 同一数据库里另建一个空账号来恢复，顺带验证 ID 重映射不与原账本冲突
     const { user, ledger } = createUserWithLedger(env.db, { username: 'bob', password: 'another long password', role: 'user' });
     const target = new LedgerService(env.db, { ledgerId: ledger.id, userId: user.id, today: env.clock.today });
-    expect(ruleOf(() => env.ledger.restoreAll(dump)).message).toBe('只能在空账本里恢复：请先确认这个账号里没有账户、交易和订阅');
+    expect(ruleOf(() => env.ledger.restoreAll(dump)).message).toBe('只能在空账本里恢复：请先确认这个账号里没有来源、交易和订阅');
     target.restoreAll(dump);
     const strip = (d: ReturnType<typeof target.exportAll>) => target.normalizeExport(d);
     expect(strip(target.exportAll())).toEqual(strip(dump));
@@ -376,7 +375,7 @@ describe('备份与导出', () => {
     const env = createSeedEnv();
     const csv = env.ledger.exportCsv();
     const lines = csv.replace(/^﻿/, '').split('\r\n');
-    expect(lines[0]).toBe('日期,时间,类型,账户,转入账户,金额,币种,原币金额,原币币种,折合人民币,商户,分类,备注,来源,平台交易单号');
+    expect(lines[0]).toBe('日期,时间,类型,来源,转入来源,金额,币种,原币金额,原币币种,折合人民币,商户,分类,备注,录入方式,平台交易单号');
     expect(lines.find((l) => l.includes('ChatGPT Plus'))).toMatch(/,20\.00,USD,14[0-9.]+,/);
   });
 });
