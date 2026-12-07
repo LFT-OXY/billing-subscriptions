@@ -1,7 +1,8 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { Link } from 'react-router';
-import { AlertTriangle, Bot, CheckCircle2, ChevronLeft, ChevronRight, Copy, Download, KeyRound, Loader2, Pencil, Plus, Send, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router';
+import { AlertTriangle, Bell, Bot, CheckCircle2, ChevronLeft, ChevronRight, Coins, Copy, Database, Download, FolderTree, KeyRound, Loader2, Pencil, Plus, Send, ShieldCheck, Trash2, Upload, UserRound, UsersRound } from 'lucide-react';
+import { cn } from 'cn';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -17,6 +18,7 @@ import { toast } from '@/lib/toast';
 import { useLedgerAction, useMe } from '@/lib/queries';
 import type { FxDay, Me } from '@/lib/types';
 import { parseRatePaste, splitBatchError, type BatchErrorBody } from '@/lib/fx-paste';
+import { reduced } from '@/lib/fly';
 import { addMonths } from '@shared/dates.ts';
 import { AUTO_DISABLE_AFTER } from '@shared/notify.ts';
 
@@ -50,26 +52,89 @@ function Row({ label, hint, note, children }: { label: string; hint?: string; no
   );
 }
 
+const GROUPS = [
+  { id: 'personal', icon: UserRound },
+  { id: 'security', icon: ShieldCheck },
+  { id: 'data', icon: Database },
+  { id: 'fx', icon: Coins },
+  { id: 'catalog', icon: FolderTree },
+  { id: 'ai', icon: Bot },
+  { id: 'notify', icon: Bell },
+  { id: 'admin', icon: UsersRound },
+] as const;
+type Group = (typeof GROUPS)[number];
+const NEEDS_HEADING = new Set(['catalog', 'admin']);
+
+function GroupContent({ id, me }: { id: Group['id']; me: Me }) {
+  switch (id) {
+    case 'personal': return <Personal me={me} />;
+    case 'security': return <Security me={me} />;
+    case 'data': return <Data />;
+    case 'fx': return <Fx today={me.today} />;
+    case 'catalog': return <CatalogEntry />;
+    case 'ai': return <McpAccess />;
+    case 'notify': return <NotifyChannels />;
+    case 'admin': return <Admin me={me} />;
+  }
+}
+
+const DESKTOP = '(min-width: 768px)';
+const scrollToGroup = (id: string, smooth: boolean) => document.getElementById(`settings-${id}`)?.scrollIntoView({ behavior: smooth && !reduced() ? 'smooth' : 'auto', block: 'start' });
+
+/**
+ * 设置页：桌面左侧分组导航 + 右侧单列（一次一组），手机单列长页 + 顶部吸附锚点；当前分组写在网址 section 参数里。
+ * 两种布局是同一棵树、只靠断点样式切换，改变窗口宽度时各组的输入与翻页状态不丢。
+ */
 export function Settings() {
   const me = useMe();
+  const [params, setParams] = useSearchParams();
+  const isAdmin = me.data?.user.role === 'admin';
+  const groups = GROUPS.filter((g) => g.id !== 'admin' || isAdmin);
+  const current = groups.find((g) => g.id === params.get('section')) ?? groups[0];
+  // 手机上带着分组参数进来（刷新、从提醒跳转）时，等内容出来后定位到该组
+  const initial = useRef(params.get('section'));
+  const ready = !!me.data;
+  useEffect(() => {
+    if (ready && initial.current && !window.matchMedia(DESKTOP).matches) scrollToGroup(initial.current, false);
+  }, [ready]);
   if (!me.data) return null;
+  const select = (id: string) => {
+    const next = new URLSearchParams(params);
+    next.set('section', id);
+    setParams(next, { replace: true });
+    if (window.matchMedia(DESKTOP).matches) window.scrollTo({ top: 0 });
+    else scrollToGroup(id, true);
+  };
   return (
     <>
       <PageHeader title={st.title} />
-      <div className="grid items-start gap-5 lg:grid-cols-2">
-        <div className="grid gap-5">
-          <Personal me={me.data} />
-          <Security me={me.data} />
-          <Data />
-        </div>
-        <div className="grid gap-5">
-          <Fx today={me.data.today} />
-          <CatalogEntry />
-          <McpAccess />
-          <NotifyChannels />
+      <div className="md:grid md:grid-cols-[208px_minmax(0,1fr)] md:items-start md:gap-8">
+        {/* 桌面：左侧竖排吸顶；手机：吸附在顶栏（h-14）下方的横向锚点条 */}
+        <nav aria-label={st.groupsLabel} className="sticky top-14 z-30 -mx-4 mb-5 flex gap-1.5 overflow-x-auto bg-bg/85 px-4 py-2 backdrop-blur [scrollbar-width:none] md:top-24 md:z-auto md:mx-0 md:mb-0 md:grid md:gap-0.5 md:overflow-visible md:bg-transparent md:p-0 md:backdrop-blur-none">
+          {groups.map((g) => {
+            const on = g.id === current.id;
+            return (
+              <button key={g.id} type="button" aria-current={on || undefined} onClick={() => select(g.id)}
+                className={cn(
+                  'flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-fill px-3 text-[14px] font-medium text-text-2 outline-none hover:text-text focus-visible:ring-3 focus-visible:ring-ring/50',
+                  'md:h-10 md:gap-2.5 md:rounded-ctl md:bg-transparent md:text-left md:text-[15px]',
+                  on ? 'md:bg-card md:text-text md:shadow-[0_1px_3px_rgba(0,0,0,.08)]' : 'md:hover:bg-fill',
+                )}>
+                <g.icon className={cn('size-4 shrink-0 md:size-[18px]', on && 'md:text-accent-text')} aria-hidden />{st.groups[g.id]}
+              </button>
+            );
+          })}
+        </nav>
+        <div className="grid min-w-0 grid-cols-1 gap-8 md:max-w-[720px]" data-settings-content={current.id}>
+          {groups.map((g) => (
+            <div key={g.id} id={`settings-${g.id}`} data-settings-group={g.id} className={cn('grid min-w-0 scroll-mt-[120px] grid-cols-1 gap-5', g.id !== current.id && 'md:hidden')}>
+              {/* 这两组的卡片没有自带标题，补一个分组小标题；其余分组卡片标题就是组名，不重复 */}
+              {NEEDS_HEADING.has(g.id) && <h2 className="px-1 text-[13px] font-semibold tracking-wide text-text-2">{st.groups[g.id]}</h2>}
+              <GroupContent id={g.id} me={me.data!} />
+            </div>
+          ))}
         </div>
       </div>
-      {me.data.user.role === 'admin' && <Admin me={me.data} />}
     </>
   );
 }
@@ -827,9 +892,8 @@ function Admin({ me }: { me: Me }) {
   const runBackup = useApiMutation(() => api.post('/api/admin/backup/run'));
   const fmt = (iso: string | null) => (iso ? dateTime(iso) : st.never);
   return (
-    <section className="mt-8">
-      <h2 className="mb-3 px-1 text-[22px] font-bold">{st.admin}</h2>
-      <div className="grid items-start gap-5 lg:grid-cols-2">
+    <>
+      <div className="grid gap-5">
         <Card>
           <CardTitle>{st.users}</CardTitle>
           <p className="mb-2 text-[14px] text-text-2">{st.usersLead}</p>
@@ -908,6 +972,6 @@ function Admin({ me }: { me: Me }) {
         </div>
       </div>
       <ConfirmDialog open={!!del} onOpenChange={(o) => !o && setDel(null)} title={st.deleteUserTitle} body={st.deleteUserBody} confirmLabel={st.deleteUser} onConfirm={() => del && remove.mutate(del.id)} />
-    </section>
+    </>
   );
 }

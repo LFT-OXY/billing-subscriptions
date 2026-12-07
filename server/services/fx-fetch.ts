@@ -28,7 +28,7 @@ export async function fetchRates(db: DB, now: Date, opts: { source?: string; fet
     return { ok: true as const };
   } catch (e) {
     for (const u of db.select().from(users).where(eq(users.status, 'active')).all()) {
-      db.insert(reminders).values({ id: randomUUID(), userId: u.id, ledgerId: null, kind: 'fx-failed', refKey: `fx:${end}`, title: t.reminder.fxFailed, link: '/settings', tone: 'warning' }).onConflictDoNothing().run();
+      db.insert(reminders).values({ id: randomUUID(), userId: u.id, ledgerId: null, kind: 'fx-failed', refKey: `fx:${end}`, title: t.reminder.fxFailed, link: '/settings?section=fx', tone: 'warning' }).onConflictDoNothing().run();
     }
     return { ok: false as const, error: e instanceof Error ? e.message : String(e) };
   }

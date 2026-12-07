@@ -148,7 +148,7 @@ export async function sendTest(db: DB, user: User, typeParam: string, deps: Deli
   if (problem) rule(type === 'bark' ? m.notConfigured : problem.message);
   const ctx = sendContext(db, deps);
   const body = type === 'telegram' ? m.tgTestBody : m.testBody;
-  const r = await safeSend(ADAPTERS[type], ch, { title: m.testTitle, body, group: m.group, url: link(deps.publicOrigin, '/settings') }, ctx);
+  const r = await safeSend(ADAPTERS[type], ch, { title: m.testTitle, body, group: m.group, url: link(deps.publicOrigin, '/settings?section=notify') }, ctx);
   if (!r.ok) {
     logger.warn('notify test failed', { user: user.id, channel: type });
     throw new RuleError(m.testFailed(r.error), 'test', 502);
@@ -178,7 +178,7 @@ async function sendWithRetry(adapter: ChannelAdapter, ch: Channel, message: Push
 }
 
 export function remindUser(db: DB, userId: string, kind: string, refKey: string, title: string) {
-  db.insert(reminders).values({ id: randomUUID(), userId, ledgerId: null, kind, refKey, title, link: '/settings', tone: 'warning' }).onConflictDoNothing().run();
+  db.insert(reminders).values({ id: randomUUID(), userId, ledgerId: null, kind, refKey, title, link: '/settings?section=notify', tone: 'warning' }).onConflictDoNothing().run();
 }
 
 /**

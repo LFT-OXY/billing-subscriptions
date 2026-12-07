@@ -1,5 +1,5 @@
 // 草稿确认后：一个小点从行里飞向导航里的「交易」，到达后「交易」轻跳一下。减少动效时不飞。
-const reduced = () => document.documentElement.classList.contains('rm') || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const reduced = () => document.documentElement.classList.contains('rm') || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 function target() {
   const all = [...document.querySelectorAll<HTMLElement>('[data-nav="transactions"]')];
   return all.find((el) => el.offsetParent !== null) ?? null;

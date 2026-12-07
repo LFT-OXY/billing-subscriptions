@@ -494,7 +494,7 @@ test('统计：按来源筛选，勾两个来源后分类占比只含它们、�
 
 test('分类与商户：头像菜单进入，标签写进地址刷新不丢；新建、改名、调整顺序（记一笔下拉跟着变）、迁移并删除在用分类、直接删除没用的分类', async ({ page }) => {
   await login(page);
-  await page.goto('/settings');
+  await page.goto('/settings?section=catalog');
   await expect(page.getByRole('link', { name: '打开' })).toHaveAttribute('href', '/catalog?tab=categories');
   await page.getByRole('button', { name: '账号菜单' }).first().click();
   await page.getByRole('menuitem', { name: '分类与商户' }).click();
@@ -932,9 +932,81 @@ test('分类与商户：规则标签空状态、新建规则（已有规则时�
   expect(kept.categoryId).toBe(txBefore.categoryId);
 });
 
-test('设置：汇率按币种和月份看每天的来源；范围填写、逐日编辑、粘贴预览（无效行标橙色写原因）后保存；勾选手动汇率批量删除', async ({ page }) => {
+test('设置（桌面）：左侧分组导航吸顶，右侧单列一次显示一组；点分组写进网址，刷新停在同一组，无参数或参数不对时显示第一组', async ({ page }) => {
   await login(page);
   await page.goto('/settings');
+  const nav = page.getByRole('navigation', { name: '设置分组' });
+  const item = (name: string) => nav.getByRole('button', { name, exact: true });
+  // 管理员能看到「管理」，共 8 组，顺序按需求
+  await expect(nav.getByRole('button')).toHaveText(['个人', '安全', '数据', '汇率', '分类与商户', 'AI 接入', '通知', '管理']);
+  await expect(item('个人')).toHaveAttribute('aria-current', 'true');
+  const content = page.locator('[data-settings-content]');
+  await expect(content.getByRole('heading', { name: '个人', exact: true })).toBeVisible();
+  await expect(page.locator('[data-fx-current]')).toBeHidden();
+  // 右侧单列，最宽约 720px
+  expect((await content.boundingBox())!.width).toBeLessThanOrEqual(720);
+
+  await item('汇率').click();
+  await expect(page).toHaveURL(/[?&]section=fx\b/);
+  await expect(item('汇率')).toHaveAttribute('aria-current', 'true');
+  await expect(item('个人')).not.toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('[data-fx-current]')).toBeVisible();
+  await expect(content.getByRole('heading', { name: '个人', exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(item('汇率')).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('[data-fx-current]')).toBeVisible();
+  // 汇率组内容长：滚到底时左侧导航仍在视口里（吸顶）
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(async () => (await nav.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+  await expect(nav).toBeInViewport();
+
+  await item('管理').click();
+  await expect(page).toHaveURL(/[?&]section=admin\b/);
+  await expect(page.locator('[data-telegram-admin]')).toBeVisible();
+  await expect(page.locator('[data-fx-current]')).toBeHidden();
+
+  await page.goto('/settings?section=nope');
+  await expect(item('个人')).toHaveAttribute('aria-current', 'true');
+  await expect(content.getByRole('heading', { name: '个人', exact: true })).toBeVisible();
+});
+
+test('设置（手机）：单列长页，顶部分组锚点吸附、可横向滑动，点锚点跳到对应分组；卡片自带标题的分组不重复小标题，不横向溢出', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await login(page);
+    await page.goto('/settings');
+    const anchors = page.getByRole('navigation', { name: '设置分组' });
+    await expect(anchors.getByRole('button')).toHaveText(['个人', '安全', '数据', '汇率', '分类与商户', 'AI 接入', '通知', '管理']);
+    // 锚点一行放不下，横向滑动
+    expect(await anchors.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    // 单列长页：所有分组都在
+    await expect(page.locator('[data-settings-group]')).toHaveCount(8);
+    // 卡片自带标题的分组不再加小标题：「个人」只出现一次
+    await expect(page.getByRole('heading', { name: '个人', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('heading', { name: '分类与商户', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('heading', { name: '管理', exact: true })).toHaveCount(1);
+
+    await anchors.getByRole('button', { name: '通知', exact: true }).click();
+    const notify = page.locator('[data-settings-group="notify"]');
+    // 跳到对应分组：分组顶部落在吸附的锚点条下方附近
+    await expect.poll(async () => {
+      const [g, a] = [await notify.boundingBox(), await anchors.boundingBox()];
+      return Math.round(g!.y - (a!.y + a!.height));
+    }).toBeLessThanOrEqual(24);
+    expect((await notify.boundingBox())!.y).toBeGreaterThan(0);
+    // 锚点条吸附在顶栏下，仍在视口里
+    await expect(anchors).toBeInViewport();
+    expect((await anchors.boundingBox())!.y).toBeLessThan(80);
+    await expect(page).toHaveURL(/[?&]section=notify\b/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  } finally {
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+});
+
+test('设置：汇率按币种和月份看每天的来源；范围填写、逐日编辑、粘贴预览（无效行标橙色写原因）后保存；勾选手动汇率批量删除', async ({ page }) => {
+  await login(page);
+  await page.goto('/settings?section=fx');
   const today = shanghaiToday();
   const [y, m] = today.split('-').map(Number);
   const prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
@@ -1073,7 +1145,7 @@ test('设置：当前汇率加载中显示骨架，失败时显示原因与重�
     if (fail) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { message: '汇率服务暂时不可用' } }) });
     return route.continue();
   });
-  await page.goto('/settings');
+  await page.goto('/settings?section=fx');
   const fx = page.locator('[data-fx-current]');
   // 加载中：骨架
   await expect(fx.locator('[aria-busy="true"]')).toBeVisible();
@@ -1112,7 +1184,7 @@ test('设置：月视图自己的请求失败时显示原因与重试，重试�
   await page.route('**/api/fx/month?**', (route) => fail
     ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { message: '月汇率暂时取不到' } }) })
     : route.continue());
-  await page.goto('/settings');
+  await page.goto('/settings?section=fx');
   const err = page.getByRole('alert').filter({ hasText: '月汇率暂时取不到' });
   await expect(err).toBeVisible({ timeout: 15_000 });
   const today = shanghaiToday();
@@ -1270,7 +1342,7 @@ test('交易筛选：顶部只有搜索、日期与「筛选」；面板里勾�
 
 test('设置：AI 接入创建「确认草稿」档令牌要二次确认，明文只显示一次，关闭后列表不出现明文；吊销后令牌立即不能用', async ({ page }) => {
   await login(page);
-  await page.goto('/settings');
+  await page.goto('/settings?section=ai');
   const card = page.locator('[data-mcp-access]');
   await expect(card.getByText('还没有令牌')).toBeVisible();
   // 接入示例：地址为部署地址 + /mcp，令牌引用环境变量
@@ -1503,7 +1575,7 @@ test('设置：配置 Bark（假服务器）并发送测试消息，成功与失
   const KEY = 'E2eBarkDeviceKey42';
   try {
     await login(page);
-    await page.goto('/settings');
+    await page.goto('/settings?section=notify');
     const card = page.locator('[data-notify]');
     await expect(card.locator('[data-bark="none"]')).toContainText('未配置');
     await expect(card.getByRole('button', { name: '发送测试消息' })).toHaveCount(0);
@@ -1515,12 +1587,16 @@ test('设置：配置 Bark（假服务器）并发送测试消息，成功与失
     await card.getByRole('button', { name: '保存' }).click();
     await expect(card.getByText(/不能用内网、本机或链路本地地址作 Bark 服务器/)).toBeVisible();
     await expect(card.locator('[data-bark="none"]')).toBeVisible();
-    // 管理员在管理区放行内网地址后再保存
+    // 管理员到「管理」分组放行内网地址，回「通知」分组再保存（桌面一次只显示一组，切组后表单重填）
+    const groups = page.getByRole('navigation', { name: '设置分组' });
+    await groups.getByRole('button', { name: '管理', exact: true }).click();
     const allow = page.locator('[data-notify-admin]').getByRole('switch', { name: '允许内网 Bark 服务器' });
     await expect(allow).not.toBeChecked();
     await allow.click();
     await expect(allow).toBeChecked();
+    await groups.getByRole('button', { name: '通知', exact: true }).click();
     await card.getByLabel('服务器地址').fill(`${origin}/`);
+    await card.getByLabel(/^device key/).fill(KEY);
     await card.getByRole('button', { name: '保存' }).click();
     await expect(card.locator('[data-bark="enabled"]')).toContainText('已启用');
     // 保存后 key 输入框为空，只显示「已设置」的占位
@@ -1606,7 +1682,7 @@ test('设置：配置 Bark（假服务器）并发送测试消息，成功与失
 
 test('设置：管理员未配置 Telegram 机器人时，管理区显示未配置，用户的 Telegram 卡片说明原因且没有绑定按钮', async ({ page }) => {
   await login(page);
-  await page.goto('/settings');
+  await page.goto('/settings?section=admin');
   const admin = page.locator('[data-telegram-admin]');
   await expect(admin).toHaveAttribute('data-telegram-admin', 'none');
   await expect(admin).toContainText('未配置');
@@ -1618,6 +1694,7 @@ test('设置：管理员未配置 Telegram 机器人时，管理区显示未配�
   await admin.getByRole('button', { name: '保存' }).click();
   await expect(admin.getByText(/bot token 的格式不对/)).toBeVisible();
 
+  await page.getByRole('navigation', { name: '设置分组' }).getByRole('button', { name: '通知', exact: true }).click();
   const card = page.locator('[data-notify] [data-telegram]');
   await expect(card).toHaveAttribute('data-telegram', 'no-bot');
   await expect(card).toContainText('管理员尚未配置 Telegram 机器人');

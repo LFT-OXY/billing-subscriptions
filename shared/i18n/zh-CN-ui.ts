@@ -111,6 +111,7 @@ export const ui = {
     allSkipped: '这份账单里没有要进草稿箱的流水，导入后只留下导入记录。',
   },
   settings: {
+    groupsLabel: '设置分组', groups: { personal: '个人', security: '安全', data: '数据', fx: '汇率', catalog: '分类与商户', ai: 'AI 接入', notify: '通知', admin: '管理' } as Record<string, string>,
     title: '设置', personal: '个人', theme: '主题', themes: { light: '浅色', dark: '深色', system: '跟随系统' } as Record<string, string>, reduceMotion: '减少动效', reduceMotionHint: '关掉卡片展开、飞入和数字滚动，只保留淡入淡出',
     timezone: '时区', timezoneHint: '决定「今天」是哪一天，以及订阅何时到期', security: '安全', changePassword: '修改密码', currentPassword: '当前密码', newPassword: '新密码',
     totp: '两步验证（TOTP）', totpOn: '已开启', totpOff: '未开启', totpSetup: '开启两步验证', totpScan: '在验证器 App 里添加这个密钥，或打开下面的链接：', totpCode: '输入 App 里显示的 6 位验证码', totpEnable: '验证并开启', totpDisable: '关闭两步验证',
