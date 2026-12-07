@@ -2,7 +2,7 @@
 
 **What to build:** 统计页的月度收支与分类占比可以只看一个或几个来源，默认全部；统计页默认以支出为主。
 
-**Impl:** ready
+**Impl:** done
 
 **Blocked by:** 01, 02
 
