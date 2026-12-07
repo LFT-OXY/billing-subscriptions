@@ -11,6 +11,7 @@ export default defineConfig({
       '@shared': path.resolve(import.meta.dirname, 'shared'),
     },
   },
-  server: { proxy: { '/api': 'http://127.0.0.1:8787' } },
+  // 字符串简写会默认 changeOrigin: true，把 Host 改成后端地址，后端同源检查会拒绝浏览器写请求
+  server: { proxy: { '/api': { target: 'http://127.0.0.1:8787', changeOrigin: false } } },
   build: { outDir: 'dist-web' },
 });
