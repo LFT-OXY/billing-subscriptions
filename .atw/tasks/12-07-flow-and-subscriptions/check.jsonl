@@ -1,0 +1,8 @@
+{"file": ".atw/spec/backend/index.md", "reason": "后端分层与规范入口：数据库迁移、错误处理、日志"}
+{"file": ".atw/spec/backend/database-guidelines.md", "reason": "本任务删列、删类型、写数据迁移"}
+{"file": ".atw/spec/frontend/index.md", "reason": "前端规范入口"}
+{"file": ".atw/spec/frontend/design-system.md", "reason": "视觉规则；含本任务新增的「设置页分组布局」「筛选收拢」两节"}
+{"file": ".atw/spec/frontend/component-guidelines.md", "reason": "新增组件库组件（Select、日期选择、复选框、单选组、Tooltip）与共用组件约定"}
+{"file": ".atw/spec/guides/cross-layer-thinking-guide.md", "reason": "改动横跨数据库、服务、HTTP、MCP、前端"}
+{"file": ".atw/tasks/12-07-flow-and-subscriptions/ui-direction.md", "reason": "设置页与交易筛选的视觉基线"}
+{"file": "docs/adr/0001-mcp-stateless-and-token-scopes.md", "reason": "MCP 档位与「写操作进草稿箱」规则；本任务为分类与商户加例外"}
