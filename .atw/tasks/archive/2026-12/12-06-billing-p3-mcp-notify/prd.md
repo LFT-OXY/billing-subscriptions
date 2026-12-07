@@ -152,7 +152,7 @@
 
 ### 数据与导出
 - 新增数据：附件（含 BLOB）、通知渠道（类型、配置、状态、类型开关、连续失败次数）、Telegram 绑定与绑定码、投递记录、汇总设置、Telegram 轮询 offset 与 bot 身份（存 `app_settings`）。`drafts` 表增加 AI 来源相关字段（令牌名称、来源说明）。
-- 用户全量导出包含附件（base64）和渠道的类型开关；不含令牌哈希、Telegram 绑定、Bark device key、bot token。恢复后：令牌全部失效、Telegram 未绑定、Bark 渠道保留开关但需重填 key（处于停用状态），恢复结果提示这些事项。
+- 用户全量导出包含附件（base64）和渠道的类型开关；不含令牌哈希、Telegram 绑定、Bark device key、bot token。恢复后：令牌全部失效；导出里没有 Telegram 绑定，恢复到未绑定的账号时 Telegram 为未绑定，账号原已绑定时保留现有绑定，只更新提醒类型开关；Bark 渠道保留开关但需重填 key（处于停用状态），账号原已配置 Bark 时保留现有配置；恢复结果提示这些事项。
 - 整库备份照原样包含全部内容（含附件与秘密）。
 - 秘密（bot token、Bark device key）明文存库，不写日志、接口不回显、导出不含；MCP 令牌只存哈希。日志中不记录令牌、bot token、device key 和附件内容。
 
@@ -232,7 +232,7 @@
 - [x] 来自未绑定 Telegram 用户、或草稿不属于其账本的回调一律被拒绝，账本无变化。
 
 ### 导出、秘密与日志
-- [x] 用户全量导出不含令牌哈希、Telegram 绑定、Bark device key、bot token；含附件和渠道类型开关。恢复后令牌全部失效、Telegram 未绑定、Bark 渠道停用待重填 key，恢复结果提示这些事项。
+- [x] 用户全量导出不含令牌哈希、Telegram 绑定、Bark device key、bot token；含附件和渠道类型开关。恢复后令牌全部失效；Telegram 在账号原本未绑定时为未绑定、原已绑定时保留绑定；Bark 在账号原本未配置时停用待重填 key、原已配置时保留；恢复结果提示这些事项。
 - [x] 日志中不出现 MCP 令牌、bot token、device key 和附件内容。
 - [x] 推送和 Telegram 请求只发往 Telegram API 与用户配置的 Bark 服务器。
 
@@ -299,7 +299,7 @@
 ## Discover 决定（2026-12-07，第 3 轮，用户原话："全部是"）
 
 20. 附件以 BLOB 存入 SQLite（现有整库备份为 SQLite 在线备份，只含数据库文件，见 `server/services/backup.ts`），备份、导出、恢复自然包含附件。
-21. 用户全量导出（JSON）含附件与各渠道提醒类型开关，不含令牌哈希、Telegram 绑定、Bark device key、bot token；恢复后令牌全部失效、渠道需重新绑定或重填。整库备份照原样包含全部内容。
+21. 用户全量导出（JSON）含附件与各渠道提醒类型开关，不含令牌哈希、Telegram 绑定、Bark device key、bot token；恢复后令牌全部失效；账号原本没有的渠道需重新绑定或重填，已有的渠道保留。整库备份照原样包含全部内容。
 22. bot token 与 Bark device key 明文存库（与数据库文件同等保护），不写日志、接口不回显、导出不含；不做应用层加密。MCP 令牌仍只存哈希。
 
 共同理解经用户确认（2026-12-07，原话："确认"）。
