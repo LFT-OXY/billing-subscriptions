@@ -366,7 +366,8 @@ const nt = t.ui.notify;
 const NOTIFY_KEY = ['notify'];
 type ChannelStatus = 'enabled' | 'disabled' | 'auto-disabled';
 interface BarkChannel { status: ChannelStatus; server: string; keySet: boolean; failCount: number; types: Record<string, boolean> }
-interface NotifyData { types: string[]; channels: { bark: BarkChannel | null } }
+interface TelegramChannel { status: ChannelStatus; bound: boolean; account: string | null; failCount: number; types: Record<string, boolean> }
+interface NotifyData { types: string[]; channels: { bark: BarkChannel | null; telegram: TelegramChannel | null }; telegramBot: { username: string } | null }
 const CHANNEL_TONE = { none: 'neutral', enabled: 'success', disabled: 'neutral', 'auto-disabled': 'warning' } as const;
 const CHANNEL_ICON = { none: undefined, enabled: 'matched', disabled: 'cancelled', 'auto-disabled': 'missed' } as const;
 /** 与服务端 AUTO_DISABLE_AFTER 一致：连续失败这么多次后自动停用 */
@@ -396,7 +397,10 @@ function NotifyChannels() {
       <CardTitle>{nt.title}</CardTitle>
       <p className="mb-2 text-[14px] text-text-2">{nt.lead}</p>
       {q.isLoading ? <SkeletonRows rows={2} /> : q.isError ? <ErrorState error={q.error} title={nt.loadFailed} retryLabel={nt.retry} onRetry={() => void q.refetch()} /> : q.data && (
-        <BarkCard key={q.data.channels.bark?.server ?? ""} ch={q.data.channels.bark} types={q.data.types} />
+        <>
+          <TelegramCard bot={q.data.telegramBot} ch={q.data.channels.telegram} types={q.data.types} />
+          <BarkCard key={q.data.channels.bark?.server ?? ""} ch={q.data.channels.bark} types={q.data.types} />
+        </>
       )}
     </Card>
   );
@@ -406,17 +410,10 @@ function BarkCard({ ch, types }: { ch: BarkChannel | null; types: string[] }) {
   const [server, setServer] = useState(ch?.server ?? '');
   const [key, setKey] = useState('');
   const [err, setErr] = useState<Record<string, string>>({});
-  const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null);
   const onFieldError = (field: string, message: string) => setErr({ [field]: message });
   const save = useApiMutation(() => api.put<Result>('/api/notify/bark', { server, deviceKey: key }), () => setKey(''), { queryKey: NOTIFY_KEY, onFieldError });
   const toggle = useApiMutation((enabled: boolean) => api.put<Result>('/api/notify/bark/status', { enabled }), undefined, { queryKey: NOTIFY_KEY, onFieldError });
-  const setType = useApiMutation((x: Record<string, boolean>) => api.put<Result>('/api/notify/bark/types', { types: x }), undefined, { queryKey: NOTIFY_KEY });
-  // 测试结果只显示在按钮旁，不弹轻提示
-  const send = useApiMutation(
-    () => { setTest(null); return api.post<Result>('/api/notify/bark/test').then((r) => { setTest({ ok: true, message: r.message }); return null; }); },
-    undefined,
-    { queryKey: NOTIFY_KEY, onFieldError: (_f, message) => setTest({ ok: false, message }) },
-  );
+  const { send, test } = useChannelTest('bark');
   const state = ch?.status ?? 'none';
   const dirty = !ch || server.trim() !== ch.server || key.trim() !== '';
   const canSave = dirty && (!!ch?.keySet || key.trim() !== '');
@@ -449,29 +446,163 @@ function BarkCard({ ch, types }: { ch: BarkChannel | null; types: string[] }) {
             ? <Button type="button" size="sm" variant="secondary" disabled={toggle.isPending} onClick={() => toggle.mutate(false)}>{nt.disable}</Button>
             : <Button type="button" size="sm" variant="secondary" disabled={toggle.isPending || !ch.keySet} onClick={() => toggle.mutate(true)}>{nt.enable}</Button>)}
         </div>
-        <div aria-live="polite" data-bark-test>
-          {send.isPending ? <p className="flex items-center gap-1.5 text-[14px] text-text-2"><Loader2 className="size-4 animate-spin" aria-hidden />{nt.testing}</p>
-            : test && <p className={`flex items-start gap-1.5 text-[14px] ${test.ok ? 'text-ok-text' : 'text-warn-text'}`} data-result={test.ok ? 'ok' : 'failed'}>
-              {test.ok ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />}<span className="min-w-0 break-words">{test.message}</span>
-            </p>}
-        </div>
+        <TestResult channel="bark" pending={send.isPending} test={test} />
       </form>
-      {ch && (
-        <fieldset className="grid gap-1" data-bark-types data-inactive={state !== 'enabled' ? '' : undefined}>
-          <legend className="text-[15px] font-medium">{nt.types}</legend>
-          <p className="mb-1 text-[13px] text-text-2">{state === 'enabled' ? nt.typesLead : nt.typesInactive}</p>
-          {/* 渠道停用时开关仍可改，整体降一档，免得看上去像在生效；65% 下正文对比度仍 ≥4.5:1 */}
-          <div className={`grid gap-x-6 transition-opacity duration-150 sm:grid-cols-2 ${state === 'enabled' ? '' : 'opacity-[.65]'}`}>
-            {types.map((k) => (
-              <label key={k} className="flex min-h-11 cursor-pointer items-center justify-between gap-3 border-t border-sep py-1.5 text-[15px] first:border-t-0 sm:[&:nth-child(2)]:border-t-0">
-                <span className="min-w-0">{nt.typeLabels[k]}</span>
-                <Switch checked={ch.types[k] !== false} disabled={setType.isPending} onCheckedChange={(v) => setType.mutate({ [k]: v })} aria-label={nt.typeLabels[k]} />
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      )}
+      {ch && <ChannelTypes channel="bark" types={types} value={ch.types} active={state === 'enabled'} />}
     </div>
+  );
+}
+
+type Channel = 'bark' | 'telegram';
+/** 测试消息：结果只显示在按钮旁，不弹轻提示；失败不计入连续失败 */
+function useChannelTest(channel: Channel) {
+  const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null);
+  const send = useApiMutation(
+    () => { setTest(null); return api.post<Result>(`/api/notify/${channel}/test`).then((r) => { setTest({ ok: true, message: r.message }); return null; }); },
+    undefined,
+    { queryKey: NOTIFY_KEY, onFieldError: (_f, message) => setTest({ ok: false, message }) },
+  );
+  return { send, test };
+}
+function TestResult({ channel, pending, test, sendingLabel = nt.testing }: { channel: string; pending: boolean; test: { ok: boolean; message: string } | null; sendingLabel?: string }) {
+  return (
+    <div aria-live="polite" {...{ [`data-${channel}-test`]: '' }}>
+      {pending ? <p className="flex items-center gap-1.5 text-[14px] text-text-2"><Loader2 className="size-4 animate-spin" aria-hidden />{sendingLabel}</p>
+        : test && <p className={`flex items-start gap-1.5 text-[14px] ${test.ok ? 'text-ok-text' : 'text-warn-text'}`} data-result={test.ok ? 'ok' : 'failed'}>
+          {test.ok ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />}<span className="min-w-0 break-words">{test.message}</span>
+        </p>}
+    </div>
+  );
+}
+function ChannelTypes({ channel, types, value, active }: { channel: Channel; types: string[]; value: Record<string, boolean>; active: boolean }) {
+  const setType = useApiMutation((x: Record<string, boolean>) => api.put<Result>(`/api/notify/${channel}/types`, { types: x }), undefined, { queryKey: NOTIFY_KEY });
+  return (
+    <fieldset className="grid gap-1" {...{ [`data-${channel}-types`]: '' }} data-inactive={active ? undefined : ''}>
+      <legend className="text-[15px] font-medium">{nt.types}</legend>
+      <p className="mb-1 text-[13px] text-text-2">{active ? nt.typesLead : nt.typesInactive}</p>
+      {/* 渠道停用时开关仍可改，整体降一档，免得看上去像在生效；65% 下正文对比度仍 ≥4.5:1 */}
+      <div className={`grid gap-x-6 transition-opacity duration-150 sm:grid-cols-2 ${active ? '' : 'opacity-[.65]'}`}>
+        {types.map((k) => (
+          <label key={k} className="flex min-h-11 cursor-pointer items-center justify-between gap-3 border-t border-sep py-1.5 text-[15px] first:border-t-0 sm:[&:nth-child(2)]:border-t-0">
+            <span className="min-w-0">{nt.typeLabels[k]}</span>
+            <Switch checked={value[k] !== false} disabled={setType.isPending} onCheckedChange={(v) => setType.mutate({ [k]: v })} aria-label={nt.typeLabels[k]} />
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+const TG_TONE = { 'no-bot': 'neutral', unbound: 'neutral', pending: 'accent', ...CHANNEL_TONE } as const;
+/** 用户的 Telegram 卡片：管理员未配置 / 未绑定 / 绑定码已生成 / 已绑定（已启用、已停用、已自动停用） */
+function TelegramCard({ bot, ch, types }: { bot: { username: string } | null; ch: TelegramChannel | null; types: string[] }) {
+  const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(null);
+  const bound = !!ch?.bound;
+  const pending = !!bot && !bound && !!link;
+  // 绑定码已生成时每 3 秒刷新一次，用户在 Telegram 里点了开始，这里就变成已绑定
+  useQuery({ queryKey: NOTIFY_KEY, queryFn: () => api.get<NotifyData>('/api/notify'), refetchInterval: pending ? 3000 : false });
+  const bind = useApiMutation(() => api.post<{ link: string; expiresAt: string }>('/api/notify/telegram/bind-code').then((r) => { setLink({ url: r.link, expiresAt: r.expiresAt }); return null; }));
+  const unbind = useApiMutation(() => api.del<Result>('/api/notify/telegram/binding'), () => setLink(null), { queryKey: NOTIFY_KEY });
+  const toggle = useApiMutation((enabled: boolean) => api.put<Result>('/api/notify/telegram/status', { enabled }), undefined, { queryKey: NOTIFY_KEY });
+  const { send, test } = useChannelTest('telegram');
+  const state = !bot ? 'no-bot' : !bound ? (pending ? 'pending' : 'unbound') : ch!.status;
+  const label = nt.tgStatus[state] ?? nt.status[state];
+  const expired = !!link && Date.parse(link.expiresAt) <= Date.now();
+  return (
+    <div className="grid gap-4 border-t border-sep pt-4" data-telegram={state}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[16px] font-medium">{nt.telegram}</p>
+          <p className="text-[13px] text-text-2">{nt.telegramLead}</p>
+        </div>
+        <StatusTag tone={TG_TONE[state]} label={label} status={state in CHANNEL_ICON ? CHANNEL_ICON[state as ChannelStatus] : undefined} />
+      </div>
+      {state === 'no-bot' && (
+        <div className="rounded-inner bg-inset px-3 py-2.5" role="status">
+          <p className="text-[15px] font-medium">{nt.tgNoBot}</p>
+          <p className="text-[13px] text-text-2">{nt.tgNoBotHint}</p>
+        </div>
+      )}
+      {state === 'unbound' && (
+        <>
+          {ch && <p className="text-[13px] text-text-2">{nt.tgNeedBind}</p>}
+          <div><Button size="sm" disabled={bind.isPending} onClick={() => bind.mutate(undefined)}><Send aria-hidden />{nt.tgBind}</Button></div>
+        </>
+      )}
+      {state === 'pending' && link && (
+        <div className="grid gap-2.5 rounded-inner bg-inset p-3" data-telegram-link>
+          <p className="text-[14px]">{nt.tgLinkLead(bot!.username)}</p>
+          <code className="text-[14px] break-all select-all">{link.url}</code>
+          <p className="num text-[13px] text-text-2">{expired ? nt.tgLinkExpired : nt.tgLinkExpires(dateTime(link.expiresAt))}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            {!expired && <a className={buttonVariants({ size: 'sm' })} href={link.url} target="_blank" rel="noreferrer noopener">{nt.tgOpenLink}</a>}
+            {!expired && <Button size="sm" variant="secondary" onClick={() => void navigator.clipboard?.writeText(link.url).then(() => toast(nt.tgCopied, 'success'))}><Copy aria-hidden />{nt.tgCopyLink}</Button>}
+            <Button size="sm" variant="secondary" disabled={bind.isPending} onClick={() => bind.mutate(undefined)}>{nt.tgRegenerate}</Button>
+          </div>
+          {!expired && <p className="flex items-center gap-1.5 text-[13px] text-text-2" aria-live="polite"><Loader2 className="size-3.5 animate-spin" aria-hidden />{nt.tgWaiting}</p>}
+        </div>
+      )}
+      {bound && ch && (
+        <>
+          {state === 'auto-disabled' && <p className="rounded-inner bg-warn-soft px-3 py-2.5 text-[14px] text-warn-text" role="status">{nt.tgAutoDisabledNote(AUTO_DISABLE_AFTER)}</p>}
+          {state === 'disabled' && <p className="text-[13px] text-text-2">{nt.tgDisabledNote}</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2" data-telegram-account>
+            <p className="min-w-0 text-[15px]"><span className="text-text-2">{nt.tgAccount}</span> <span className="font-medium break-all">{ch.account}</span></p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" disabled={send.isPending} onClick={() => send.mutate(undefined)}><Send aria-hidden />{send.isPending ? nt.testing : nt.test}</Button>
+            {state === 'enabled'
+              ? <Button size="sm" variant="secondary" disabled={toggle.isPending} onClick={() => toggle.mutate(false)}>{nt.disable}</Button>
+              : <Button size="sm" variant="secondary" disabled={toggle.isPending} onClick={() => toggle.mutate(true)}>{nt.enable}</Button>}
+            <Button size="sm" variant="ghost" disabled={unbind.isPending} onClick={() => unbind.mutate(undefined)}>{nt.tgUnbind}</Button>
+          </div>
+          <TestResult channel="telegram" pending={send.isPending} test={test} />
+        </>
+      )}
+      {ch && bot && <ChannelTypes channel="telegram" types={types} value={ch.types} active={state === 'enabled'} />}
+    </div>
+  );
+}
+
+const TG_ADMIN_KEY = ['admin', 'telegram'];
+/** 管理区「Telegram 机器人」：未配置 / 已配置（只显示 bot 用户名）/ 测试连接中 / 成功 / 失败；清空要确认 */
+function TelegramAdmin() {
+  const q = useQuery({ queryKey: TG_ADMIN_KEY, queryFn: () => api.get<{ configured: boolean; username: string | null }>('/api/admin/telegram') });
+  const [token, setToken] = useState('');
+  const [err, setErr] = useState<string | undefined>();
+  const [confirm, setConfirm] = useState(false);
+  const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null);
+  // bot 变了会影响成员的通知设置，两类数据一起刷新
+  const after = () => { setToken(''); setTest(null); };
+  const save = useApiMutation((v: string) => api.put<Result>('/api/admin/telegram', { token: v }), after, { onFieldError: (_f, message) => setErr(message) });
+  const run = useApiMutation(
+    () => { setTest(null); return api.post<Result>('/api/admin/telegram/test').then((r) => { setTest({ ok: true, message: r.message }); return null; }); },
+    undefined,
+    { queryKey: TG_ADMIN_KEY, onFieldError: (_f, message) => setTest({ ok: false, message }) },
+  );
+  const configured = !!q.data?.configured;
+  return (
+    <Card data-telegram-admin={q.data ? (configured ? 'configured' : 'none') : undefined}>
+      <CardTitle extra={q.data && <StatusTag tone={configured ? 'success' : 'neutral'} label={nt.tgAdminStatus[configured ? 'configured' : 'none']} status={configured ? 'matched' : undefined} />}>{nt.tgAdminTitle}</CardTitle>
+      <p className="mb-3 text-[14px] text-text-2">{nt.tgAdminLead}</p>
+      {q.isLoading ? <SkeletonRows rows={1} /> : q.isError ? <ErrorState error={q.error} onRetry={() => void q.refetch()} className="py-5" /> : q.data && (
+        <div className="grid gap-3">
+          {configured && <p className="text-[16px] font-medium" data-telegram-bot>@{q.data.username}</p>}
+          <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (token.trim() && !err) save.mutate(token); }}>
+            <Field label={nt.tgToken} htmlFor="tg-token" required={!configured} hint={configured ? `${nt.tgTokenSetHint}。${nt.tgSwitchNote}` : nt.tgTokenHint} error={err}>
+              <Input id="tg-token" autoComplete="off" spellCheck={false} className={configured ? 'placeholder:text-text-2' : undefined} placeholder={configured ? nt.tgTokenSetPlaceholder : undefined} value={token} aria-invalid={!!err} onChange={(e) => { setToken(e.target.value); setErr(undefined); }} />
+            </Field>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="submit" size="sm" disabled={!token.trim() || !!err || save.isPending}>{save.isPending ? <Loader2 className="animate-spin" aria-hidden /> : null}{nt.save}</Button>
+              {configured && <Button type="button" size="sm" variant="secondary" disabled={run.isPending} onClick={() => run.mutate(undefined)}>{run.isPending ? nt.tgTesting : nt.tgTest}</Button>}
+              {configured && <Button type="button" size="sm" variant="destructive" onClick={() => setConfirm(true)}>{nt.tgClear}</Button>}
+            </div>
+            <TestResult channel="telegram-admin" pending={run.isPending} test={test} sendingLabel={nt.tgTesting} />
+          </form>
+        </div>
+      )}
+      <ConfirmDialog open={confirm} onOpenChange={setConfirm} title={nt.tgClearTitle} body={nt.tgClearBody} confirmLabel={nt.tgClear} busy={save.isPending} onConfirm={() => save.mutate('', { onSuccess: () => setConfirm(false) })} />
+    </Card>
   );
 }
 
@@ -705,6 +836,7 @@ function Admin({ me }: { me: Me }) {
               ))}
             </ul>
           </Card>
+          <TelegramAdmin />
           <NotifyAdmin />
           <Card>
             <CardTitle>{st.backup}</CardTitle>

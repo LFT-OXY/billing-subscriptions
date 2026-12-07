@@ -1,4 +1,4 @@
-// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、AI 草稿按批次处理、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则、AI 附件、Bark 通知渠道
+// 关键流程的浏览器测试：首次部署与引导、记一笔、导入 → 对应付款方式 → 批量确认 → 撤销、AI 草稿按批次处理、导航随滚动收缩、手机标签栏、统计页入口与月度收支、分类占比、订阅成本、分类与商户页的分类管理、商户管理与合并撤销、拆出别名、商户 → 分类规则、AI 附件、Bark 通知渠道、Telegram 未配置时的提示
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { deflateSync } from 'node:zlib';
@@ -1395,4 +1395,29 @@ test('设置：配置 Bark（假服务器）并发送测试消息，成功与失
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test('设置：管理员未配置 Telegram 机器人时，管理区显示未配置，用户的 Telegram 卡片说明原因且没有绑定按钮', async ({ page }) => {
+  await login(page);
+  await page.goto('/settings');
+  const admin = page.locator('[data-telegram-admin]');
+  await expect(admin).toHaveAttribute('data-telegram-admin', 'none');
+  await expect(admin).toContainText('未配置');
+  await expect(admin.getByLabel(/^bot token/)).toHaveValue('');
+  await expect(admin.getByRole('button', { name: '保存' })).toBeDisabled();
+  await expect(admin.getByRole('button', { name: '测试连接' })).toHaveCount(0);
+  // 格式不对的 token 不发请求，原因显示在字段旁
+  await admin.getByLabel(/^bot token/).fill('not-a-token');
+  await admin.getByRole('button', { name: '保存' }).click();
+  await expect(admin.getByText(/bot token 的格式不对/)).toBeVisible();
+
+  const card = page.locator('[data-notify] [data-telegram]');
+  await expect(card).toHaveAttribute('data-telegram', 'no-bot');
+  await expect(card).toContainText('管理员尚未配置 Telegram 机器人');
+  await expect(card.getByRole('button')).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await admin.scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
 });
