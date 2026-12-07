@@ -3,24 +3,31 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { createServer as createHttpServer, type IncomingMessage } from 'node:http';
+import { isIP, type AddressInfo } from 'node:net';
+import { createServer as createTlsServer } from 'node:tls';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase, type DB } from '../server/db/index.ts';
 import { reminders } from '../server/db/schema.ts';
 import { createApp } from '../server/http/app.ts';
 import { createScheduler } from '../server/jobs/scheduler.ts';
+import { pinnedFetch } from '../server/services/notify-bark.ts';
 
 const ORIGIN = 'http://localhost';
 const KEY = 'SecretDeviceKey123456';
 const OFFICIAL = 'https://api.day.app';
 
-/** 假 Bark 服务器：记录收到的请求，按剧本返回；汇率请求一律成功，免得混进提醒 */
+/** 假 Bark 服务器：记录收到的请求，按剧本返回；汇率请求一律成功，免得混进提醒。
+ * 模拟连接：调用方给了已检查的地址（第三个参数）就连那个地址，否则像普通 fetch 一样连接时再解析一次主机名，记在 connectedTo */
 class FakeBark {
-  pushes: { url: string; init?: RequestInit; body: Record<string, unknown> }[] = [];
+  pushes: { url: string; init?: RequestInit; body: Record<string, unknown>; connectedTo: string }[] = [];
   /** 'ok' | 'bad-key' | 'down' | 'redirect' | 'network' */
   mode = 'ok';
-  fetch = async (url: string, init?: RequestInit): Promise<Response> => {
+  fetch = async (url: string, init?: RequestInit, pinned?: string[] | null): Promise<Response> => {
     if (url.includes('frankfurter')) return new Response(JSON.stringify({ rates: { '2026-12-04': { CNY: 7.1 } } }), { status: 200 });
-    this.pushes.push({ url, init, body: JSON.parse(String(init?.body ?? '{}')) });
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
+    const connectedTo = pinned?.[0] ?? (isIP(host) ? host : (await resolveHost(host))[0]);
+    this.pushes.push({ url, init, body: JSON.parse(String(init?.body ?? '{}')), connectedTo });
     if (this.mode === 'network') throw new TypeError('fetch failed');
     if (this.mode === 'redirect') return new Response(null, { status: 302, headers: { location: 'http://169.254.169.254/' } });
     if (this.mode === 'bad-key') return new Response(JSON.stringify({ code: 400, message: `failed to get device token: ${KEY} not found`, timestamp: 1 }), { status: 400, headers: { 'content-type': 'application/json' } });
@@ -35,16 +42,18 @@ let bark: FakeBark;
 let app: ReturnType<typeof createApp>;
 let nowMs: number;
 let publicOrigin: string | undefined;
-/** 假 DNS：主机名 → 地址；测试里可改，模拟 DNS 重绑定 */
+/** 假 DNS：主机名 → 地址；测试里可改，模拟 DNS 重绑定。afterResolve 在每次解析后调用，可在两次解析之间改记录 */
 let dns: Record<string, string[]>;
+let afterResolve: ((host: string) => void) | undefined;
 const resolveHost = async (host: string) => {
   const r = dns[host];
   if (!r) throw new Error('ENOTFOUND');
+  afterResolve?.(host);
   return r;
 };
 
 function makeApp() {
-  app = createApp({ db, config: { dataDir: dir, trustProxy: false, cookieSecure: 'auto', maxUploadBytes: 1024 * 1024, publicOrigin }, now: () => new Date(nowMs), fetchImpl: (u, i) => bark.fetch(u, i), resolveHost });
+  app = createApp({ db, config: { dataDir: dir, trustProxy: false, cookieSecure: 'auto', maxUploadBytes: 1024 * 1024, publicOrigin }, now: () => new Date(nowMs), fetchImpl: (u: string, i?: RequestInit, pinned?: string[] | null) => bark.fetch(u, i, pinned), resolveHost });
 }
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), 'bs-notify-'));
@@ -52,6 +61,7 @@ beforeEach(() => {
   bark = new FakeBark();
   nowMs = Date.parse('2026-12-05T02:00:00Z');
   publicOrigin = undefined;
+  afterResolve = undefined;
   dns = { 'api.day.app': ['93.184.216.34'], 'bark.example.com': ['93.184.216.35', '2606:2800:220:1::35'], localhost: ['127.0.0.1', '::1'] };
   makeApp();
 });
@@ -99,7 +109,7 @@ async function userVia(admin: Client, username: string) {
 function addReminder(userId: string, kind: string, title: string, link: string | null = '/subscriptions/x') {
   db.insert(reminders).values({ id: randomUUID(), userId, ledgerId: null, kind, refKey: `${kind}:${randomUUID()}`, title, link, tone: 'neutral' }).run();
 }
-const scheduler = () => createScheduler({ db, dataDir: dir, now: () => new Date(nowMs), fetchImpl: (u, i) => bark.fetch(u, i), publicOrigin, sleep: async () => {}, resolveHost });
+const scheduler = () => createScheduler({ db, dataDir: dir, now: () => new Date(nowMs), fetchImpl: (u: string, i?: RequestInit, pinned?: string[] | null) => bark.fetch(u, i, pinned), publicOrigin, sleep: async () => {}, resolveHost });
 const bark$ = async (c: Client) => {
   const r = await c.get('/api/notify');
   expect(r.status).toBe(200);
@@ -405,6 +415,89 @@ describe('内网地址', () => {
     expect(bark.pushes).toHaveLength(0);
     expect((await remindersOf(u)).some((x) => x.kind === 'push-failed')).toBe(true);
   });
+  it('检查时解析到公网、连接时改解析到内网（DNS 重绑定间隙）：测试消息与投递都连到检查通过的公网地址，不连内网', async () => {
+    const u = await setupAdmin();
+    expect((await u.put('/api/notify/bark', { server: 'https://bark.example.com', deviceKey: KEY })).status).toBe(200);
+    // 每次检查解析完之后，记录立刻改成内网地址（TTL 极短的重绑定）；下一次检查前再恢复成公网
+    const rebind = () => {
+      afterResolve = (host) => {
+        if (host === 'bark.example.com') dns[host] = ['10.0.0.8'];
+      };
+      dns['bark.example.com'] = ['93.184.216.35'];
+    };
+    rebind();
+    const r = await u.post('/api/notify/bark/test');
+    expect(r.status).toBe(200);
+    addReminder(u.id, 'trial', '重绑定间隙里的提醒');
+    rebind();
+    await scheduler().tick();
+    expect(bark.pushes.map((p) => p.body.body)).toContain('重绑定间隙里的提醒');
+    expect(bark.pushes.length).toBeGreaterThanOrEqual(2);
+    for (const p of bark.pushes) {
+      expect(p.connectedTo).toBe('93.184.216.35');
+      expect(p.url).toBe('https://bark.example.com/push');
+    }
+  });
+});
+
+describe('Bark 出站连接（锁定已检查的地址）', () => {
+  const servers: { close(): void }[] = [];
+  afterEach(() => {
+    for (const s of servers.splice(0)) s.close();
+  });
+  const init = (signal?: AbortSignal): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"a":1}', redirect: 'manual', signal: signal ?? AbortSignal.timeout(5000) });
+  async function httpServer(handler: (req: IncomingMessage, body: string, res: import('node:http').ServerResponse) => void) {
+    const s = createHttpServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => handler(req, body, res));
+    });
+    servers.push(s);
+    await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+    return (s.address() as AddressInfo).port;
+  }
+
+  it('连接锁定到给定地址、不再解析主机名；Host 头仍是原主机名，方法与内容照常发出', async () => {
+    let seen: { host?: string; method?: string; body: string } | undefined;
+    const port = await httpServer((req, body, res) => {
+      seen = { host: req.headers.host, method: req.method, body };
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{"code":200}');
+    });
+    // .invalid 永远解析不了：能连上只能是因为用了给定地址
+    const res = await pinnedFetch(`http://bark-pin.invalid:${port}/push`, init(), ['127.0.0.1']);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('{"code":200}');
+    expect(seen).toEqual({ host: `bark-pin.invalid:${port}`, method: 'POST', body: '{"a":1}' });
+  });
+  it('不给地址（允许内网时）照常解析主机名连接', async () => {
+    const port = await httpServer((_req, _body, res) => res.writeHead(200).end('ok'));
+    const res = await pinnedFetch(`http://localhost:${port}/push`, init(), null);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('ok');
+  });
+  it('不跟随跳转：3xx 原样返回', async () => {
+    const port = await httpServer((_req, _body, res) => res.writeHead(302, { location: 'http://169.254.169.254/' }).end());
+    const res = await pinnedFetch(`http://bark-pin.invalid:${port}/push`, init(), ['127.0.0.1']);
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('http://169.254.169.254/');
+  });
+  it('超时信号触发时请求以超时错误结束', async () => {
+    const port = await httpServer(() => {});
+    const err = await pinnedFetch(`http://bark-pin.invalid:${port}/push`, init(AbortSignal.timeout(100)), ['127.0.0.1']).then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(['TimeoutError', 'AbortError']).toContain((err as Error).name);
+  });
+  it('HTTPS 连接锁定地址时 TLS 的 SNI 仍是原主机名（证书也按它校验）', async () => {
+    let sni: string | undefined;
+    const s = createTlsServer({ SNICallback: (name, cb) => { sni = name; cb(new Error('no cert in test')); } });
+    s.on('tlsClientError', () => {});
+    servers.push(s);
+    await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+    const port = (s.address() as AddressInfo).port;
+    const err = await pinnedFetch(`https://bark-pin.invalid:${port}/push`, init(), ['127.0.0.1']).then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(sni).toBe('bark-pin.invalid');
+  });
 });
 
 describe('投递的健壮性', () => {
@@ -437,7 +530,7 @@ describe('投递的健壮性', () => {
     bark.fetch = async (url, init) => {
       const body = JSON.parse(String(init?.body ?? '{}'));
       if (body.device_key !== 'AliceKey') return inner(url, init);
-      bark.pushes.push({ url, init, body });
+      bark.pushes.push({ url, init, body, connectedTo: '' });
       return new Response(new ReadableStream({ start(c) { c.error(new Error('socket hang up AliceKey')); } }), { status: 200 });
     };
     addReminder(a.id, 'trial', 'alice 的提醒');
