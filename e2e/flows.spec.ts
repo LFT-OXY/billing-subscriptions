@@ -1093,3 +1093,51 @@ test('交易：编辑弹窗打开期间分类被迁移删除，只改备注保�
   await dialog.getByRole('button', { name: '保存' }).click();
   await expect(dialog).toBeHidden();
 });
+
+test('设置：AI 接入创建「确认草稿」档令牌要二次确认，明文只显示一次，关闭后列表不出现明文；吊销后令牌立即不能用', async ({ page }) => {
+  await login(page);
+  await page.goto('/settings');
+  const card = page.locator('[data-mcp-access]');
+  await expect(card.getByText('还没有令牌')).toBeVisible();
+  // 接入示例：地址为部署地址 + /mcp，令牌引用环境变量
+  await expect(card.locator('[data-mcp-config="json"]')).toContainText(`${new URL(page.url()).origin}/mcp`);
+  await expect(card.locator('[data-mcp-config="json"]')).toContainText('Bearer ${BILLING_MCP_TOKEN}');
+  await card.getByRole('radio', { name: /^TOML/ }).click();
+  await expect(card.locator('[data-mcp-config="toml"]')).toContainText('bearer_token_env_var = "BILLING_MCP_TOKEN"');
+
+  await card.getByRole('button', { name: '创建令牌' }).click();
+  const dialog = page.locator('[data-mcp-create]');
+  await dialog.getByLabel('名称').fill('e2e 客户端');
+  await dialog.getByRole('radio', { name: /^确认草稿/ }).check();
+  await dialog.getByRole('button', { name: '创建令牌' }).click();
+  // 二次确认：说明授权后果，确认后才创建
+  await expect(dialog).toContainText('AI 将能自动确认无阻碍项的交易/订阅草稿');
+  await dialog.getByRole('button', { name: '仍然创建' }).click();
+
+  const secret = dialog.locator('[data-mcp-secret]');
+  await expect(secret).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '复制令牌' })).toBeVisible();
+  const token = (await secret.textContent())!.trim();
+  expect(token.length).toBeGreaterThan(30);
+  const call = (t: string) => page.request.post('/mcp', {
+    headers: { authorization: `Bearer ${t}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25' },
+    data: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+  });
+  expect((await call(token)).status()).toBe(200);
+
+  await dialog.getByRole('button', { name: '完成' }).click();
+  await expect(dialog).toHaveCount(0);
+  const row = card.locator('[data-mcp-tokens] li').filter({ hasText: 'e2e 客户端' });
+  await expect(row).toContainText('确认草稿');
+  await expect(row).toContainText('创建于');
+  await expect(page.locator('body')).not.toContainText(token);
+  await page.reload();
+  await expect(card.locator('[data-mcp-tokens] li')).toHaveCount(1);
+  await expect(card.locator('[data-mcp-tokens] li').first()).toContainText('最后使用');
+  await expect(page.locator('body')).not.toContainText(token);
+
+  await row.getByRole('button', { name: '吊销' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '吊销' }).click();
+  await expect(card.getByText('还没有令牌')).toBeVisible();
+  expect((await call(token)).status()).toBe(401);
+});

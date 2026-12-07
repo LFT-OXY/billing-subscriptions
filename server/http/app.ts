@@ -16,12 +16,14 @@ import {
   acceptInvite, changePassword, createAccount, createInvite, deleteAccount, disableTotp, enableTotp, getSettings, inviteValid, ledgerOf, listAccounts,
   listInvites, needsSetup, revokeInvite, setAccountStatus, startTotpSetup, updateSettings,
 } from '../services/accounts-admin.ts';
+import { createApiToken, listApiTokens, revokeApiToken, TOKEN_LIMIT } from '../services/api-tokens.ts';
 import { getBackupSettings, listBackups, runBackup, saveBackupSettings } from '../services/backup.ts';
 import { RowsRuleError, RuleError } from '../services/errors.ts';
 import { importFile, previewFile, readBatchFile, reparseBatch, undoBatchWithFile } from '../services/imports.ts';
 import { LedgerService, type DraftFilter, type TxQuery } from '../services/ledger.ts';
 import { msg } from '../services/messages.ts';
 import { logger } from '../logger.ts';
+import { createMcpRoute } from '../mcp/server.ts';
 
 interface AppConfig {
   dataDir: string;
@@ -68,7 +70,7 @@ export function createApp(deps: AppDeps) {
     c.header('X-Frame-Options', 'DENY');
     c.header('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     if (isHttps(c)) c.header('Strict-Transport-Security', 'max-age=31536000');
-    if (c.req.path.startsWith('/api/')) {
+    if (c.req.path.startsWith('/api/') || c.req.path === '/mcp') {
       c.header('Cache-Control', 'no-store');
       logger.info('http', { method: c.req.method, path: redactPath(c.req.path), status: c.res.status, ms: Date.now() - start });
     }
@@ -105,6 +107,11 @@ export function createApp(deps: AppDeps) {
   const startSession = (c: Context, userId: string) => {
     writeSessionCookie(c, createSession(db, userId, now()));
     db.update(users).set({ lastLoginAt: now().toISOString() }).where(eq(users.id, userId)).run();
+  };
+  /** 账本服务按用户时区算「今天」；网页会话与 MCP 令牌共用 */
+  const ledgerFor = (userId: string, ledgerId: string) => {
+    const settings = getSettings(db, userId);
+    return new LedgerService(db, { ledgerId, userId, today: () => todayIn(settings.timezone, now()) });
   };
   const me = (u: User) => ({ id: u.id, username: u.username, role: u.role, totpEnabled: u.totpEnabled, onboarded: !!u.onboardedAt });
 
@@ -168,11 +175,9 @@ export function createApp(deps: AppDeps) {
     const { user } = found;
     // 数据库里续了期，浏览器里的 Cookie 有效期也从这次请求重新起算
     if (found.renewed) writeSessionCookie(c, token!);
-    const settings = getSettings(db, user.id);
-    const ledger = ledgerOf(db, user.id);
     c.set('user', user);
     c.set('sessionToken', token);
-    c.set('ledger', new LedgerService(db, { ledgerId: ledger.id, userId: user.id, today: () => todayIn(settings.timezone, now()) }));
+    c.set('ledger', ledgerFor(user.id, ledgerOf(db, user.id).id));
     await next();
   });
   const L = (c: Context<Env>) => c.get('ledger');
@@ -218,6 +223,11 @@ export function createApp(deps: AppDeps) {
     db.update(users).set({ onboardedAt: now().toISOString() }).where(eq(users.id, c.get('user').id)).run();
     return c.json({ ok: true });
   });
+
+  // ───────── MCP 令牌（只作用于自己的令牌；管理员接口不读令牌表） ─────────
+  authed.get('/mcp-tokens', (c) => c.json({ items: listApiTokens(db, c.get('user').id), limit: TOKEN_LIMIT, endpoint: `${expectedOrigin(c)}/mcp` }));
+  authed.post('/mcp-tokens', async (c) => c.json(createApiToken(db, { userId: c.get('user').id, ledgerId: L(c).ledgerId }, await body(c), now())));
+  authed.delete('/mcp-tokens/:id', (c) => c.json(revokeApiToken(db, c.get('user').id, c.req.param('id'), now())));
 
   // ───────── 管理员：只有账号信息与备份，没有任何账本内容 ─────────
   const admin = new Hono<Env>();
@@ -458,6 +468,10 @@ export function createApp(deps: AppDeps) {
   });
 
   app.route('/api', authed);
+
+  // ───────── MCP 端点：Bearer 令牌鉴权，不走会话与 /api 的 CSRF、64 KB 上限 ─────────
+  const mcp = createMcpRoute({ db, now, ledgerFor, maxUploadBytes: config.maxUploadBytes });
+  app.all('/mcp', (c) => mcp(c.req.raw, expectedOrigin(c)));
   return app;
 }
 

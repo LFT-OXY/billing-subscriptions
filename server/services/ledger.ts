@@ -20,6 +20,7 @@ import { balanceEffect, summarizeByCategory, summarizeByMonth, trendMonths, tren
 import type { Cycle, DraftFlags, DraftKind, Platform, StandardRow, TxKind, TxSource } from '../domain/types.ts';
 import { notFound, rule, RowsRuleError, RuleError, type Result, type RowError } from './errors.ts';
 import { rateFor, type FxDay } from './fx.ts';
+import { revokeAllApiTokens } from './api-tokens.ts';
 
 export interface LedgerScope {
   ledgerId: string;
@@ -2063,6 +2064,8 @@ export class LedgerService {
         if (typeof timezone !== 'string' || !isValidTimeZone(timezone) || !isTheme(theme)) rule(t.rule.restoreInvalid);
         this.db.update(userSettings).set({ timezone: timezone as string, theme: theme as Theme, reduceMotion: !!reduceMotion }).where(eq(userSettings.userId, this.scope.userId)).run();
       }
+      // 导出不含令牌；恢复后旧令牌一律失效，结果文字里说明
+      revokeAllApiTokens(this.db, this.scope.userId, new Date());
       return { ok: true, message: t.result.restored };
     });
   }

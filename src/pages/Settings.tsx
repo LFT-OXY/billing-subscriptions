@@ -1,11 +1,12 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { ChevronLeft, ChevronRight, Copy, Download, KeyRound, Pencil, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { Bot, ChevronLeft, ChevronRight, Copy, Download, KeyRound, Pencil, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import { Card, CardTitle, ConfirmDialog, ErrorState, Field, PageHeader, Segmented, Select, SkeletonRows, StatusTag, dateTime } from '@/components/common';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Card, CardTitle, ConfirmDialog, EmptyState, ErrorState, Field, PageHeader, Segmented, Select, SkeletonRows, StatusTag, dateTime } from '@/components/common';
 import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
@@ -55,9 +56,9 @@ export function Settings() {
         <div className="grid gap-5">
           <Fx today={me.data.today} />
           <CatalogEntry />
+          <McpAccess />
           <Card>
             <Row label={st.notify}><StatusTag tone="neutral" label={st.later} /></Row>
-            <Row label={st.mcp}><StatusTag tone="neutral" label={st.later} /></Row>
           </Card>
         </div>
       </div>
@@ -355,6 +356,171 @@ function CatalogEntry() {
         <Link to="/catalog?tab=categories" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>{st.openCatalog}<ChevronRight aria-hidden /></Link>
       </Row>
     </Card>
+  );
+}
+
+// ───────── AI 接入（MCP 令牌） ─────────
+const mt = t.ui.mcp;
+type McpScope = 'read' | 'submit' | 'confirm';
+interface McpToken { id: string; name: string; scope: McpScope; createdAt: string; lastUsedAt: string | null }
+interface McpTokenList { items: McpToken[]; limit: number; endpoint: string }
+const MCP_SCOPES: McpScope[] = ['read', 'submit', 'confirm'];
+const MCP_SCOPE_TONE = { read: 'neutral', submit: 'accent', confirm: 'warning' } as const;
+const mcpJson = (url: string) => JSON.stringify({ mcpServers: { billing: { type: 'http', url, headers: { Authorization: 'Bearer ${BILLING_MCP_TOKEN}' } } } }, null, 2);
+const mcpToml = (url: string) => `[mcp_servers.billing]\nurl = "${url}"\nbearer_token_env_var = "BILLING_MCP_TOKEN"`;
+const copyText = (text: string) => navigator.clipboard?.writeText(text).then(() => toast(mt.copied, 'success'));
+
+function McpAccess() {
+  const q = useQuery({ queryKey: ['mcp-tokens'], queryFn: () => api.get<McpTokenList>('/api/mcp-tokens') });
+  const [creating, setCreating] = useState(false);
+  const [revoking, setRevoking] = useState<McpToken | null>(null);
+  const revoke = useLedgerAction((id: string) => api.del<Result>(`/api/mcp-tokens/${id}`), { invalidate: [['mcp-tokens']], onDone: () => setRevoking(null) });
+  const items = q.data?.items ?? [];
+  const full = !!q.data && items.length >= q.data.limit;
+  const createButton = (
+    <Button size="sm" disabled={full} onClick={() => setCreating(true)} aria-describedby={full ? 'mcp-limit' : undefined}><Plus aria-hidden />{mt.create}</Button>
+  );
+  return (
+    <Card data-mcp-access className="min-w-0">
+      <CardTitle extra={q.data ? mt.count(items.length, q.data.limit) : undefined}>{mt.title}</CardTitle>
+      <p className="mb-2 text-[14px] text-text-2">{mt.lead}</p>
+      {q.isLoading ? <SkeletonRows rows={2} /> : q.isError ? <ErrorState error={q.error} title={mt.loadFailed} retryLabel={mt.retry} onRetry={() => void q.refetch()} /> : q.data && (
+        <>
+          {items.length === 0 ? (
+            <EmptyState icon={Bot} title={mt.emptyTitle} lead={mt.emptyLead} action={createButton} className="py-6" />
+          ) : (
+            <>
+              <ul data-mcp-tokens>
+                {items.map((k) => (
+                  <li key={k.id} className="flex items-center gap-3 border-t border-sep py-3 first:border-t-0">
+                    <div className="min-w-0 flex-1">
+                      <p className="flex flex-wrap items-center gap-2"><span className="min-w-0 font-medium break-all">{k.name}</span><StatusTag tone={MCP_SCOPE_TONE[k.scope]} label={mt.scopes[k.scope]} /></p>
+                      <p className="num text-[13px] text-text-2">{mt.createdAt(dateTime(k.createdAt))} · {k.lastUsedAt ? mt.lastUsed(dateTime(k.lastUsedAt)) : mt.neverUsed}</p>
+                    </div>
+                    <Button size="sm" variant="destructive" onClick={() => setRevoking(k)}>{mt.revoke}</Button>
+                  </li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-sep pt-3">
+                {createButton}
+                {full && <p id="mcp-limit" className="text-[13px] text-text-2">{mt.limitReached(q.data.limit)}</p>}
+              </div>
+            </>
+          )}
+          <McpSetup endpoint={q.data.endpoint} />
+        </>
+      )}
+      <McpCreateDialog open={creating} onClose={() => setCreating(false)} />
+      <ConfirmDialog open={!!revoking} onOpenChange={(o) => !o && setRevoking(null)} title={mt.revokeTitle(revoking?.name ?? '')} body={mt.revokeBody} confirmLabel={mt.revoke} busy={revoke.isPending} onConfirm={() => revoking && revoke.mutate(revoking.id)} />
+    </Card>
+  );
+}
+
+function McpSetup({ endpoint }: { endpoint: string }) {
+  const [tab, setTab] = useState<'json' | 'toml'>('json');
+  const code = tab === 'json' ? mcpJson(endpoint) : mcpToml(endpoint);
+  return (
+    <div className="mt-4 grid gap-3 border-t border-sep pt-4" data-mcp-setup>
+      <div>
+        <p className="text-[16px] font-medium">{mt.setup}</p>
+        <p className="text-[13px] text-text-2">{mt.setupLead}</p>
+      </div>
+      <Segmented label={mt.tabsLabel} value={tab} onChange={setTab} className="flex w-full" options={(['json', 'toml'] as const).map((k) => ({
+        value: k, label: <><span className="block">{mt.tabs[k]}</span><span className="block text-[13px] font-normal whitespace-normal">{mt.tabClients[k]}</span></>,
+      }))} />
+      <div className="relative min-w-0 rounded-inner bg-inset">
+        <pre className="overflow-x-auto p-3 pr-12 font-mono text-[13px] leading-relaxed" data-mcp-config={tab}><code>{code}</code></pre>
+        <Button size="icon-sm" variant="ghost" className="absolute top-1.5 right-1.5" aria-label={mt.copyConfig} onClick={() => void copyText(code)}><Copy aria-hidden /></Button>
+      </div>
+      <ul className="grid gap-1 text-[13px] text-text-2">
+        <li>{mt.notes[tab]}</li>
+        <li>{mt.notes.url}</li>
+      </ul>
+    </div>
+  );
+}
+
+function McpCreateDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [name, setName] = useState('');
+  const [scope, setScope] = useState<McpScope>('read');
+  const [err, setErr] = useState<Record<string, string>>({});
+  const [confirming, setConfirming] = useState(false);
+  const [token, setToken] = useState<string | null>(null);
+  const qc = useQueryClient();
+  const create = useMutation({
+    mutationFn: () => api.post<{ token: string }>('/api/mcp-tokens', { name, scope }),
+    onSuccess: (r) => {
+      setConfirming(false);
+      setToken(r.token);
+      void qc.invalidateQueries({ queryKey: ['mcp-tokens'] });
+    },
+    onError: (e) => {
+      setConfirming(false);
+      if (e instanceof ApiError && e.field) setErr({ [e.field]: e.message });
+      else toast(e instanceof Error ? e.message : String(e), 'warning');
+    },
+  });
+  const close = () => {
+    // 明文只留在这个弹窗里，关闭即丢弃
+    setToken(null);
+    setName('');
+    setScope('read');
+    setErr({});
+    setConfirming(false);
+    onClose();
+  };
+  const submit = () => (scope === 'confirm' ? setConfirming(true) : create.mutate());
+  const hasErr = Object.keys(err).length > 0;
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && close()}>
+      <DialogContent data-mcp-create>
+        {token ? (
+          <>
+            <DialogHeader>
+              <DialogTitle className="pr-10">{mt.createdTitle}</DialogTitle>
+              <DialogDescription>{mt.createdLead}</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-2 rounded-inner bg-inset p-3">
+              <code className="num text-[14px] break-all select-all" data-mcp-secret>{token}</code>
+              <Button size="sm" variant="secondary" className="justify-self-start" onClick={() => void copyText(token)}><Copy aria-hidden />{mt.copyToken}</Button>
+            </div>
+            <DialogFooter><Button onClick={close}>{mt.done}</Button></DialogFooter>
+          </>
+        ) : confirming ? (
+          <>
+            <DialogHeader>
+              <DialogTitle className="pr-10">{mt.confirmTitle}</DialogTitle>
+              <DialogDescription>{mt.confirmBody}</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="secondary" onClick={() => setConfirming(false)}>{t.ui.common.back}</Button>
+              <Button disabled={create.isPending} onClick={() => create.mutate()}>{mt.confirmOk}</Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+            <DialogHeader><DialogTitle className="pr-10">{mt.createTitle}</DialogTitle></DialogHeader>
+            <Field label={mt.name} htmlFor="mcp-name" required error={err.name} hint={mt.nameHint}>
+              <Input id="mcp-name" autoComplete="off" maxLength={40} placeholder={mt.namePlaceholder} value={name} aria-invalid={!!err.name} onChange={(e) => { setName(e.target.value); setErr({}); }} />
+            </Field>
+            <fieldset className="grid gap-2">
+              <legend className="mb-1.5 text-[14px] font-medium">{mt.scope}</legend>
+              {MCP_SCOPES.map((s) => (
+                <label key={s} className={`flex cursor-pointer items-start gap-3 rounded-inner border p-3 transition-colors duration-150 ${scope === s ? 'border-accent bg-accent-soft/40' : 'border-sep'}`}>
+                  <input type="radio" name="mcp-scope" value={s} checked={scope === s} onChange={() => { setScope(s); setErr({}); }} className="mt-1 size-4 accent-[var(--accent)]" />
+                  <span className="min-w-0"><span className="block text-[15px] font-medium">{mt.scopes[s]}</span><span className="block text-[13px] text-text-2">{mt.scopeHints[s]}</span></span>
+                </label>
+              ))}
+              {err.scope && <p className="text-[13px] font-medium text-warn-text" role="alert">{err.scope}</p>}
+            </fieldset>
+            <DialogFooter>
+              <Button type="button" variant="secondary" onClick={close}>{t.ui.common.cancel}</Button>
+              <Button type="submit" disabled={!name.trim() || hasErr || create.isPending}>{mt.create}</Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
