@@ -3,7 +3,7 @@
   "name": "ui-motion-liquid-glass",
   "title": "界面动效：液态玻璃开场卡与六处页面动画",
   "description": "按已认可的 OpenDesign 动效原型，实现登录后液态玻璃卡开场，以及草稿箱、统计、导入、订阅期次、记一笔等动画",
-  "status": "implement",
+  "status": "accept",
   "dev_type": null,
   "scope": null,
   "package": null,
