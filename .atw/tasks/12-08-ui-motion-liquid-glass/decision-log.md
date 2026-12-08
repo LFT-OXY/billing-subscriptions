@@ -1,0 +1,14 @@
+# 决定日志
+
+| 时间 | 阶段 | 决定 | 理由 | 证据 | 结果 |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-08T10:28:53+08:00 | start | 这次运行接着记 | 标出哪段是这次运行写的 | claude_28e52ed7-5007-4e5c-8b7c-e66eb1c93b15 | 这份日志从这里开始 |
+| 2026-12-08T10:29:05+08:00 | 开跑 | 逐张审查（--review-each）串行做 8 张工单，按最小编号顺序：01→02→03→04→05→06→07→08；没有 ready-for-human 工单；不开新分支，就在 main 上做 | 用户运行 /atw-implement-all --review-each；frontier 01、04、05、06、07，02/03 被 01 挡、08 被全部挡 | tickets.py frontier --agent-only | 开始 01 |
+| 2026-12-08T10:41:13+08:00 | 01 实现 | 大卡截图靠新加的开发承载页 dev/glass-card.tsx，因为大卡到 02 才进应用 | 实现助手判断：01 要出大卡档对比图 | 5cdb2f1 | 拿不准：承载页是否进生产构建待审查确认 |
+| 2026-12-08T10:41:14+08:00 | 01 实现 | 色调用 <html data-glass-tint> 属性而非类名；减少动效时流动光泽 animation:none | 缩成 1ms 会让光泽跳位 | src/lib/theme.ts:18; src/index.css | 已提交 |
+| 2026-12-08T10:41:15+08:00 | 01 实现 | 大卡档对比图差异大（浅 15.5%、深 76.2%），实现助手归因于构图与舞台底色不同 | 基线是 420px 倾斜交互卡连面板，实现是 340px 静止大卡 | screenshots/glass-card-hero-idle-{light,dark}-compare | 拿不准：交视觉审查判断 |
+| 2026-12-08T10:41:16+08:00 | 01 实现 | 约定测试与端到端用例写完界面后补，没先跑红 | 实现助手报告 | 5cdb2f1 | 拿不准：交审查判断 |
+| 2026-12-08T10:44:47+08:00 | 01 审查 | Standards：1 硬违规（.lg-tint 背景色过渡）+4 判断项；Spec：0 缺失 0 蔓延 2 偏差；Visual：两条 UI 验收达到，0 阻断 | atw-code-review 三轴 | /tmp/review-01.patch; 5cdb2f1 | 修颜色过渡；scale 40 走规范回写；判断项放行 |
+| 2026-12-08T10:44:48+08:00 | 01 审查 | 迷你卡/预览档折射 scale 40（规格只写 52/64）不改代码，回写进 design-system.md | 取自用户认可的原型 app.js 记一笔卡 | src/components/GlassCard.tsx:9 | 待你确认：待回写 |
+| 2026-12-08T10:44:49+08:00 | 01 修复复查 | 只复查已修的颜色过渡一条 | 逐张审查一次复查 | 67310fb; screenshots/logs/01-fix-unit.log; 01-fix-e2e-with-setup.log | 已修，单元 584 通过、色调 e2e 通过 |
+| 2026-12-08T10:45:17+08:00 | 01 关单 | 工单 01 完成 | 审查、修复、复查、规范回写都做完 | 5cdb2f1; 67310fb; .atw/spec/frontend/design-system.md; .atw/spec/frontend/quality-guidelines.md | Standards 1 硬违规已修、4 判断项放行；Spec 0 缺失 2 偏差（过渡已修，scale 40 回写规范）；Visual 两条验收达到 |

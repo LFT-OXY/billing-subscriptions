@@ -3,7 +3,7 @@
 **What to build:** 一个共用的液态玻璃卡组件（开场大卡 / 记一笔迷你卡 / 设置页预览三档尺寸），按设计规范「液态玻璃卡」实现折射、亮边、流动光泽、厚度与三种色调；不支持 `backdrop-filter: url()` 的浏览器自动降级为模糊加饱和。用户可以在设置页「个人」分组选择玻璃色调（清透 / 蓝 / 暖灰），选择保存在账号上，随备份导出恢复。本工单是设计地基，02、03 使用它。
 
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 **Blocked by:** None — can start immediately
 
