@@ -275,7 +275,7 @@ html.dark[data-glass-tint="warm"] { --g-tint: rgba(160, 148, 134, 0.24); }
     box-shadow: calc(var(--ex) * 0.5) calc(var(--ey) * 0.5) 0 0 var(--g-edge1), var(--ex) var(--ey) 0 0 var(--g-edge2), var(--g-shadow);
   }
   .lg-refract { position: absolute; inset: 0; border-radius: inherit; }
-  .lg-tint { position: absolute; inset: 0; background: var(--g-tint); transition: background-color var(--dur-l) var(--ease-out); }
+  .lg-tint { position: absolute; inset: 0; background: var(--g-tint); }
   .lg-sheen {
     position: absolute; inset: -20% -60%; pointer-events: none;
     background: linear-gradient(105deg, transparent 38%, var(--g-sheen) 46%, transparent 50%, var(--g-sheen-2) 54%, transparent 62%);
