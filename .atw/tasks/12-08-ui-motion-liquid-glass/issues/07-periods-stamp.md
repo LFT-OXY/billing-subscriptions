@@ -3,7 +3,7 @@
 **What to build:** 订阅详情保持竖向期次列表。进入时各行按 90ms 依次淡入点亮；今天扣费的一期状态标签外加一圈蓝色描边，脉冲两次后停止。跳过成功后该行状态标签处翻面并以弹性落下灰色圆形「已跳过」印章；撤销成功后翻回。只在请求成功后播放，失败时保持原样并提示错误。印章不用红色。
 
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 **Blocked by:** None — can start immediately
 
