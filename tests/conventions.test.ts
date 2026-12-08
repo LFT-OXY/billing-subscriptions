@@ -47,7 +47,7 @@ describe('消息目录里没有旧模型的说法（流水统计 + 订阅提醒�
   });
 });
 
-describe('毛玻璃面板一律用不透明一档的 glass-pop，只有垫着渐隐底衬的两条导航用 glass', () => {
+describe('普通毛玻璃面板一律用不透明一档的 glass-pop，只有垫着渐隐底衬的两条导航用 glass；液态玻璃卡不受这一条约束', () => {
   it('src/ 里写了 glass 的地方都同时写了 glass-pop，桌面顶部胶囊与手机底部标签栏（aria-label={n.main}）除外', () => {
     const hits: string[] = [];
     for (const f of files(path.join(root, 'src'), /\.tsx$/)) {
@@ -58,6 +58,11 @@ describe('毛玻璃面板一律用不透明一档的 glass-pop，只有垫着渐
       });
     }
     expect(hits).toEqual([]);
+  });
+  it('液态玻璃卡（design-system.md「液态玻璃卡」，2026-12-08 放宽）用自己的 lg-* 类名，不借用普通毛玻璃的 glass 类', () => {
+    const src = stripComments(readFileSync(path.join(root, 'src/components/GlassCard.tsx'), 'utf8'));
+    expect(src).toMatch(/['"` ]lg-card[ '"`]/);
+    expect(src.split('\n').filter((l) => /['"` ]glass(-pop)?[ '"`]/.test(l))).toEqual([]);
   });
 });
 

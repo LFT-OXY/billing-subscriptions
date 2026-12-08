@@ -491,3 +491,27 @@ describe('交易查询：来源、类型可多选', () => {
     expect(await names(`accountId=${cash}&accountId=${debit}&kind=expense&from=2026-12-03&to=2026-12-03`)).toEqual(['早餐', '盒马']);
   });
 });
+
+describe('个人设置：液态玻璃色调', () => {
+  it('新用户默认清透；接受清透、蓝、暖灰三个值并保存在账号上', async () => {
+    const admin = await setupAdmin();
+    const r0 = await admin.get('/api/me');
+    expect(r0.status).toBe(200);
+    expect(r0.data.settings.glassTint).toBe('clear');
+    for (const v of ['blue', 'warm', 'clear']) {
+      const r = await admin.put('/api/me/settings', { glassTint: v });
+      expect(r.status).toBe(200);
+      expect(r.data.settings.glassTint).toBe(v);
+      expect((await admin.get('/api/me')).data.settings.glassTint).toBe(v);
+    }
+  });
+  it('其他值返回色调字段错误，原设置不变', async () => {
+    const admin = await setupAdmin();
+    expect((await admin.put('/api/me/settings', { glassTint: 'warm' })).status).toBe(200);
+    for (const v of ['red', '', null, 1, 'Blue']) {
+      const r = await admin.put('/api/me/settings', { glassTint: v });
+      expect([r.status, r.data.error?.field]).toEqual([422, 'glassTint']);
+    }
+    expect((await admin.get('/api/me')).data.settings.glassTint).toBe('warm');
+  });
+});

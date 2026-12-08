@@ -8,6 +8,7 @@ import { accounts } from '../server/db/schema.ts';
 import { RuleError } from '../server/services/errors.ts';
 import { LoginLimiter } from '../server/auth/ratelimit.ts';
 import { removeUnder } from '../server/services/files.ts';
+import { getSettings, updateSettings } from '../server/services/accounts-admin.ts';
 import { createTestEnv } from './fixtures/env.ts';
 
 const row = (o: { line: number; time: string; amount: number; counterparty: string; status?: string; direction?: string; platformTxId: string }) => ({
@@ -83,6 +84,37 @@ describe('数据隔离', () => {
     const evil = { ...dump, data: { ...dump.data, payMethodMaps: [{ platform: 'alipay', raw: '余额', accountId: foreign }] } };
     expect(() => attacker.ledger.restoreAll(evil)).toThrow(RuleError);
     expect(() => attacker.ledger.restoreAll({ ...dump, settings: { timezone: 'Mars/Base', theme: 'light', reduceMotion: false } })).toThrow(RuleError);
+  });
+});
+
+describe('备份里的液态玻璃色调', () => {
+  const setup = () => {
+    const a = createTestEnv();
+    a.ledger.addAccount({ name: '现金', type: 'cash', currency: 'CNY' });
+    const target = createTestEnv('2026-12-05', { db: a.db, username: 'bob' });
+    return { a, target };
+  };
+  it('导出包含色调，恢复到空账号后色调一致', () => {
+    const { a, target } = setup();
+    updateSettings(a.db, a.user.id, { glassTint: 'blue' });
+    const dump = a.ledger.exportAll();
+    expect(dump.settings).toMatchObject({ glassTint: 'blue' });
+    expect(target.ledger.restoreAll(dump).ok).toBe(true);
+    expect(getSettings(a.db, target.user.id).glassTint).toBe('blue');
+  });
+  it('缺少色调的旧备份照常恢复，色调取默认清透', () => {
+    const { a, target } = setup();
+    updateSettings(target.db, target.user.id, { glassTint: 'warm' });
+    const dump = a.ledger.exportAll();
+    const { glassTint: _g, ...oldSettings } = dump.settings as Record<string, unknown>;
+    expect(target.ledger.restoreAll({ ...dump, settings: oldSettings } as typeof dump).ok).toBe(true);
+    expect(getSettings(a.db, target.user.id).glassTint).toBe('clear');
+  });
+  it('色调不合法的备份整份拒绝', () => {
+    const { a, target } = setup();
+    const dump = a.ledger.exportAll();
+    expect(() => target.ledger.restoreAll({ ...dump, settings: { ...dump.settings, glassTint: 'red' } } as typeof dump)).toThrow(RuleError);
+    expect(target.ledger.listAccounts()).toEqual([]);
   });
 });
 

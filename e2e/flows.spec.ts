@@ -996,6 +996,51 @@ test('设置（桌面）：左侧分组导航吸顶，右侧单列一次显示�
   await expect(content.getByRole('heading', { name: '个人', exact: true })).toBeVisible();
 });
 
+test('设置：个人分组选玻璃色调（清透 / 蓝 / 暖灰），预览卡与 <html> 色调标记立即跟着变，刷新后保持；减少动效时预览卡的流动光泽停住', async ({ page }) => {
+  await login(page);
+  await page.goto('/settings?section=personal');
+  const personal = page.locator('[data-settings-group="personal"]');
+  const tints = personal.getByRole('radiogroup', { name: '玻璃色调' });
+  const html = page.locator('html');
+  await expect(tints.getByRole('radio')).toHaveText(['清透', '蓝', '暖灰']);
+  // 新账号默认清透
+  await expect(tints.getByRole('radio', { name: '清透' })).toHaveAttribute('aria-checked', 'true');
+  await expect(html).toHaveAttribute('data-glass-tint', 'clear');
+  const preview = personal.locator('[data-glass-preview] .lg-card');
+  await expect(preview).toBeVisible();
+  const tintColor = () => preview.locator('.lg-tint').evaluate((el) => getComputedStyle(el).backgroundColor);
+  const clearColor = await tintColor();
+
+  await tints.getByRole('radio', { name: '蓝' }).click();
+  await expect(html).toHaveAttribute('data-glass-tint', 'blue');
+  await expect(tints.getByRole('radio', { name: '蓝' })).toHaveAttribute('aria-checked', 'true');
+  await expect.poll(tintColor).toBe('rgba(10, 132, 255, 0.17)');
+  expect(clearColor).not.toBe('rgba(10, 132, 255, 0.17)');
+  await page.reload();
+  await expect(html).toHaveAttribute('data-glass-tint', 'blue');
+  await expect(tints.getByRole('radio', { name: '蓝' })).toHaveAttribute('aria-checked', 'true');
+
+  await tints.getByRole('radio', { name: '暖灰' }).click();
+  await expect(html).toHaveAttribute('data-glass-tint', 'warm');
+  await page.reload();
+  await expect(tints.getByRole('radio', { name: '暖灰' })).toHaveAttribute('aria-checked', 'true');
+
+  // 流动光泽：平时在动，打开「减少动效」后停住，卡片仍在
+  const sheen = preview.locator('.lg-sheen');
+  await expect.poll(() => sheen.evaluate((el) => getComputedStyle(el).animationName)).toBe('lg-sheen');
+  const rm = personal.getByRole('switch', { name: '减少动效' });
+  await rm.click();
+  await expect(html).toHaveClass(/\brm\b/);
+  await expect.poll(() => sheen.evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
+  await expect(preview).toBeVisible();
+  await rm.click();
+  await expect(html).not.toHaveClass(/\brm\b/);
+
+  // 还原为默认，不影响后面的用例
+  await tints.getByRole('radio', { name: '清透' }).click();
+  await expect(html).toHaveAttribute('data-glass-tint', 'clear');
+});
+
 test('设置（手机）：单列长页，顶部分组锚点吸附、可横向滑动，点锚点跳到对应分组；卡片自带标题的分组不重复小标题，不横向溢出', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   try {

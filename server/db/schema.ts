@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { GLASS_TINTS } from '../../shared/settings.ts';
 
 // 约定：金额为整数最小单位；日期 'YYYY-MM-DD'；时间戳 ISO 字符串；JSON 列存文本。
 // 每张账本数据表都带 ledger_id（目前每个用户一个账本，以后可扩展共享账本而不迁移）。
@@ -70,6 +71,7 @@ export const userSettings = sqliteTable('user_settings', {
   timezone: text('timezone').notNull().default('Asia/Shanghai'),
   theme: text('theme', { enum: THEMES }).notNull().default('system'),
   reduceMotion: integer('reduce_motion', { mode: 'boolean' }).notNull().default(false),
+  glassTint: text('glass_tint', { enum: GLASS_TINTS }).notNull().default('clear'),
 });
 
 export const appSettings = sqliteTable('app_settings', {

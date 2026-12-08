@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Card, CardTitle, ConfirmDialog, EmptyState, ErrorState, Field, PageHeader, Segmented, SkeletonRows, StatusTag, dateTime } from '@/components/common';
 import { Select } from '@/components/ui/select';
+import { GlassCard } from '@/components/GlassCard';
 import { Checkbox } from '@/components/ui/checkbox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { DatePicker } from '@/components/ui/calendar';
@@ -20,7 +21,7 @@ import type { FxDay, Me } from '@/lib/types';
 import { parseRatePaste, splitBatchError, type BatchErrorBody } from '@/lib/fx-paste';
 import { reduced } from '@/lib/fly';
 import { addMonths } from '@shared/dates.ts';
-import { SETTINGS_SECTIONS, type SettingsSection } from '@shared/settings.ts';
+import { GLASS_TINTS, SETTINGS_SECTIONS, type SettingsSection } from '@shared/settings.ts';
 import { AUTO_DISABLE_AFTER } from '@shared/notify.ts';
 
 const st = t.ui.settings;
@@ -190,6 +191,12 @@ function Personal({ me }: { me: Me }) {
       <Row label={st.theme}>
         <Segmented label={st.theme} value={s.theme} onChange={(theme) => save.mutate({ theme })} options={(['light', 'dark', 'system'] as const).map((k) => ({ value: k, label: st.themes[k] }))} />
       </Row>
+      <Row label={st.glassTint} hint={st.glassTintHint}>
+        <Segmented label={st.glassTint} value={s.glassTint} onChange={(glassTint) => save.mutate({ glassTint })} options={GLASS_TINTS.map((k) => ({ value: k, label: st.glassTints[k] }))} />
+      </Row>
+      <div className="lg-stage mb-3.5 h-[176px]" data-glass-preview>
+        <GlassCard size="preview" />
+      </div>
       <Row label={st.reduceMotion} hint={st.reduceMotionHint}><Switch checked={s.reduceMotion} onCheckedChange={(v) => save.mutate({ reduceMotion: v })} aria-label={st.reduceMotion} /></Row>
       <Row label={st.timezone} hint={st.timezoneHint}>
         <Select aria-label={st.timezone} className="h-10 w-auto" value={s.timezone} onValueChange={(v) => save.mutate({ timezone: v })} items={zones.map((z) => ({ value: z, label: z }))} />

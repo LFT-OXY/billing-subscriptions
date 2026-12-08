@@ -286,6 +286,7 @@ export const zhCN = {
     settings: {
       timezoneInvalid: '时区不正确',
       themeInvalid: '主题不正确',
+      glassTintInvalid: '玻璃色调不正确',
       backupInvalid: '备份间隔要在 1–168 小时，保留份数 1–100',
       backupSaved: '备份设置已保存',
       backupDone: (name: string) => `已备份：${name}`,

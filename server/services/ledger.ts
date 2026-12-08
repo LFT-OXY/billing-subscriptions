@@ -6,6 +6,7 @@ import { alias, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { addDays, dayOfMonth, diffDays, isIsoDate, isValidTimeZone, monthEnd, monthOf } from '../../shared/dates.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import { SUB_DEFAULTS } from '../../shared/subscription.ts';
+import { isGlassTint, type GlassTint } from '../../shared/settings.ts';
 import { CURRENCIES, CURRENCY_CODES, convertFromBase, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
 import type { DB } from '../db/index.ts';
 import {
@@ -2354,9 +2355,10 @@ export class LedgerService {
         }
       }
       if (d.settings) {
-        const { timezone, theme, reduceMotion } = d.settings as { timezone?: unknown; theme?: unknown; reduceMotion?: unknown };
-        if (typeof timezone !== 'string' || !isValidTimeZone(timezone) || !isTheme(theme)) rule(t.rule.restoreInvalid);
-        this.db.update(userSettings).set({ timezone: timezone as string, theme: theme as Theme, reduceMotion: !!reduceMotion }).where(eq(userSettings.userId, this.scope.userId)).run();
+        const { timezone, theme, reduceMotion, glassTint = 'clear' } = d.settings as { timezone?: unknown; theme?: unknown; reduceMotion?: unknown; glassTint?: unknown };
+        // 色调是后加的设置：旧备份里没有时取默认清透，有但不合法时整份拒绝
+        if (typeof timezone !== 'string' || !isValidTimeZone(timezone) || !isTheme(theme) || !isGlassTint(glassTint)) rule(t.rule.restoreInvalid);
+        this.db.update(userSettings).set({ timezone: timezone as string, theme: theme as Theme, reduceMotion: !!reduceMotion, glassTint: glassTint as GlassTint }).where(eq(userSettings.userId, this.scope.userId)).run();
       }
       // 导出不含令牌；恢复后旧令牌一律失效，结果文字里说明
       revokeAllApiTokens(this.db, this.scope.userId, new Date());

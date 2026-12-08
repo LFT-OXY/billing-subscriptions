@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../server/db/index.ts';
 import { LedgerService } from '../server/services/ledger.ts';
 import { exportChannels } from '../server/services/notify.ts';
+import { getSettings } from '../server/services/accounts-admin.ts';
 
 const MIGRATIONS = path.resolve('server/db/migrations');
 const dirs: string[] = [];
@@ -240,6 +241,24 @@ describe('迁移：提醒只保留 3 类', () => {
     const ids = (db.$client.prepare('SELECT id FROM reminders ORDER BY id').all() as { id: string }[]).map((r) => r.id);
     expect(ids).toEqual(['r-auto', 'r-due', 'r-fx', 'r-read', 'r-trial']);
     expect(exportChannels(db, 'u1')).toEqual([{ type: 'bark', server: 'https://api.day.app', types: { due: true, trial: false, 'auto-posted': true, 'fx-failed': false, 'backup-failed': true } }]);
+    db.$client.close();
+  });
+});
+
+describe('迁移：个人设置加液态玻璃色调', () => {
+  it('已有用户迁移后色调为默认清透，主题、减少动效与时区原样保留', () => {
+    const { file, sqlite } = databaseAt('0014_ai_catalog_ops');
+    sqlite.exec(`
+      INSERT INTO users (id, username, password_hash) VALUES ('u1', 'alice', 'x'), ('u2', 'bob', 'x');
+      INSERT INTO user_settings (user_id, timezone, theme, reduce_motion) VALUES ('u1', 'Asia/Tokyo', 'dark', 1), ('u2', 'Asia/Shanghai', 'system', 0);
+    `);
+    sqlite.close();
+
+    const db = openDatabase(file);
+    const columns = (db.$client.prepare('PRAGMA table_info(user_settings)').all() as { name: string }[]).map((c) => c.name);
+    expect(columns).toContain('glass_tint');
+    expect(getSettings(db, 'u1')).toEqual({ userId: 'u1', timezone: 'Asia/Tokyo', theme: 'dark', reduceMotion: true, glassTint: 'clear' });
+    expect(getSettings(db, 'u2')).toEqual({ userId: 'u2', timezone: 'Asia/Shanghai', theme: 'system', reduceMotion: false, glassTint: 'clear' });
     db.$client.close();
   });
 });

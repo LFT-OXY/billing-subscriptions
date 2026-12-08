@@ -111,9 +111,11 @@ export const ui = {
     nonConsumptionHint: '信用卡还款、充值提现、余额宝 / 零钱通转入转出、自己账户之间互转不是消费，导入时直接跳过。',
     allSkipped: '这份账单里没有要进草稿箱的流水，导入后只留下导入记录。',
   },
+  glass: { caption: 'billing-subscriptions' },
   settings: {
     groupsLabel: '设置分组', groups: { personal: '个人', security: '安全', data: '数据', fx: '汇率', catalog: '分类与商户', ai: 'AI 接入', notify: '通知', admin: '管理' } as Record<string, string>,
     title: '设置', personal: '个人', theme: '主题', themes: { light: '浅色', dark: '深色', system: '跟随系统' } as Record<string, string>, reduceMotion: '减少动效', reduceMotionHint: '关掉卡片展开、飞入和数字滚动，只保留淡入淡出',
+    glassTint: '玻璃色调', glassTintHint: '开场卡片和记一笔里来源卡片的颜色', glassTints: { clear: '清透', blue: '蓝', warm: '暖灰' } as Record<string, string>,
     timezone: '时区', timezoneHint: '决定「今天」是哪一天，以及订阅何时到期', security: '安全', changePassword: '修改密码', currentPassword: '当前密码', newPassword: '新密码',
     totp: '两步验证（TOTP）', totpOn: '已开启', totpOff: '未开启', totpSetup: '开启两步验证', totpScan: '在验证器 App 里添加这个密钥，或打开下面的链接：', totpCode: '输入 App 里显示的 6 位验证码', totpEnable: '验证并开启', totpDisable: '关闭两步验证',
     data: '数据', exportJson: '导出全部数据（JSON）', exportJsonHint: '来源、交易、订阅及各期、草稿、规则和设置，可在空账号里原样恢复', exportMergeNote: '合并历史不随导出迁移', exportCsv: '导出交易（CSV）', restore: '从 JSON 恢复', restoreHint: '只能恢复到没有来源、交易和订阅的空账号', restoreMergeNote: '合并历史不随导出迁移，恢复后「最近合并」为空', restoreTitle: '从这个文件恢复？', restoreBody: '会把文件里的全部数据写入当前账号。',

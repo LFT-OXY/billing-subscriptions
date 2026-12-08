@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, count, eq, gt, isNull } from 'drizzle-orm';
 import { isValidTimeZone } from '../../shared/dates.ts';
+import { isGlassTint, type GlassTint } from '../../shared/settings.ts';
 import type { DB } from '../db/index.ts';
 import { appSettings, invites, isTheme, ledgers, userSettings, users, type Theme } from '../db/schema.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
@@ -112,7 +113,7 @@ export function disableTotp(db: DB, userId: string, input: { password: unknown; 
 export function getSettings(db: DB, userId: string) {
   return db.select().from(userSettings).where(eq(userSettings.userId, userId)).get()!;
 }
-export function updateSettings(db: DB, userId: string, x: { timezone?: unknown; theme?: unknown; reduceMotion?: unknown }) {
+export function updateSettings(db: DB, userId: string, x: { timezone?: unknown; theme?: unknown; reduceMotion?: unknown; glassTint?: unknown }) {
   const set: Partial<typeof userSettings.$inferInsert> = {};
   if (x.timezone !== undefined) {
     if (typeof x.timezone !== 'string' || !isValidTimeZone(x.timezone)) rule(msg.settings.timezoneInvalid, 'timezone');
@@ -123,6 +124,10 @@ export function updateSettings(db: DB, userId: string, x: { timezone?: unknown; 
     set.theme = x.theme as Theme;
   }
   if (x.reduceMotion !== undefined) set.reduceMotion = !!x.reduceMotion;
+  if (x.glassTint !== undefined) {
+    if (!isGlassTint(x.glassTint)) rule(msg.settings.glassTintInvalid, 'glassTint');
+    set.glassTint = x.glassTint as GlassTint;
+  }
   if (Object.keys(set).length) db.update(userSettings).set(set).where(eq(userSettings.userId, userId)).run();
   return getSettings(db, userId);
 }

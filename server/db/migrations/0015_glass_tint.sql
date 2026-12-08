@@ -1,0 +1,1 @@
+ALTER TABLE `user_settings` ADD `glass_tint` text DEFAULT 'clear' NOT NULL;

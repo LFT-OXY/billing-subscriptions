@@ -28,7 +28,7 @@ export function App() {
   const loc = useLocation();
   const me = useMe();
   const setup = useQuery({ queryKey: ['setup'], queryFn: () => api.get<{ needsSetup: boolean }>('/api/setup'), enabled: me.isError });
-  const reduce = useApplyTheme(me.data?.settings.theme, me.data?.settings.reduceMotion);
+  const reduce = useApplyTheme(me.data?.settings.theme, me.data?.settings.reduceMotion, me.data?.settings.glassTint);
   useEffect(() => {
     document.title = t.app.name;
   }, []);

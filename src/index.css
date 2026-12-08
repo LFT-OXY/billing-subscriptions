@@ -55,6 +55,24 @@
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
 
+  /* 液态玻璃卡（design-system.md「液态玻璃卡」，数值取自动效原型 styles.css） */
+  --g-ink: rgba(28, 28, 30, 0.88);
+  --g-ink-2: rgba(28, 28, 30, 0.56);
+  --g-edge1: rgba(255, 255, 255, 0.82);
+  --g-edge2: rgba(196, 204, 222, 0.62);
+  --g-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 30px 60px -22px rgba(20, 60, 120, 0.38), 0 10px 22px -12px rgba(0, 0, 0, 0.16);
+  --g-hi: rgba(255, 255, 255, 0.9);
+  --g-hi-2: rgba(255, 255, 255, 0.42);
+  --g-low: rgba(0, 24, 70, 0.16);
+  --g-sheen: rgba(255, 255, 255, 0.36);
+  --g-sheen-2: rgba(255, 255, 255, 0.16);
+  --g-spot: rgba(255, 255, 255, 0.75);
+  --g-rim-1: rgba(255, 255, 255, 0.98);
+  --g-rim-2: rgba(255, 255, 255, 0.18);
+  --g-rim-3: rgba(255, 255, 255, 0.66);
+  --g-dot: rgba(60, 60, 67, 0.16);
+  --g-tint: rgba(255, 255, 255, 0.16);
+
   --background: var(--bg);
   --foreground: var(--text);
   --card-foreground: var(--text);
@@ -104,8 +122,29 @@
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset;
   --shadow-wcard: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 6px 16px rgba(0, 0, 0, 0.4);
   --shadow-pop: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  --g-ink: rgba(255, 255, 255, 0.95);
+  --g-ink-2: rgba(255, 255, 255, 0.62);
+  --g-edge1: rgba(255, 255, 255, 0.24);
+  --g-edge2: rgba(255, 255, 255, 0.1);
+  --g-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 30px 70px -20px rgba(0, 0, 0, 0.85), 0 10px 24px -12px rgba(0, 0, 0, 0.6);
+  --g-hi: rgba(255, 255, 255, 0.62);
+  --g-hi-2: rgba(255, 255, 255, 0.2);
+  --g-low: rgba(0, 0, 0, 0.5);
+  --g-sheen: rgba(255, 255, 255, 0.2);
+  --g-sheen-2: rgba(255, 255, 255, 0.08);
+  --g-spot: rgba(255, 255, 255, 0.36);
+  --g-rim-1: rgba(255, 255, 255, 1);
+  --g-rim-2: rgba(255, 255, 255, 0.1);
+  --g-rim-3: rgba(255, 255, 255, 0.62);
+  --g-dot: rgba(235, 235, 245, 0.13);
+  --g-tint: rgba(255, 255, 255, 0.05);
   color-scheme: dark;
 }
+/* 玻璃色调（用户设置 glassTint，由 useApplyTheme 写到 <html data-glass-tint>）；清透即上面的默认值 */
+html[data-glass-tint="blue"] { --g-tint: rgba(10, 132, 255, 0.17); }
+html[data-glass-tint="warm"] { --g-tint: rgba(176, 164, 150, 0.28); }
+html.dark[data-glass-tint="blue"] { --g-tint: rgba(10, 132, 255, 0.26); }
+html.dark[data-glass-tint="warm"] { --g-tint: rgba(160, 148, 134, 0.24); }
 
 @theme inline {
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
@@ -207,8 +246,88 @@
   .scrim-bottom { background: linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 90%, transparent) 62%, transparent 100%); }
 }
 
+/* 液态玻璃卡（src/components/GlassCard.tsx）：不用 .glass 类名，不受「毛玻璃面板一律 glass-pop」约束。
+   卡宽由尺寸档决定，内部尺寸按卡宽（cqw）缩放；折射滤镜由组件按浏览器支持情况写在 .lg-refract 上 */
+@layer components {
+  .lg-card {
+    --gw: 340px;
+    --ex: 2px;
+    --ey: 4px;
+    position: relative;
+    flex: none;
+    width: min(var(--gw), 100%);
+    aspect-ratio: 1.586 / 1;
+    border-radius: var(--r-card);
+    container-type: inline-size;
+    color: var(--g-ink);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .lg-card[data-size="mini"] { --gw: 248px; }
+  .lg-card[data-size="preview"] { --gw: 200px; }
+  @media (max-width: 767px) {
+    .lg-card[data-size="hero"] { --gw: 280px; }
+    .lg-card[data-size="mini"] { --gw: 240px; }
+  }
+  .lg-face {
+    position: absolute; inset: 0; border-radius: inherit; overflow: hidden;
+    /* 2 层错开的边缘近似玻璃厚度，加投影 */
+    box-shadow: calc(var(--ex) * 0.5) calc(var(--ey) * 0.5) 0 0 var(--g-edge1), var(--ex) var(--ey) 0 0 var(--g-edge2), var(--g-shadow);
+  }
+  .lg-refract { position: absolute; inset: 0; border-radius: inherit; }
+  .lg-tint { position: absolute; inset: 0; background: var(--g-tint); transition: background-color var(--dur-l) var(--ease-out); }
+  .lg-sheen {
+    position: absolute; inset: -20% -60%; pointer-events: none;
+    background: linear-gradient(105deg, transparent 38%, var(--g-sheen) 46%, transparent 50%, var(--g-sheen-2) 54%, transparent 62%);
+    animation: lg-sheen 9s ease-in-out infinite alternate;
+  }
+  .lg-spot {
+    position: absolute; left: 0; top: 0; width: 80cqw; aspect-ratio: 1; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(circle closest-side, var(--g-spot), transparent);
+    opacity: 0.42; transform: translate(-22cqw, -34cqw);
+  }
+  .lg-glow {
+    position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    box-shadow: inset 0 1px 0 var(--g-hi), inset 0 0 0 0.5px var(--g-hi-2), inset 0 18px 30px -24px var(--g-hi), inset 0 -16px 28px -20px var(--g-low);
+  }
+  .lg-rim {
+    position: absolute; inset: 0; border-radius: inherit; padding: 1.3px; pointer-events: none;
+    background: linear-gradient(140deg, var(--g-rim-1), var(--g-rim-2) 26%, transparent 50%, var(--g-rim-2) 72%, var(--g-rim-3));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+  .lg-front { position: absolute; inset: 0; display: grid; grid-template-rows: auto 1fr auto; padding: 7cqw; }
+  .lg-mark { display: block; width: 8.5cqw; height: 8.5cqw; }
+  .lg-chip {
+    position: relative; align-self: center; width: 12.5cqw; aspect-ratio: 1.3; border-radius: 2.2cqw; overflow: hidden;
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.14) 60%, rgba(255, 255, 255, 0.4));
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55), 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+  .lg-chip::before {
+    content: ""; position: absolute; inset: 0; opacity: 0.35;
+    background:
+      linear-gradient(90deg, transparent 32%, var(--g-ink-2) 32% 34%, transparent 34% 66%, var(--g-ink-2) 66% 68%, transparent 68%),
+      linear-gradient(0deg, transparent 49%, var(--g-ink-2) 49% 52%, transparent 52%);
+  }
+  .lg-name { margin: 0; font-size: 7.4cqw; font-weight: 600; line-height: 1.3; letter-spacing: 0.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lg-card[data-size="mini"] .lg-name { font-size: 6.4cqw; }
+  .lg-caption { display: block; margin-top: 0.8cqw; font-size: max(10px, 2.9cqw); font-weight: 510; letter-spacing: 0.08em; color: var(--g-ink-2); }
+  .lg-guilloche { position: absolute; right: -10cqw; bottom: -16cqw; width: 64cqw; height: 64cqw; opacity: 0.14; pointer-events: none; }
+  /* 设置页预览台：点阵底给玻璃边缘一些可折射的内容（光斑只在开场用） */
+  .lg-stage {
+    display: grid; place-items: center; overflow: hidden; border-radius: var(--r-inner); background-color: var(--inset);
+    background-image: radial-gradient(circle, var(--g-dot) 1px, transparent 1.6px); background-size: 18px 18px; background-position: center;
+  }
+}
+@keyframes lg-sheen { from { transform: translateX(-22%); } to { transform: translateX(22%); } }
+
 /* 减少动效：系统设置或应用内开关（html.rm）时，动效降为直接切换或淡入淡出 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
 }
 html.rm *, html.rm *::before, html.rm *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+/* 液态玻璃的流动光泽在减少动效时停住（不是缩成 1ms 跳到别处），静态外观不变 */
+@media (prefers-reduced-motion: reduce) { .lg-sheen { animation: none !important; } }
+html.rm .lg-sheen { animation: none !important; }
