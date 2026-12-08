@@ -397,11 +397,24 @@ test('订阅提醒清单：打开自动记账的到期自动记一笔；关掉�
   await expect(stamp).toHaveCount(0);
   await expect(page.getByRole('button', { name: `跳过 ${nextDate} 这一期` })).toBeVisible();
   await page.unroute('**/api/periods/*/skip');
+  // 印章不参与排版：跳过前后这一行的高度不变（桌面与手机 390 都看）
+  const rowHeight = async () => (await skippedRow.boundingBox())!.height;
+  const phone = async <T,>(fn: () => Promise<T>) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    try { return await fn(); } finally { await page.setViewportSize({ width: 1440, height: 900 }); }
+  };
+  const heightBefore = await rowHeight();
+  const phoneHeightBefore = await phone(rowHeight);
   await nextBtn.click();
+  await expect(skippedRow.getByText('已跳过', { exact: true })).toBeVisible();
   await expect(stamp).toHaveText('已跳过');
   await expect(stamp).toBeVisible();
   await expect(skippedRow.getByRole('button', { name: `撤销跳过 ${nextDate} 这一期` })).toBeVisible();
+  await expect.poll(rowHeight).toBe(heightBefore);
+  await phone(() => expect.poll(rowHeight).toBe(phoneHeightBefore));
   await page.getByRole('button', { name: `撤销跳过 ${nextDate} 这一期` }).click();
+  // 读屏经轻提示听到这一期恢复了
+  await expect(page.getByText(`已撤销跳过 iCloud+ 200GB ${nextDate} 这一期`)).toBeVisible();
   await expect(page.getByRole('button', { name: `跳过 ${nextDate} 这一期` })).toBeVisible();
   await expect(stamp).toHaveCount(0);
   // 减少动效：直接换成印章，不翻面、不弹落（状态处没有在播的动画）
@@ -772,7 +785,8 @@ test('统计：图表出现时柱子从零线长出；切换月份时排行条�
   // 长出途中底边一直贴着零线
   expect(Math.abs(grow.pos!.bottom - (await settle()).bottom)).toBeLessThanOrEqual(1);
 
-  // 切到 12 月：条形与金额从旧值过渡，行换位
+  // 切到 12 月：条形与金额从旧值过渡，行换位（月度明细和月度柱是两份数据，先等柱子出来再在页面里点）
+  await expect(page.locator('button[aria-label^="2024 年 12 月："]')).toBeVisible();
   const mid = await midFlight('button[aria-label^="2024 年 12 月："]', '[data-month-detail] [data-rank-row="' + cat('购物') + '"]');
   expect(mid.bars.some((t) => !identity(t))).toBe(true);
   expect(mid.lis.some((t) => !identity(t))).toBe(true);

@@ -183,10 +183,15 @@ function PeriodStatus({ p }: { p: PeriodView }) {
 
   const v = outgoing ?? p;
   return (
-    <div ref={boxRef} className="justify-self-start">
+    <div ref={boxRef} className="relative justify-self-start">
       {v.state === 'skipped' ? (
-        // 印章：灰色双圈圆章写着「已跳过」，不用红色；旋转用独立的 rotate 属性，落下动效只改 transform
-        <span ref={stampRef} data-stamp className="relative my-0.5 grid size-[60px] -rotate-12 place-items-center rounded-full border-2 border-current text-[13px] font-bold tracking-[.04em] text-text-2 before:absolute before:inset-[3px] before:rounded-full before:border before:border-current">{v.label}</span>
+        // 印章：灰色双圈圆章写着「已跳过」，不用红色。原位垫一个隐形的同款标签（图标照旧、文字换成全角空格，不重复「已跳过」字样），
+        // 印章相对外层绝对定位悬在上面，行高与对齐和没跳过时完全一样。手机上标签紧贴金额下方，印章改为从标签位上沿往下落、略小一号，
+        // 不压住金额（下沿会略越过分隔线）；旋转用独立的 rotate 属性，落下动效只改 transform
+        <>
+          <PeriodTag v={{ ...v, label: '\u3000' }} className="invisible w-12" />
+          <span ref={stampRef} data-stamp className="pointer-events-none absolute -top-1 left-0 grid size-11 -rotate-12 place-items-center rounded-full border-2 border-current text-[11px] leading-none sm:top-1/2 sm:-mt-6 sm:size-12 sm:text-[12px] font-bold text-text-2 before:absolute before:inset-[2px] before:rounded-full before:border before:border-current">{v.label}</span>
+        </>
       ) : v.status === 'due' ? (
         <span className="relative inline-flex">
           <PeriodTag v={v} />

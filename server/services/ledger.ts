@@ -2092,7 +2092,7 @@ export class LedgerService {
       // 用户主动撤销跳过：这一期不受「重开自动记账只记今天及以后」的限制；该记却缺汇率时拒绝（事务回滚，仍是已跳过）
       const missing = this.settle(p.id).get(p.id);
       if (missing) rule(t.rule.unskipFxMissing(t.currency[missing]));
-      return { ok: true, message: t.result.done };
+      return { ok: true, message: t.result.unskipped(this.sub(p.subscriptionId)!.name, t.date.md(p.due)) };
     });
   }
   /**

@@ -235,6 +235,7 @@ export const zhCN = {
       `已撤销「${file}」：删除 ${deleted} 笔交易、丢弃 ${dropped} 条草稿${kept ? `；${kept} 笔入账后被你改过，已保留` : ''}`,
     statusSet: { active: '已恢复扣费', 'no-renew': '已标记不续费', cancelled: '已标记退订' } as Record<string, string>,
     skipped: (name: string, date: string) => `已跳过 ${name} ${date} 这一期`,
+    unskipped: (name: string, date: string) => `已撤销跳过 ${name} ${date} 这一期`,
     archived: (name: string) => `已归档「${name}」，历史记录保留`,
     unarchived: (name: string) => `已恢复「${name}」`,
     accountAdded: (name: string) => `已添加来源：${name}`,

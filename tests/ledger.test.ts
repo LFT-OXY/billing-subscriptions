@@ -434,6 +434,17 @@ describe('订阅提醒清单', () => {
     expect(L.listTransactions({}).map((x) => [x.date, x.amount, x.source])).toEqual([['2026-12-05', 19900, 'subscription-auto']]);
     expect(label('2026-11-05')).toBe('已到期');
   });
+  it('撤销跳过的返回消息写明订阅名和哪一期，读屏听得出这一期恢复了', () => {
+    const env = createTestEnv('2026-12-05');
+    const a = basicAccounts(env);
+    const L = env.ledger;
+    const sub = L.addSubscription({ name: '视频会员', amount: 2500, currency: 'CNY', accountId: a.cash, startDate: '2027-01-10', cycle: { unit: 'month', every: 1 }, autoPost: false }).data!;
+    const period = () => L.subscriptionPeriodViews(sub.id).find((p) => p.due === '2027-01-10')!;
+    expect(L.skipPeriod(period().id).message).toBe('已跳过 视频会员 1月10日 这一期');
+    const r = L.unskipPeriod(period().id);
+    expect(r.ok).toBe(true);
+    expect(r.message).toBe('已撤销跳过 视频会员 1月10日 这一期');
+  });
   it('自动记的那一笔被删、这一期转为已跳过后，撤销跳过会立刻再记一笔', () => {
     const env = createTestEnv('2026-12-05');
     const a = basicAccounts(env);
