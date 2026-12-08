@@ -1993,3 +1993,61 @@ test('设置：管理员未配置 Telegram 机器人时，管理区显示未配�
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
 });
+
+test('记一笔：来源处的迷你玻璃卡写着当前来源名称，换来源跟着换；保存时刷卡，失败回到原位并照常报错，成功照常关闭；减少动效时不位移只淡入淡出', async ({ page }) => {
+  await login(page);
+  const acc = async (name: string) => expect((await page.request.post('/api/accounts', { data: { name, type: 'credit', currency: 'CNY' } })).ok()).toBe(true);
+  await acc('刷卡测试招行卡');
+  await acc('刷卡测试花呗');
+  await page.getByRole('button', { name: '记一笔' }).first().click();
+  const dialog = page.getByRole('dialog');
+  const card = dialog.locator('[data-source-card]');
+  await pick(dialog.getByLabel('付款来源'), '刷卡测试招行卡');
+  await expect(card).toContainText('刷卡测试招行卡');
+  await pick(dialog.getByLabel('付款来源'), '刷卡测试花呗');
+  await expect(card).toContainText('刷卡测试花呗');
+  await expect(card).not.toContainText('刷卡测试招行卡');
+
+  // 卡片上正在跑的动画（不含一直流动的光泽 CSS 动画）：是否让整张卡位移、时长
+  const cardAnims = () => card.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => !(a instanceof CSSAnimation)).map((a) => ({
+    moves: (a.effect as KeyframeEffect).target === el && (a.effect as KeyframeEffect).getKeyframes().some((k) => k.transform !== undefined && k.transform !== 'none'),
+    duration: Number(a.effect!.getTiming().duration),
+  })));
+  await expect.poll(async () => (await cardAnims()).length).toBe(0);
+  // 保存失败（金额为 0）：点下去卡片立即刷卡；报错照常显示，卡片回到原位
+  await dialog.getByLabel('金额').fill('0');
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect.poll(async () => (await cardAnims()).some((a) => a.moves), { timeout: 300 }).toBe(true);
+  await expect(dialog.getByRole('alert').filter({ hasText: '金额要大于 0' })).toBeVisible();
+  await expect.poll(async () => (await cardAnims()).length).toBe(0);
+  expect(await card.evaluate((el) => getComputedStyle(el).transform)).toBe('none');
+  const box = (await card.boundingBox())!;
+
+  // 减少动效：刷卡没有位移，只做 ≤200ms 的淡入淡出
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect.poll(async () => (await cardAnims()).length, { timeout: 300 }).toBeGreaterThan(0);
+  const rm = await cardAnims();
+  expect(rm.every((a) => !a.moves && a.duration <= 200)).toBe(true);
+  await expect.poll(async () => (await cardAnims()).length).toBe(0);
+  expect(await card.boundingBox()).toEqual(box);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+  // 保存成功：对话框照常立即关闭，不改成连续记账
+  await dialog.getByLabel('金额').fill('18');
+  await dialog.getByLabel('商户').fill('刷卡测试便利店');
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByText('已记一笔支出：刷卡测试便利店 ¥18.00')).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+
+  // 手机：迷你卡完整在对话框内，无横向滚动
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('nav[aria-label="主导航"]').last().getByRole('button', { name: '记一笔' }).click();
+  await expect(card).toBeVisible();
+  const cb = (await card.boundingBox())!;
+  expect(cb.x).toBeGreaterThanOrEqual(0);
+  expect(cb.x + cb.width).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1440, height: 900 });
+});

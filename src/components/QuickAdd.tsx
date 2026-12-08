@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { Check } from 'lucide-react';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
@@ -6,10 +6,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { categoryItems, Field, Segmented } from '@/components/common';
 import { Select } from '@/components/ui/select';
+import { GlassCard } from '@/components/GlassCard';
 import { DatePicker } from '@/components/ui/calendar';
 import { api, ApiError, type Result } from '@/lib/api';
 import { CURRENCIES, t, toMinor, type Currency } from '@/lib/i18n';
 import { useAccounts, useCategories, useLedgerAction, useMe } from '@/lib/queries';
+import { reduced } from '@/lib/fly';
 
 const Ctx = createContext<{ open: () => void }>({ open: () => {} });
 export const useQuickAdd = () => useContext(Ctx);
@@ -30,6 +32,59 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
 type Kind = 'expense' | 'income';
 const q = t.ui.quickAdd;
 const parse = (s: string, cur: Currency) => (s.trim() === '' ? NaN : toMinor(Number(s.replace(/,/g, '')), cur));
+const EASE = 'cubic-bezier(.2,.8,.2,1)';
+
+/**
+ * 来源迷你玻璃卡（design-system.md「页面反馈动效 → 记一笔保存」，数值取自原型 app.js）：
+ * 换来源时名称淡出 120ms 再上浮淡入 240ms；swipe() 刷卡 300ms（向右滑过并回位，带一道高光），减少动效时只做 160ms 透明度变化。
+ */
+function useSourceCard(name: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(name);
+  const nameOut = useRef<Animation | null>(null);
+  const swipeAnims = useRef<Animation[]>([]);
+  const nameEl = () => ref.current?.querySelector('.lg-name') ?? null;
+  useEffect(() => {
+    if (name === shown) return;
+    const el = nameEl();
+    if (!el || !shown || reduced()) return setShown(name);
+    const a = el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' });
+    nameOut.current = a;
+    a.finished.then(() => setShown(name), () => {});
+    return () => a.cancel();
+  }, [name, shown]);
+  // 新名字渲染出来、绘制之前：撤掉停在透明的淡出，接着上浮淡入
+  useLayoutEffect(() => {
+    const out = nameOut.current, el = nameEl();
+    if (!out || !el) return;
+    nameOut.current = null;
+    out.cancel();
+    el.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE });
+  }, [shown]);
+  const swipe = () => {
+    const card = ref.current;
+    if (!card) return;
+    swipeAnims.current.forEach((a) => a.cancel());
+    if (reduced()) {
+      swipeAnims.current = [card.animate([{ opacity: 0.6 }, { opacity: 1 }], { duration: 160 })];
+      return;
+    }
+    swipeAnims.current = [card.animate([
+      { transform: 'none' },
+      { transform: 'translateX(72px) rotate(1.5deg)', offset: 0.42 },
+      { transform: 'none' },
+    ], { duration: 300, easing: EASE })];
+    const sweep = card.querySelector('.lg-sweep');
+    if (sweep) {
+      swipeAnims.current.push(sweep.animate([
+        { transform: 'translateX(-160%) skewX(-18deg)', opacity: 0 },
+        { opacity: 1, offset: 0.25 },
+        { transform: 'translateX(330%) skewX(-18deg)', opacity: 0 },
+      ], { duration: 300, easing: 'ease-out' }));
+    }
+  };
+  return { ref, shown, swipe };
+}
 
 function QuickAddForm({ onDone }: { onDone: () => void }) {
   const me = useMe();
@@ -55,6 +110,7 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
   }, [me.data?.today, date]);
   const acc = accs.find((a) => a.id === accountId);
   const cur = acc?.currency ?? 'CNY';
+  const card = useSourceCard(acc?.name ?? '');
   const catOptions = (cats.data?.items ?? []).filter((c) => c.kind === (kind === 'income' ? 'income' : 'expense'));
 
   const save = useLedgerAction(
@@ -68,6 +124,8 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setErrors({});
+    // 刷卡与请求并行：成功照常立即关闭对话框，失败时动画自己回到原位
+    card.swipe();
     save.mutate(undefined, {
       onError: (err) => {
         if (err instanceof ApiError && err.field) setErrors({ [err.field === 'originalAmount' ? 'foreign' : err.field]: err.message });
@@ -97,6 +155,9 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
             aria-invalid={!!err('amount')} className="num h-14 text-[26px] font-semibold" style={{ paddingLeft: `${28 + CURRENCIES[cur].symbol.length * 13}px` }} />
         </div>
       </Field>
+      <div className="lg-stage py-4">
+        <div ref={card.ref} data-source-card className="w-[248px] max-md:w-[240px]"><GlassCard size="mini" name={card.shown} caption={kind === 'income' ? q.inAccount : q.payAccount} /></div>
+      </div>
       <div className="grid items-start gap-4 sm:grid-cols-2">
         <Field label={kind === 'income' ? q.inAccount : q.payAccount} required error={err('accountId')} htmlFor="qa-acc">
           <Select id="qa-acc" value={accountId} onValueChange={setAccountId} invalid={!!err('accountId')} items={accItems} />
