@@ -21,3 +21,11 @@
 | 2026-12-08T11:03:50+08:00 | 02 审查 | Standards：1 硬违规（空 catch）+判断项（全局状态未入规范、缓动重复、e2e 等待过长、类名绑定）；Spec：时长矛盾、透明正文可点；Visual：0 未达标，跳过点击区<44、浅色卡后无可折射色、小字/扫光待帧确认 | atw-code-review 三轴 | /tmp/review-02.patch; bb3c07e | 修 6 条；时长问用户；缓动重复放行；全局状态回写规范 |
 | 2026-12-08T11:03:51+08:00 | 02 修复复查 | 只复查修过的 6 条 | 逐张审查一次复查 | 549ccf3; screenshots/logs/02-fix-e2e.log; 02-fix-red-esc-e2e.log; screenshots/02-fix-intro-raw/ | 全部已修：守卫 0、inert、e2e 37 全过且 Esc 去掉会红、点击区补足、卡后蓝斑、900ms 有扫光、1700ms 有小字 |
 | 2026-12-08T11:03:52+08:00 | 02 关单 | 工单 02 完成 | 审查、修复、复查、规范回写做完 | bb3c07e; 549ccf3; .atw/spec/frontend/state-management.md; directory-structure.md; quality-guidelines.md | Standards 硬违规已修；Spec 时长按用户定 2.5 秒、正文 inert 已修；Visual 全部达标 |
+| 2026-12-08T11:21:28+08:00 | 03 实现 | 迷你卡背后用点阵底不加蓝色光斑，浅色下卡偏白、对比图差异 57.8% | 需求写「光斑背景只在开场使用」 | src/components/QuickAdd.tsx:158; screenshots/quickadd-swipe-light-1440x900-compare | 拿不准：交视觉审查 |
+| 2026-12-08T11:21:29+08:00 | 03 实现 | 卡片小字写「付款来源 / 入账来源」随收支切换，不用原型的「来源账户」；轻提示与金额清空属连续记账，没做 | 不新增文案；需求决定不做连续记账 | 1fe7821 | 已提交 |
+| 2026-12-08T11:21:30+08:00 | 03 实现 | 手机 390 上加卡后对话框变高约 200px，「保存」需滚动才看到（之前不用） | 实现助手报告的未决问题 | screenshots/03-raw/ | 审查后问用户 |
+| 2026-12-08T11:23:07+08:00 | 03 审查 | 手机上压缩记一笔卡片区，保证默认状态「保存」在首屏；桌面不变 | 加卡后手机对话框变高约 200px 保存被推出首屏；问用户，用户选推荐项 | screenshots/03-raw/quickadd-default-mobile-light-390x844.png | 进修复轮 |
+| 2026-12-08T11:23:08+08:00 | 03 审查 | 迷你卡背后小舞台垫低透明度蓝色光晕；PRD「光斑背景只在开场使用」改为「整屏光斑背景只在开场使用」并写明记一笔光晕 | 浅色卡无玻璃感，规范与 PRD 冲突；问用户，用户选推荐项 | .atw/tasks/12-08-ui-motion-liquid-glass/prd.md:103 | 进修复轮 |
+| 2026-12-08T11:28:25+08:00 | 03 审查 | Standards：1 硬违规（空拒绝处理）+4 判断项；Spec：0 缺失、无来源时卡面空白、规范与 PRD 两处冲突；Visual：手机保存被推出首屏、浅色无玻璃感、小字<13px | atw-code-review 三轴 | /tmp/review-03.patch; 1fe7821 | 修 5 条（两条按用户决定）；120ms 淡出、缓动重复、测试绑内部放行 |
+| 2026-12-08T11:28:26+08:00 | 03 修复复查 | 只复查修过的 5 条 | 逐张审查一次复查 | f0d4d52; screenshots/logs/03-fix-e2e.log; screenshots/03-fix-raw/ | 全部已修：只吞 AbortError、手机保存在首屏、卡后蓝色光晕、小字 13px、无来源回退默认名；e2e 38 全过 |
+| 2026-12-08T11:28:27+08:00 | 03 关单 | 工单 03 完成 | 审查、修复、复查、规范回写做完 | 1fe7821; f0d4d52; .atw/spec/frontend/design-system.md:155 | Standards 硬违规已修；Spec 边缘情形已修、规范对齐 PRD；Visual 按用户决定已修 |
