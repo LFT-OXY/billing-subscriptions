@@ -80,8 +80,9 @@ export function SubIcon({ name, icon, size = 36, className, layoutId }: { name: 
   );
 }
 
-export function Money({ value, currency = 'CNY', sign, rolling, className, ...rest }: { value: number; currency?: Currency; sign?: boolean; rolling?: boolean; className?: string } & Omit<React.ComponentProps<'span'>, 'children'>) {
-  const shown = useRolling(value);
+/** rolling：值变化时从旧值滚到新值；'appear' 另外在首次出现时从 0 滚到目标值（统计图表的金额） */
+export function Money({ value, currency = 'CNY', sign, rolling, className, ...rest }: { value: number; currency?: Currency; sign?: boolean; rolling?: boolean | 'appear'; className?: string } & Omit<React.ComponentProps<'span'>, 'children'>) {
+  const shown = useRolling(value, rolling === 'appear');
   return <span className={cn('num', className)} {...rest}>{formatMoney(rolling ? shown : value, currency, { sign })}</span>;
 }
 

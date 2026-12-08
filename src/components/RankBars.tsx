@@ -1,9 +1,11 @@
 import { useId, useState, type ReactNode } from 'react';
+import { motion } from 'motion/react';
 import { Link } from 'react-router';
 import { ChevronDown } from 'lucide-react';
 import { cn } from 'cn';
 import { Money } from '@/components/common';
 import type { Currency } from '@/lib/i18n';
+import { EASE_OUT, SWAP_S, useGrow } from '@/lib/motion';
 
 // 横向条形排行（design-system.md「数据图表」）：统计页的月度明细、分类占比用整个 RankBars；
 // 订阅成本的行要放图标、状态标签、勾选框，自己排版，只复用单根条 RankBar 与比例尺 rankBarWidths。
@@ -36,11 +38,13 @@ export function rankBarWidths(values: number[]): number[] {
 /**
  * 单根条：按 max 等比，填满父元素的高度；非零最短 20px（12px 在手机上看着像圆点），零值条长为 0。
  * tone="sub" 为子项（主色 55% 透明度）；dim 为暂不计入的行（变淡）。
+ * 宽度直接是最终值，长出与长短变化只用 scaleX（从左端起），见 useGrow。
  */
 export function RankBar({ id, value, max, tone = 'main', dim }: { id: string; value: number; max: number; tone?: 'main' | 'sub'; dim?: boolean }) {
   const w = rankBarWidths([max, value])[1];
+  const ref = useGrow<HTMLSpanElement>('x', w);
   return (
-    <span data-rank-bar={id} className={cn('block h-full rounded-full transition-opacity duration-150', tone === 'sub' ? 'bg-chart-expense/55' : 'bg-chart-expense', w > 0 && 'min-w-5', dim && 'opacity-30')}
+    <span ref={ref} data-rank-bar={id} className={cn('block h-full origin-left rounded-full transition-opacity duration-150', tone === 'sub' ? 'bg-chart-expense/55' : 'bg-chart-expense', w > 0 && 'min-w-5', dim && 'opacity-30')}
       style={{ width: `${w}%` }} />
   );
 }
@@ -81,10 +85,12 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, l
   const nums = (v: number, of: number, sub?: boolean) => (
     <span className="num flex items-baseline justify-end gap-2.5 text-right">
       {showPercent && <span className="w-[3.25rem] text-[13px] text-text-2">{share(v, of)}</span>}
-      <Money value={v} currency={currency} className={cn('min-w-[6.5rem] text-[14px]', sub ? 'text-text-2' : 'text-text')} />
+      <Money value={v} currency={currency} rolling="appear" className={cn('min-w-[6.5rem] text-[14px]', sub ? 'text-text-2' : 'text-text')} />
     </span>
   );
   const rowCls = 'w-full rounded-[10px] px-1.5 text-left outline-offset-2 transition-colors duration-150 focus-visible:outline-2';
+  // 只在名次变化时做换位（FLIP）；展开子项等其他布局变化照旧直接到位
+  const order = items.map((x) => x.key).join('|');
 
   return (
     <ul className={cn('grid gap-0.5', className)}>
@@ -117,7 +123,7 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, l
           row = <div data-rank-row={item.key} className={cn(rowCls, cols, 'py-2')}>{content}</div>;
         }
         return (
-          <li key={item.key}>
+          <motion.li key={item.key} layout="position" layoutDependency={order} transition={{ layout: { duration: SWAP_S, ease: EASE_OUT } }}>
             {row}
             {isOpen && (
               <ul id={subId} className="mb-1 grid gap-0.5">
@@ -148,7 +154,7 @@ export function RankBars({ items, currency = 'CNY', total, showPercent = true, l
                 )}
               </ul>
             )}
-          </li>
+          </motion.li>
         );
       })}
     </ul>

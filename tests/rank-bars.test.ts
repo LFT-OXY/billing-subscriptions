@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { RankBar, RankBars, rankBarWidths, type RankItem } from '@/components/RankBars';
+import { growFrom } from '@/lib/motion';
 
 const css = readFileSync(path.resolve(import.meta.dirname, '../src/index.css'), 'utf8');
 // 取某个选择器块里声明的变量值
@@ -162,5 +163,25 @@ describe('单根条 RankBar（订阅成本这类自己排版的行复用条形�
     expect(bar({ id: 's', value: 10, max: 20, tone: 'sub' })).toMatch(/bg-chart-expense\/55/);
     expect(bar({ id: 'd', value: 10, max: 20, dim: true })).toMatch(/\bopacity-30\b/);
     expect(bar({ id: 'n', value: 10, max: 20 })).not.toMatch(/opacity-30/);
+  });
+});
+
+// 工单 12-08-ui-motion-liquid-glass #05：条形与柱子的长度动效只改 transform，起点按旧长度与新长度之比算
+describe('长度动效的起始缩放', () => {
+  it('首次出现从 0 长出', () => {
+    expect(growFrom(null, 120)).toBe(0);
+  });
+  it('长度变化时从旧长度过渡：120 → 240 从一半起，240 → 120 从两倍起', () => {
+    expect(growFrom(120, 240)).toBe(0.5);
+    expect(growFrom(240, 120)).toBe(2);
+  });
+  it('负值柱从零线向下长：首次同样从 0 起；由正变负时起始缩放为负', () => {
+    expect(growFrom(null, -40)).toBe(0);
+    expect(growFrom(40, -80)).toBe(-0.5);
+  });
+  it('长度不变、新长度为 0 时不做动效', () => {
+    expect(growFrom(80, 80)).toBeNull();
+    expect(growFrom(80, 0)).toBeNull();
+    expect(growFrom(null, 0)).toBeNull();
   });
 });

@@ -1,9 +1,10 @@
-import { EASE_OUT } from '@/lib/motion';
+import { EASE_OUT_CSS, reduced } from '@/lib/motion';
 
-export const reduced = () => document.documentElement.classList.contains('rm') || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+// 这两项挪到了 motion.ts（统计图表也要用，motion 不能反过来依赖 fly），沿用原来的导入路径
+export { EASE_OUT_CSS, reduced };
+
 /** 设计规范「页面反馈动效 → 草稿箱批量确认」：金额小胶囊沿弧线飞 620ms，用这条专门的曲线 */
 const FLY_EASE = 'cubic-bezier(.45,0,.25,1)';
-export const EASE_OUT_CSS = `cubic-bezier(${EASE_OUT.join(',')})`;
 
 /** 草稿确认后：一枚金额小胶囊从行里的金额处沿弧线飞向目标（页头计数胶囊），落地时回调；动画被取消时只移除小胶囊、不回调 */
 export function flyChip(from: DOMRect, text: string, to: Element, delay: number, onLand: () => void) {

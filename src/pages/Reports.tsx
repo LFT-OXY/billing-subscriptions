@@ -14,6 +14,7 @@ import { getAll, setAll } from '@/lib/search-params';
 import { useAccounts, useCategoryShare, useSubscriptionCosts, useTrend } from '@/lib/queries';
 import type { CategoryShare, SubscriptionCost, SubscriptionCosts, Trend } from '@/lib/types';
 import { barPath, TIP_W, tickLabel, tipLeft, trendScale } from '@/lib/trend-scale';
+import { useGrow } from '@/lib/motion';
 import { addMonths, monthEnd } from '@shared/dates.ts';
 
 const r = t.ui.reports;
@@ -157,7 +158,7 @@ function Stat({ label, value, hint }: { label: string; value: number | null; hin
   return (
     <div>
       <dt className="text-[14px] text-text-2">{label}</dt>
-      <dd>{value == null ? <span className="block text-[clamp(22px,2vw,28px)] leading-tight font-bold">—</span> : <Money value={value} className="block text-[clamp(22px,2vw,28px)] leading-tight font-bold" />}</dd>
+      <dd>{value == null ? <span className="block text-[clamp(22px,2vw,28px)] leading-tight font-bold">—</span> : <Money value={value} rolling="appear" className="block text-[clamp(22px,2vw,28px)] leading-tight font-bold" />}</dd>
       {hint && <dd className="text-[13px] text-text-2">{hint}</dd>}
     </div>
   );
@@ -211,8 +212,8 @@ function TrendChart({ months, asOf, selected, onSelect }: { months: Month[]; asO
                 <g key={m.month}>
                   <g opacity={isSel || hover === i ? 1 : 0.55} className="transition-opacity duration-150">
                     {isSel && <rect x={pad.l + slot * i + 2} y={pad.t} width={slot - 4} height={ih} rx={10} fill="var(--fill)" />}
-                    <Bar x={cx - bw - 1} base={y(0)} end={y(m.expense)} w={bw} fill="var(--chart-expense)" />
-                    <Bar x={cx + 1} base={y(0)} end={y(m.income)} w={bw} fill="var(--chart-income)" />
+                    <Bar id={`${m.month}-expense`} delay={i * 50} x={cx - bw - 1} base={y(0)} end={y(m.expense)} w={bw} fill="var(--chart-expense)" />
+                    <Bar id={`${m.month}-income`} delay={i * 50} x={cx + 1} base={y(0)} end={y(m.income)} w={bw} fill="var(--chart-income)" />
                   </g>
                   {/* 月份文字不随柱子降透明度，否则对比度不足 4.5:1 */}
                   <text x={cx} y={h - 8} textAnchor="middle" className={cn('num text-[12px]', isSel ? 'fill-text font-semibold' : 'fill-text-2')}>
@@ -237,10 +238,11 @@ function TrendChart({ months, asOf, selected, onSelect }: { months: Month[]; asO
   );
 }
 
-/** 柱子：从零线画到数值处，负值向下画 */
-function Bar({ x, base, end, w, fill }: { x: number; base: number; end: number; w: number; fill: string }) {
+/** 柱子：从零线画到数值处，负值向下画；长出与高低变化以零线为原点做 scaleY，负值柱因此向下长 */
+function Bar({ id, delay, x, base, end, w, fill }: { id: string; delay: number; x: number; base: number; end: number; w: number; fill: string }) {
   const d = barPath(x, base, end, w);
-  return d ? <path d={d} fill={fill} /> : null;
+  const ref = useGrow<SVGPathElement>('y', base - end, delay);
+  return d ? <path ref={ref} data-bar={id} d={d} fill={fill} style={{ transformBox: 'view-box', transformOrigin: `0 ${base}px` }} /> : null;
 }
 
 /** 读屏用的整列说明：月份、支出、收入，金额写法与表格和悬停提示相同 */
@@ -377,7 +379,7 @@ function ShareBody({ d, sources }: { d: CategoryShare; sources: string[] }) {
   if (!items.length) return <p className="py-2 text-[14px] text-text-2">{sh.empty(d.kind === 'expense' ? sh.expense : sh.income)}</p>;
   return (
     <>
-      <p className="num mb-3 text-[14px] text-text-2">{sh.total} <Money value={d.total} className="font-semibold text-text" /> · {sh.count(items.length)}</p>
+      <p className="num mb-3 text-[14px] text-text-2">{sh.total} <Money value={d.total} rolling="appear" className="font-semibold text-text" /> · {sh.count(items.length)}</p>
       <RankBars key={`${d.kind}-${d.from}-${d.to}`} items={items} total={d.total} />
       {d.fxFallback && <p className="mt-2 flex items-center gap-1.5 text-[13px] text-warn-text"><Info className="size-3.5 shrink-0" aria-hidden />{sh.fxFallback}</p>}
     </>

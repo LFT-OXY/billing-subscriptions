@@ -657,6 +657,78 @@ test('统计：所选来源只在今年有交易，月度范围切到去年时�
   await expect(page.locator('[data-subscription-cost]').getByRole('heading', { name: '订阅成本' })).toBeVisible();
 });
 
+test('统计：图表出现时柱子从零线长出；切换月份时排行条形从旧长度过渡、金额滚动，最后按新数据换位且互不重叠；减少动效时直接是最终状态', async ({ page }) => {
+  await login(page);
+  // 数据写死在 2024 年，与其他用例按今天造的数据隔开；进页面时就切到 2024 自然年
+  const accounts = (await (await page.request.get('/api/accounts')).json()).items as { id: string; currency: string }[];
+  const cash = accounts.find((a) => a.currency === 'CNY')!;
+  const cats = (await (await page.request.get('/api/categories')).json()).items as { id: string; name: string }[];
+  const cat = (name: string) => cats.find((c) => c.name === name)!.id;
+  const add = async (kind: string, amount: number, date: string, merchantName: string, category: string) =>
+    expect((await page.request.post('/api/transactions', { data: { kind, amount, accountId: cash.id, date, merchantName, categoryId: cat(category) } })).ok()).toBe(true);
+  // 11 月：餐饮 ¥300 > 交通 ¥100；12 月：交通 ¥500 > 餐饮 ¥200 > 购物 ¥50（手动记账不能记退款，负值柱的方向由单元测试 growFrom 与零线上的 transform-origin 保证）
+  await add('expense', 30000, '2024-11-10', '换位正餐', '正餐');
+  await add('expense', 10000, '2024-11-11', '换位打车', '打车');
+  await add('expense', 50000, '2024-12-10', '换位打车二', '打车');
+  await add('expense', 20000, '2024-12-11', '换位正餐二', '正餐');
+  await add('expense', 5000, '2024-12-12', '换位网购', '网购');
+
+  const rows = page.locator('[data-month-detail] [data-rank-row]');
+  const identity = (t: string) => t === 'none' || t === 'matrix(1, 0, 0, 1, 0, 0)';
+  // 在页面里点下去，等到新状态渲染出来再过两帧，读出动效进行中的样子
+  const midFlight = (click: string, ready: string) => page.evaluate(async ([click, ready]) => {
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    (document.querySelector(click) as HTMLElement).click();
+    for (let i = 0; i < 60 && !document.querySelector(ready); i++) await frame();
+    await frame();
+    await frame();
+    const box = (sel: string) => { const b = document.querySelector(sel)!.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, height: b.height }; };
+    const bars = [...document.querySelectorAll('[data-month-detail] [data-rank-bar]')].map((el) => getComputedStyle(el).transform);
+    const lis = [...document.querySelectorAll('[data-month-detail] [data-rank-row]')].map((el) => getComputedStyle(el.parentElement!).transform);
+    const amounts = [...document.querySelectorAll('[data-month-detail] [data-rank-row]')].map((el) => el.textContent);
+    const pos = document.querySelector('[data-bar="2024-11-expense"]') ? box('[data-bar="2024-11-expense"]') : null;
+    return { bars, lis, amounts, pos };
+  }, [click, ready] as const);
+
+  // 先在表格视图，再切回图表：柱子出现时从零线长出
+  await page.goto('/reports?range=2024&month=2024-11&view=table');
+  await expect(rows).toHaveText([/^餐饮.*¥300\.00$/, /^交通.*¥100\.00$/]);
+  const grow = await midFlight('[role="radiogroup"][aria-label="显示方式"] [role="radio"]:first-child', '[data-bar="2024-11-expense"]');
+  expect(grow.pos).not.toBeNull();
+  const settle = () => page.evaluate(() => {
+    const r = document.querySelector('[data-bar="2024-11-expense"]')!.getBoundingClientRect();
+    return { bottom: r.bottom, height: r.height };
+  });
+  await expect.poll(async () => (await settle()).height).toBeGreaterThan(grow.pos!.height + 1);
+  // 长出途中底边一直贴着零线
+  expect(Math.abs(grow.pos!.bottom - (await settle()).bottom)).toBeLessThanOrEqual(1);
+
+  // 切到 12 月：条形与金额从旧值过渡，行换位
+  const mid = await midFlight('button[aria-label^="2024 年 12 月："]', '[data-month-detail] [data-rank-row="' + cat('购物') + '"]');
+  expect(mid.bars.some((t) => !identity(t))).toBe(true);
+  expect(mid.lis.some((t) => !identity(t))).toBe(true);
+  expect(mid.amounts).not.toEqual(['交通¥500.00', '餐饮¥200.00', '购物¥50.00']);
+  await expect(rows).toHaveText([/^交通.*¥500\.00$/, /^餐饮.*¥200\.00$/, /^购物.*¥50\.00$/]);
+  // 动效结束：条长按新数据等比（交通占满，餐饮 40%，购物 10%），各行自上而下排列、互不重叠
+  await expect.poll(() => page.evaluate(() => {
+    const rs = [...document.querySelectorAll('[data-month-detail] [data-rank-row]')];
+    const ws = rs.map((r) => r.querySelector('[data-rank-bar]')!.getBoundingClientRect().width);
+    const boxes = rs.map((r) => r.getBoundingClientRect());
+    const ordered = boxes.every((b, i) => i === 0 || b.top >= boxes[i - 1].bottom - 0.5);
+    return { ratios: ws.map((w) => Math.round((w / ws[0]) * 100)), ordered };
+  })).toEqual({ ratios: [100, 40, 10], ordered: true });
+
+  // 减少动效：切换后立刻就是最终状态
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/reports?range=2024&month=2024-11');
+  await expect(rows).toHaveText([/^餐饮.*¥300\.00$/, /^交通.*¥100\.00$/]);
+  const still = await midFlight('button[aria-label^="2024 年 12 月："]', '[data-month-detail] [data-rank-row="' + cat('购物') + '"]');
+  expect(still.bars.every(identity)).toBe(true);
+  expect(still.lis.every(identity)).toBe(true);
+  expect(still.amounts).toEqual(['交通¥500.00', '餐饮¥200.00', '购物¥50.00']);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+});
+
 test('分类与商户：头像菜单进入，标签写进地址刷新不丢；新建、改名、调整顺序（记一笔下拉跟着变）、迁移并删除在用分类、直接删除没用的分类', async ({ page }) => {
   await login(page);
   await page.goto('/settings?section=catalog');
