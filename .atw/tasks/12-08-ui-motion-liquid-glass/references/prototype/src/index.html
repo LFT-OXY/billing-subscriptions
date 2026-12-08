@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-tint="clear">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>账单订阅 · 动效原型</title>
+<script>
+  // 首帧前确定主题，避免闪烁
+  (function () {
+    var pref = 'system';
+    try { pref = localStorage.getItem('bs-theme') || 'system'; } catch (e) {}
+    var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    try { var t = localStorage.getItem('bs-tint'); if (t) document.documentElement.setAttribute('data-tint', t); } catch (e) {}
+  })();
+</script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- 液态玻璃折射滤镜由脚本按卡片尺寸生成到这里 -->
+<svg id="lg-svg" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false"><defs id="lg-defs"></defs></svg>
+
+<header class="toolbar">
+  <div class="tb-inner">
+    <nav class="tb-nav" aria-label="演示分区">
+      <a href="#s-intro" data-sec="s-intro" aria-current="true">开场</a>
+      <a href="#s-play" data-sec="s-play">游乐场</a>
+      <a href="#s-drafts" data-sec="s-drafts">草稿箱</a>
+      <a href="#s-charts" data-sec="s-charts">图表</a>
+      <a href="#s-receipt" data-sec="s-receipt">小票</a>
+      <a href="#s-periods" data-sec="s-periods">期次</a>
+      <a href="#s-quick" data-sec="s-quick">记一笔</a>
+    </nav>
+    <div class="tb-ctrls">
+      <div class="seg" role="radiogroup" aria-label="主题" id="theme-seg">
+        <button type="button" role="radio" data-value="light" aria-checked="false">浅色</button>
+        <button type="button" role="radio" data-value="dark" aria-checked="false">深色</button>
+        <button type="button" role="radio" data-value="system" aria-checked="true">跟随系统</button>
+      </div>
+      <button type="button" class="switch" role="switch" aria-checked="false" id="rm-switch">
+        <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+        <span>减少动态效果</span>
+      </button>
+      <button type="button" class="btn btn-tinted tb-replay" id="replay-btn">
+        <svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4h4"/></svg>
+        <span>重播</span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="page-head">
+    <h1>账单订阅 · 动效原型</h1>
+    <p>七组动画样例，用来决定开场、玻璃卡和关键反馈的手感。页面内所有金额、商户与日期均为合成示例数据。</p>
+  </div>
+
+  <!-- 1 开场 -->
+  <section class="demo" id="s-intro" aria-labelledby="h-intro">
+    <div class="demo-head">
+      <h2 id="h-intro">1 · 登录后的开场</h2>
+      <p class="hint">演示登录成功后约 1.5 秒的开场，随后过渡到总览；页面载入时自动播放，点击任意位置或「跳过」立即结束，「重播」可再看一次。</p>
+    </div>
+    <div class="panel intro-panel">
+      <div class="stage" id="intro-stage">
+        <div class="aurora" id="intro-aurora" aria-hidden="true"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><i class="blob b4"></i></div>
+
+        <div class="ov" id="ov">
+          <div class="ov-head">
+            <div class="ov-brand">
+              <span class="ov-brand-mark" id="ov-brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-dasharray="40 14" stroke-linecap="round" transform="rotate(-60 12 12)"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/></svg>
+              </span>
+              <span>账单订阅</span>
+            </div>
+            <div class="ov-nav" data-ov aria-label="应用导航示意">
+              <span class="on">总览</span><span>订阅</span><span>草稿箱</span><span>交易</span><span>统计</span>
+            </div>
+            <span aria-hidden="true"></span>
+          </div>
+
+          <div class="ov-grid">
+            <div class="ov-stats">
+              <div class="ov-card od-stat" data-ov>
+                <span class="lbl">未来 30 天扣费</span>
+                <span class="big num od-nowrap">¥1,286.00</span>
+                <span class="sub">5 笔订阅与固定支出</span>
+              </div>
+              <div class="ov-card od-stat" data-ov>
+                <span class="lbl">本月支出</span>
+                <span class="big num od-nowrap">¥4,732.50</span>
+                <span class="sub">已记账 86 笔</span>
+              </div>
+              <div class="ov-card od-stat" data-ov>
+                <span class="lbl">草稿箱</span>
+                <span class="big num od-nowrap">12<small>条待确认</small></span>
+                <span class="sub">来自账单导入与自动识别</span>
+              </div>
+            </div>
+
+            <div class="ov-card wallet" data-ov>
+              <div class="wallet-head">
+                <h3>即将扣费</h3>
+                <span class="cap">按扣费日排序</span>
+              </div>
+              <div class="wallet-stack" id="wallet-stack" aria-label="即将扣费的订阅">
+                <div class="w-card" style="--i:4" data-ovw>
+                  <div class="w-row"><span class="w-mono" aria-hidden="true">房</span><span class="od-field od-fill"><span class="w-name od-truncate">房租</span><span class="w-cyc">每月 · 12/25</span></span><span class="w-amt num od-nowrap">¥3,200.00</span></div>
+                </div>
+                <div class="w-card" style="--i:3" data-ovw>
+                  <div class="w-row"><span class="w-mono" aria-hidden="true">云</span><span class="od-field od-fill"><span class="w-name od-truncate">腾讯云服务器</span><span class="w-cyc">每月 · 12/20</span></span><span class="w-amt num od-nowrap">¥99.00</span></div>
+                </div>
+                <div class="w-card" style="--i:2" data-ovw>
+                  <div class="w-row"><span class="w-mono" aria-hidden="true">C</span><span class="od-field od-fill"><span class="w-name od-truncate">ChatGPT Plus</span><span class="w-cyc">每月 · 12/15</span></span><span class="w-amt num od-nowrap">$20.00</span></div>
+                </div>
+                <div class="w-card" style="--i:1" data-ovw>
+                  <div class="w-row"><span class="w-mono" aria-hidden="true">i</span><span class="od-field od-fill"><span class="w-name od-truncate">iCloud+</span><span class="w-cyc">每月 · 12/12</span></span><span class="w-amt num od-nowrap">¥21.00</span></div>
+                </div>
+                <div class="w-card" style="--i:0" data-ovw>
+                  <div class="w-row"><span class="w-mono" aria-hidden="true">N</span><span class="od-field od-fill"><span class="w-name od-truncate">Netflix</span><span class="w-cyc">每月 · 12/10</span></span><span class="w-amt num od-nowrap">¥68.00</span></div>
+                  <div class="w-next"><span class="tag tag-accent">下一笔</span><span>12/10 自动续费</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="intro-layer" id="intro-layer" hidden>
+          <div class="glass-slot" id="intro-card-slot"></div>
+          <button type="button" class="btn btn-plain skip-btn" id="skip-btn">跳过</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 游乐场 -->
+  <section class="demo" id="s-play" aria-labelledby="h-play">
+    <div class="demo-head">
+      <h2 id="h-play">2 · 卡片交互游乐场</h2>
+      <p class="hint">演示卡片的手感：鼠标移到卡上随指针 3D 倾斜，高光与折射跟随；点击卡片翻到背面；触屏上轻按有按压反馈。右侧切换玻璃色调，会同步到页面所有玻璃卡。</p>
+    </div>
+    <div class="panel play">
+      <div class="play-stage" id="play-stage">
+        <div class="aurora" aria-hidden="true"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><i class="blob b4"></i></div>
+        <div class="tilt" id="play-tilt"></div>
+      </div>
+      <div class="play-ctrls">
+        <div class="ctrl-group">
+          <span class="ctrl-label" id="tint-label">玻璃色调</span>
+          <div class="seg" role="radiogroup" aria-labelledby="tint-label" id="tint-seg">
+            <button type="button" role="radio" data-value="clear" aria-checked="true">清透</button>
+            <button type="button" role="radio" data-value="blue" aria-checked="false">蓝</button>
+            <button type="button" role="radio" data-value="warm" aria-checked="false">暖灰</button>
+          </div>
+        </div>
+        <div class="ctrl-group">
+          <span class="ctrl-label">卡片朝向</span>
+          <button type="button" class="btn btn-plain" id="flip-btn">翻到背面</button>
+        </div>
+        <p class="glass-mode" id="glass-mode"></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 草稿箱 -->
+  <section class="demo" id="s-drafts" aria-labelledby="h-drafts">
+    <div class="demo-head">
+      <h2 id="h-drafts">3 · 草稿箱批量确认</h2>
+      <p class="hint">演示批量确认的反馈：勾选后点「确认 N 条」，选中行依次收拢并飞向右上角计数，计数逐位滚动；「重置」恢复示例数据。</p>
+    </div>
+    <div class="panel">
+      <div class="drafts-head">
+        <h3 class="panel-title">草稿箱</h3>
+        <span class="pill-count" id="pill-count">
+          <svg class="od-icon ic-tray" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13l2.5-7h11L20 13v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18z"/><path d="M4 13h4.5l1 2h5l1-2H20"/></svg>
+          <svg class="od-icon ic-ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8L16.2 9.5"/></svg>
+          <span>已入账</span><span class="odo" id="pill-odo"></span><span>条</span>
+        </span>
+      </div>
+      <div class="drafts-bar">
+        <button type="button" class="btn btn-plain" id="dr-all">全选</button>
+        <button type="button" class="btn btn-primary" id="dr-confirm" disabled>确认 0 条</button>
+        <button type="button" class="btn btn-tinted" id="dr-reset">重置</button>
+        <span class="cap" id="dr-left">6 条待确认</span>
+      </div>
+      <ul class="dr-list" id="dr-list" aria-label="待确认草稿"></ul>
+      <div class="dr-empty" id="dr-empty" hidden>
+        <strong>草稿都已确认</strong>
+        <span>点「重置」恢复 6 条示例草稿</span>
+      </div>
+      <p class="vh" role="status" id="dr-live"></p>
+    </div>
+  </section>
+
+  <!-- 4 图表 -->
+  <section class="demo" id="s-charts" aria-labelledby="h-charts">
+    <div class="demo-head">
+      <h2 id="h-charts">4 · 统计图表生长与切换</h2>
+      <p class="hint">演示图表的数据过渡：滚动到这里时条形从 0 长出、金额滚动；切换月份时条形平滑变长变短，排序变化时平滑换位。</p>
+    </div>
+    <div class="panel">
+      <div class="charts-head">
+        <h3 class="panel-title">本月按分类支出</h3>
+        <div class="seg" role="radiogroup" aria-label="选择月份" id="month-seg">
+          <button type="button" role="radio" data-value="10" aria-checked="false">10 月</button>
+          <button type="button" role="radio" data-value="11" aria-checked="false">11 月</button>
+          <button type="button" role="radio" data-value="12" aria-checked="true">12 月</button>
+        </div>
+      </div>
+      <div class="charts">
+        <div>
+          <div class="chart-title"><h3 id="bars-title">12 月分类支出</h3><span class="chart-total">合计 <b class="num" id="bars-total">¥0</b></span></div>
+          <div class="bars" id="bars" role="list" aria-labelledby="bars-title"></div>
+        </div>
+        <div>
+          <div class="chart-title"><h3>最近 6 个月</h3><span class="chart-total">单位：元</span></div>
+          <div class="cols" id="cols" role="list" aria-label="最近 6 个月支出"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5 小票 -->
+  <section class="demo" id="s-receipt" aria-labelledby="h-receipt">
+    <div class="demo-head">
+      <h2 id="h-receipt">5 · 导入账单 —— 小票逐行打印</h2>
+      <p class="hint">演示导入解析的过程感：点「开始解析」，小票从出票口逐行吐出解析结果，打印完成后下方三个统计数字依次滚出。</p>
+    </div>
+    <div class="panel">
+      <div class="print-head">
+        <p class="print-file" style="margin:0"><b>cmb_statement_2026-12.csv</b>招商银行信用卡 · 12 月账单</p>
+        <button type="button" class="btn btn-primary" id="print-btn">开始解析</button>
+      </div>
+      <div class="print-bay">
+        <div class="slot" aria-hidden="true"><span class="led" id="led"></span></div>
+        <div class="receipt-window">
+          <div class="receipt-empty" id="receipt-empty">点「开始解析」，解析出的交易会从这里逐行打印出来</div>
+          <div class="paper" id="paper" hidden>
+            <ul class="r-lines" id="r-lines" aria-label="解析出的交易"></ul>
+            <div class="r-stub num">开始解析 · 招商银行信用卡</div>
+          </div>
+        </div>
+      </div>
+      <div class="r-stats" id="r-stats">
+        <div class="r-stat od-stat">
+          <span class="v num"><span class="odo" data-odo="128"></span><small>条</small></span>
+          <span class="c">新增</span>
+        </div>
+        <div class="r-stat od-stat">
+          <span class="v num"><span class="odo" data-odo="37"></span><small>条</small></span>
+          <span class="c">跳过（还款、转账等）</span>
+        </div>
+        <div class="r-stat od-stat warn">
+          <span class="v num"><span class="odo" data-odo="3"></span><small>条</small></span>
+          <span class="c"><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5l8.5 15h-17z"/><path d="M12 10v4.2M12 17.2v.3"/></svg>疑似重复</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6 期次 -->
+  <section class="demo" id="s-periods" aria-labelledby="h-periods">
+    <div class="demo-head">
+      <h2 id="h-periods">6 · 订阅期次时间线</h2>
+      <p class="hint">演示期次状态：进入视口时格子从左到右依次点亮；点任一「未到期」格子翻面盖章「已跳过」，再点「撤销」翻回。</p>
+    </div>
+    <div class="panel">
+      <div class="sub-head">
+        <span class="sub-mono" aria-hidden="true">C</span>
+        <div class="od-field">
+          <span class="sub-name">ChatGPT Plus</span>
+          <span class="cap num">每月 $20.00 · 每月 15 日扣费</span>
+        </div>
+      </div>
+      <ol class="tl" id="tl" aria-label="订阅期次"></ol>
+    </div>
+  </section>
+
+  <!-- 7 记一笔 -->
+  <section class="demo" id="s-quick" aria-labelledby="h-quick">
+    <div class="demo-head">
+      <h2 id="h-quick">7 · 记一笔 —— 刷卡确认</h2>
+      <p class="hint">演示保存反馈：输入金额后点「保存」或按回车，来源卡做一次约 300ms 的刷卡动作，输入框清空并保持焦点，可以马上记下一笔。</p>
+    </div>
+    <div class="panel qa">
+      <div class="qa-left">
+        <div class="qa-stage">
+          <div class="aurora" aria-hidden="true"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><i class="blob b4"></i></div>
+          <div id="mini-slot"></div>
+        </div>
+        <div class="field">
+          <label for="qa-src">来源</label>
+          <div class="select-wrap">
+            <select id="qa-src">
+              <option>招商银行信用卡</option>
+              <option>微信零钱</option>
+              <option>支付宝余额</option>
+            </select>
+            <svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </div>
+        </div>
+      </div>
+      <div class="qa-form">
+        <div class="field">
+          <label for="qa-amount">金额（必填）</label>
+          <div class="amt-wrap" id="amt-wrap">
+            <span aria-hidden="true">¥</span>
+            <input id="qa-amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" aria-describedby="qa-err" aria-required="true">
+          </div>
+          <p class="field-err" id="qa-err" hidden>
+            <svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5l8.5 15h-17z"/><path d="M12 10v4.2M12 17.2v.3"/></svg>
+            <span id="qa-err-text"></span>
+          </p>
+        </div>
+        <div class="field">
+          <span class="field-label" id="cat-label">分类</span>
+          <div class="chips" role="radiogroup" aria-labelledby="cat-label" id="cat-seg">
+            <button type="button" role="radio" data-value="餐饮" aria-checked="true">餐饮</button>
+            <button type="button" role="radio" data-value="交通" aria-checked="false">交通</button>
+            <button type="button" role="radio" data-value="购物" aria-checked="false">购物</button>
+            <button type="button" role="radio" data-value="订阅" aria-checked="false">订阅</button>
+            <button type="button" role="radio" data-value="其他" aria-checked="false">其他</button>
+          </div>
+        </div>
+        <div class="qa-actions">
+          <button type="button" class="btn btn-primary" id="qa-save">保存</button>
+          <p class="qa-toast" id="qa-toast" role="status" aria-live="polite"></p>
+        </div>
+        <div class="field">
+          <span class="field-label">刚刚记下</span>
+          <p class="recent-empty" id="recent-empty">保存后会出现在这里</p>
+          <ul class="recent" id="recent"></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<template id="tpl-glass">
+  <div class="glass-card" data-side="front">
+    <div class="gc-face">
+      <div class="gc-refract"></div>
+      <div class="gc-tint"></div>
+      <div class="gc-sheen"></div>
+      <div class="gc-spot"></div>
+      <div class="gc-front">
+        <svg class="gc-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="40 14" stroke-linecap="round" transform="rotate(-60 12 12)"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/></svg>
+        <div class="gc-chip" aria-hidden="true"></div>
+        <div>
+          <p class="gc-name"></p>
+          <span class="gc-en"></span>
+        </div>
+        <svg class="gc-guilloche" viewBox="0 0 200 200" fill="none" stroke="currentColor" stroke-width=".8" aria-hidden="true">
+          <ellipse cx="100" cy="100" rx="92" ry="38"/>
+          <ellipse cx="100" cy="100" rx="92" ry="38" transform="rotate(30 100 100)"/>
+          <ellipse cx="100" cy="100" rx="92" ry="38" transform="rotate(60 100 100)"/>
+          <ellipse cx="100" cy="100" rx="92" ry="38" transform="rotate(90 100 100)"/>
+          <ellipse cx="100" cy="100" rx="92" ry="38" transform="rotate(120 100 100)"/>
+          <ellipse cx="100" cy="100" rx="92" ry="38" transform="rotate(150 100 100)"/>
+          <circle cx="100" cy="100" r="30"/>
+          <circle cx="100" cy="100" r="60"/>
+        </svg>
+      </div>
+      <div class="gc-back">
+        <p class="gc-motto">记下每一笔，提前知道每一次扣费</p>
+      </div>
+      <div class="gc-sweep"></div>
+      <div class="gc-glow"></div>
+      <div class="gc-rim"></div>
+    </div>
+  </div>
+</template>
+
+<script src="app.js"></script>
+</body>
+</html>

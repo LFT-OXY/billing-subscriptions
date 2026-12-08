@@ -1,0 +1,8 @@
+{"file": ".atw/spec/frontend/design-system.md", "reason": "液态玻璃卡、页面反馈动效、动效令牌与减少动效规定"}
+{"file": ".atw/spec/frontend/component-guidelines.md", "reason": "共用组件写法：新玻璃卡组件、RankBars 与 common 组件的改动"}
+{"file": ".atw/spec/frontend/quality-guidelines.md", "reason": "前端代码标准与禁用写法"}
+{"file": ".atw/spec/frontend/state-management.md", "reason": "开场会话标记、已入账计数等本地状态的放置"}
+{"file": ".atw/spec/frontend/directory-structure.md", "reason": "新组件与工具文件的位置"}
+{"file": ".atw/tasks/12-08-ui-motion-liquid-glass/ui-direction.md", "reason": "视觉基线与用户决定"}
+{"file": ".atw/spec/backend/database-guidelines.md", "reason": "user_settings 新增色调列与迁移"}
+{"file": ".atw/spec/backend/error-handling.md", "reason": "设置接口非法色调的字段错误、恢复备份校验"}
