@@ -199,7 +199,8 @@ export function Shell({ children, reduceMotion }: { children: ReactNode; reduceM
 
       <main id="main" className="mx-auto max-w-[1264px] px-4 pb-32 md:px-8 md:pb-16">
         {/* 页面切换：轻微位移加淡入，不阻塞点击；减少动效时只淡入 */}
-        <motion.div key={loc.pathname} initial={{ opacity: 0, y: 6 }} animate={hold ? { opacity: 0, y: 6 } : { opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}>
+        {/* 开场播放中正文透明，设 inert 不让点到、不让 Tab 进去；点在这里仍会结束开场（监听在 window 捕获阶段） */}
+        <motion.div key={loc.pathname} inert={hold} initial={{ opacity: 0, y: 6 }} animate={hold ? { opacity: 0, y: 6 } : { opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}>
           {children}
         </motion.div>
       </main>

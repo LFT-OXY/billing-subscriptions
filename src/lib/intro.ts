@@ -15,8 +15,11 @@ function seenInThisTab() {
     const seen = sessionStorage.getItem(KEY) === '1';
     sessionStorage.setItem(KEY, '1');
     return seen;
-  } catch {
-    return true; // 存储不可用（隐私模式等）时不播，避免每次刷新都播
+  } catch (e) {
+    // 存储被禁用（SecurityError）或已满（QuotaExceededError）时浏览器抛 DOMException：
+    // 这时记不住「播过」，宁可不播，免得每次刷新都播；其他异常照常抛出
+    if (!(e instanceof DOMException)) throw e;
+    return true;
   }
 }
 // 第一次读取时才决定播不播（只在进入外壳后读），之后同一页面内保持不变
@@ -33,7 +36,10 @@ export function setIntroPhase(next: IntroPhase) {
 export function resetIntro() {
   try {
     sessionStorage.removeItem(KEY);
-  } catch { /* 存储不可用时照旧不播 */ }
+  } catch (e) {
+    // 存储被禁用时抛 DOMException：标记本来就写不进去，下次读取同样按「不播」处理，可以忽略
+    if (!(e instanceof DOMException)) throw e;
+  }
   phase = null;
 }
 export function useIntroPhase() {

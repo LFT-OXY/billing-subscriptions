@@ -352,11 +352,15 @@ html.dark[data-glass-tint="warm"] { --g-tint: rgba(160, 148, 134, 0.24); }
   .intro-blob:nth-child(2) { --s: 46%; --x: 54%; --y: 26%; --c: var(--blob-2); --t: 21s; animation-name: intro-drift2; }
   .intro-blob:nth-child(3) { --s: 40%; --x: 26%; --y: 50%; --c: var(--blob-3); --t: 19s; }
   .intro-blob:nth-child(4) { --s: 32%; --x: 64%; --y: -10%; --c: var(--blob-4); --t: 23s; animation-name: intro-drift2; }
+  /* 卡片左半边正后方的一块蓝色光斑（中心约在视口 45%、52%），保证玻璃边缘有颜色可折射；按 vw 定尺寸，桌面和手机都垫在卡片下 */
+  .intro-blob:nth-child(5) { --r: max(150px, 17vw); width: calc(var(--r) * 2); left: calc(45% - var(--r)); top: calc(52% - var(--r)); --c: var(--blob-1); --t: 19s; animation-name: intro-drift2; }
   .intro-layer { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; perspective: 1100px; pointer-events: none; }
   .intro-skip { position: absolute; right: 24px; bottom: 24px; pointer-events: auto; }
   @media (max-width: 767px) {
     /* 手机：避开底部标签栏 */
     .intro-skip { right: 16px; bottom: calc(96px + env(safe-area-inset-bottom)); }
+    /* 手机点击区 ≥44px：伪元素向外扩，视觉大小不变 */
+    .intro-skip::after { content: ""; position: absolute; inset: -6px -4px; }
   }
 }
 @keyframes lg-sheen { from { transform: translateX(-22%); } to { transform: translateX(22%); } }

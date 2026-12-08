@@ -47,9 +47,10 @@ test('开场：新标签页打开时播放，期间点「记一笔」直接打�
   await login(page);
   await expect(intro(page)).toBeVisible();
   // 覆盖层不拦截点击：直接点下面的「记一笔」
+  // 开场约 2.5 秒后会自己结束：这几处只等 300ms，确认是这次操作结束了开场
   await page.getByRole('button', { name: '记一笔' }).first().click();
+  await expect(intro(page)).toHaveCount(0, { timeout: 300 });
   await expect(page.getByRole('dialog').getByRole('heading', { name: '记一笔' })).toBeVisible();
-  await expect(intro(page)).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   // 刷新：同一标签页已播过，不再出现
@@ -71,7 +72,7 @@ test('开场：新标签页打开时播放，期间点「记一笔」直接打�
   await skip.goto('/');
   await expect(intro(skip)).toBeVisible();
   await introSkip(skip).click();
-  await expect(intro(skip)).toHaveCount(0);
+  await expect(intro(skip)).toHaveCount(0, { timeout: 300 });
   await skip.close();
 
   // Esc
@@ -79,8 +80,18 @@ test('开场：新标签页打开时播放，期间点「记一笔」直接打�
   await esc.goto('/');
   await expect(intro(esc)).toBeVisible();
   await esc.keyboard.press('Escape');
-  await expect(intro(esc)).toHaveCount(0);
+  await expect(intro(esc)).toHaveCount(0, { timeout: 300 });
   await esc.close();
+
+  // 播放中正文透明且 inert（点不到、Tab 不进去）；点在正文区域照样结束开场
+  const body = await page.context().newPage();
+  await body.goto('/');
+  await expect(intro(body)).toBeVisible();
+  await expect(body.locator('main > div')).toHaveAttribute('inert', '');
+  await body.mouse.click(300, 700);
+  await expect(intro(body)).toHaveCount(0, { timeout: 300 });
+  await expect(body.locator('main > div')).not.toHaveAttribute('inert');
+  await body.close();
 
   // 手机：卡宽约 280px，完整在屏幕内，无横向滚动
   const phone = await page.context().newPage();
@@ -97,6 +108,11 @@ test('开场：新标签页打开时播放，期间点「记一笔」直接打�
   expect(card.left).toBeGreaterThanOrEqual(0);
   expect(card.left + card.width).toBeLessThanOrEqual(390);
   expect(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // 「跳过」点击区 ≥44px：按钮上下沿外 2px 仍点得到它
+  const sb = (await introSkip(phone).boundingBox())!;
+  const hit = await introSkip(phone).evaluate((el, b) => [b.y - 2, b.y + b.height + 2].every((y) => el.contains(document.elementFromPoint(b.x + b.width / 2, y))), sb);
+  expect(sb.height + 4).toBeGreaterThanOrEqual(44);
+  expect(hit).toBe(true);
   await phone.close();
 });
 

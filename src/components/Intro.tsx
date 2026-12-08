@@ -96,12 +96,12 @@ export function Intro({ reduce }: { reduce: boolean }) {
   return (
     <>
       <div ref={backRef} aria-hidden className="intro-backdrop">
-        <i className="intro-blob" /><i className="intro-blob" /><i className="intro-blob" /><i className="intro-blob" />
+        <i className="intro-blob" /><i className="intro-blob" /><i className="intro-blob" /><i className="intro-blob" /><i className="intro-blob" />
       </div>
       <div ref={layerRef} data-intro aria-hidden className="intro-layer">
         <div ref={cardRef} className="w-[340px] max-md:w-[280px]"><GlassCard size="hero" split /></div>
         {/* 覆盖层对读屏隐藏、不抢焦点，所以按钮不进 Tab 顺序；键盘用 Esc 结束 */}
-        <Button type="button" variant="secondary" tabIndex={-1} className="intro-skip h-11" onClick={() => finishRef.current()}>{t.ui.common.skip}</Button>
+        <Button type="button" variant="secondary" tabIndex={-1} className="intro-skip" onClick={() => finishRef.current()}>{t.ui.common.skip}</Button>
       </div>
     </>
   );
