@@ -685,7 +685,8 @@ test('统计：图表出现时柱子从零线长出；切换月份时排行条�
     const box = (sel: string) => { const b = document.querySelector(sel)!.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, height: b.height }; };
     const bars = [...document.querySelectorAll('[data-month-detail] [data-rank-bar]')].map((el) => getComputedStyle(el).transform);
     const lis = [...document.querySelectorAll('[data-month-detail] [data-rank-row]')].map((el) => getComputedStyle(el.parentElement!).transform);
-    const amounts = [...document.querySelectorAll('[data-month-detail] [data-rank-row]')].map((el) => el.textContent);
+    // 只读屏幕上滚动的那份金额（读屏专用的最终值另放在 sr-only 里）
+    const amounts = [...document.querySelectorAll('[data-month-detail] [data-rank-row] span[aria-hidden="true"]')].map((el) => el.textContent);
     const pos = document.querySelector('[data-bar="2024-11-expense"]') ? box('[data-bar="2024-11-expense"]') : null;
     return { bars, lis, amounts, pos };
   }, [click, ready] as const);
@@ -707,7 +708,7 @@ test('统计：图表出现时柱子从零线长出；切换月份时排行条�
   const mid = await midFlight('button[aria-label^="2024 年 12 月："]', '[data-month-detail] [data-rank-row="' + cat('购物') + '"]');
   expect(mid.bars.some((t) => !identity(t))).toBe(true);
   expect(mid.lis.some((t) => !identity(t))).toBe(true);
-  expect(mid.amounts).not.toEqual(['交通¥500.00', '餐饮¥200.00', '购物¥50.00']);
+  expect(mid.amounts).not.toEqual(['¥500.00', '¥200.00', '¥50.00']);
   await expect(rows).toHaveText([/^交通.*¥500\.00$/, /^餐饮.*¥200\.00$/, /^购物.*¥50\.00$/]);
   // 动效结束：条长按新数据等比（交通占满，餐饮 40%，购物 10%），各行自上而下排列、互不重叠
   await expect.poll(() => page.evaluate(() => {
@@ -718,6 +719,51 @@ test('统计：图表出现时柱子从零线长出；切换月份时排行条�
     return { ratios: ws.map((w) => Math.round((w / ws[0]) * 100)), ordered };
   })).toEqual({ ratios: [100, 40, 10], ordered: true });
 
+  // 切换来源：新数据回来前保留旧图表（不换骨架、不重新挂载），条形从旧长度过渡，不从 0 重新长出
+  const other = (await (await page.request.post('/api/accounts', { data: { name: '换位来源乙', type: 'debit', currency: 'CNY' } })).json()).data.id as string;
+  for (const [amount, category] of [[8000, '正餐'], [2000, '打车']] as const)
+    expect((await page.request.post('/api/transactions', { data: { kind: 'expense', amount, accountId: other, date: '2024-12-20', merchantName: '换位乙店', categoryId: cat(category) } })).ok()).toBe(true);
+  await page.goto('/reports?range=2024&month=2024-12');
+  await expect(rows).toHaveText([/^交通.*¥520\.00$/, /^餐饮.*¥280\.00$/, /^购物.*¥50\.00$/]);
+  await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
+  // 逐帧记下目标元素是不是同一个节点、横向 / 纵向缩放是多少（不存在时记 null）
+  const record = (sel: string) => page.evaluate((sel) => {
+    const w = window as unknown as { rec: ({ same: boolean; sx: number; sy: number } | null)[] };
+    w.rec = [];
+    const first = document.querySelector(sel);
+    const tick = () => {
+      const el = document.querySelector(sel);
+      const t = el && getComputedStyle(el).transform;
+      const m = t && t !== 'none' ? new DOMMatrix(t) : new DOMMatrix();
+      w.rec.push(el ? { same: el === first, sx: m.a, sy: m.d } : null);
+      if (w.rec.length < 120) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, sel);
+  const recorded = async () => {
+    await expect.poll(() => page.evaluate(() => (window as unknown as { rec: unknown[] }).rec.length)).toBe(120);
+    return page.evaluate(() => (window as unknown as { rec: ({ same: boolean; sx: number; sy: number } | null)[] }).rec);
+  };
+  await page.getByRole('button', { name: '来源：全部来源' }).click();
+  const sourceList = page.getByRole('group', { name: '来源' });
+  const taxiBar = `[data-month-detail] [data-rank-bar="${cat('交通')}"]`;
+  await record(taxiBar);
+  await sourceList.getByRole('checkbox', { name: /换位来源乙/ }).click();
+  await expect(rows).toHaveText([/^餐饮.*¥80\.00$/, /^交通.*¥20\.00$/]);
+  const taxi = await recorded();
+  // 交通从占满变成 25%：始终是同一个节点，从约 4 倍缩回 1，中途不出现接近 0 的帧
+  expect(taxi.every((f) => f?.same)).toBe(true);
+  expect(Math.max(...taxi.map((f) => f!.sx))).toBeGreaterThan(1.5);
+  expect(Math.min(...taxi.map((f) => f!.sx))).toBeGreaterThan(0.9);
+  // 11 月在乙来源下没有支出，柱子消失；去掉来源后重新出现，要从 0 长出
+  await expect(page.locator('[data-bar="2024-11-expense"]')).toHaveCount(0);
+  await record('[data-bar="2024-11-expense"]');
+  await sourceList.getByRole('checkbox', { name: /换位来源乙/ }).click();
+  await expect(page.locator('[data-bar="2024-11-expense"]')).toHaveCount(1);
+  const nov = (await recorded()).filter((f) => f != null);
+  expect(Math.min(...nov.map((f) => f.sy))).toBeLessThan(0.5);
+  await page.keyboard.press('Escape');
+
   // 减少动效：切换后立刻就是最终状态
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/reports?range=2024&month=2024-11');
@@ -725,7 +771,7 @@ test('统计：图表出现时柱子从零线长出；切换月份时排行条�
   const still = await midFlight('button[aria-label^="2024 年 12 月："]', '[data-month-detail] [data-rank-row="' + cat('购物') + '"]');
   expect(still.bars.every(identity)).toBe(true);
   expect(still.lis.every(identity)).toBe(true);
-  expect(still.amounts).toEqual(['交通¥500.00', '餐饮¥200.00', '购物¥50.00']);
+  expect(still.amounts).toEqual(['¥520.00', '¥280.00', '¥50.00']);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 });
 

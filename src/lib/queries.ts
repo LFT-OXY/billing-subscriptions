@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { api, ApiError, type Result } from './api';
 import { setAll } from './search-params';
 import { toast } from './toast';
@@ -19,12 +19,13 @@ export const useSubscriptions = (cancelled = false) => useQuery({ queryKey: ['le
 export const useSubscription = (id: string) => useQuery({ queryKey: ['ledger', 'sub', id], queryFn: () => api.get<SubscriptionDetail>(`/api/subscriptions/${id}`), retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 2 });
 export const useDrafts = (filter: string) => useQuery({ queryKey: ['ledger', 'drafts', filter], queryFn: () => api.get<{ items: Draft[]; counts: DraftCounts; summary: DraftSummary; unmapped: { platform: string; raw: string; count: number }[] }>(`/api/drafts?filter=${filter}`) });
 export const useTransactions = (qs: string) => useQuery({ queryKey: ['ledger', 'tx', qs], queryFn: () => api.get<{ items: Tx[]; hasMore: boolean }>(`/api/transactions?${qs}`) });
+// 统计页切换范围、来源、时间段时，新数据回来前继续显示上一份，图表从旧值平滑过渡而不是整块换成骨架；第一次加载仍是骨架
 export const useTrend = (range: string, accountIds: string[] = []) => useQuery({
-  queryKey: ['ledger', 'trend', range, accountIds], queryFn: () => api.get<Trend>(`/api/stats/trend?${setAll(new URLSearchParams({ range }), 'accountId', accountIds)}`),
+  queryKey: ['ledger', 'trend', range, accountIds], placeholderData: keepPreviousData, queryFn: () => api.get<Trend>(`/api/stats/trend?${setAll(new URLSearchParams({ range }), 'accountId', accountIds)}`),
 });
 export const useSubscriptionCosts = () => useQuery({ queryKey: ['ledger', 'sub-costs'], queryFn: () => api.get<SubscriptionCosts>('/api/stats/subscriptions') });
 export const useCategoryShare = (from: string, to: string, kind: 'expense' | 'income', accountIds: string[] = [], enabled = true) => useQuery({
-  queryKey: ['ledger', 'share', from, to, kind, accountIds], enabled, queryFn: () => api.get<CategoryShare>(`/api/stats/categories?${setAll(new URLSearchParams({ from, to, kind }), 'accountId', accountIds)}`),
+  queryKey: ['ledger', 'share', from, to, kind, accountIds], enabled, placeholderData: keepPreviousData, queryFn: () => api.get<CategoryShare>(`/api/stats/categories?${setAll(new URLSearchParams({ from, to, kind }), 'accountId', accountIds)}`),
 });
 export const useBatches = () => useQuery({ queryKey: ['ledger', 'batches'], queryFn: () => api.get<{ items: Batch[] }>('/api/imports') });
 export const useReminders = () => useQuery({ queryKey: ['ledger', 'reminders'], queryFn: () => api.get<{ items: Reminder[]; unread: number }>('/api/reminders'), refetchInterval: 5 * 60_000 });

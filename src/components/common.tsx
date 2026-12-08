@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { AlertTriangle, Ban, Bell, Calendar, CheckCircle2, Clock, Info, Play, SkipForward, type LucideIcon } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
@@ -80,9 +80,19 @@ export function SubIcon({ name, icon, size = 36, className, layoutId }: { name: 
   );
 }
 
-/** rolling：值变化时从旧值滚到新值；'appear' 另外在首次出现时从 0 滚到目标值（统计图表的金额） */
+/**
+ * rolling：值变化时从旧值滚到新值；'appear' 另外在首次进入视口时从 0 滚到目标值（统计图表的金额）。
+ * 'appear' 时滚动的数字对读屏隐藏，旁边放一份读屏专用的最终值，屏幕外还没滚的金额也不会读成 0。
+ */
 export function Money({ value, currency = 'CNY', sign, rolling, className, ...rest }: { value: number; currency?: Currency; sign?: boolean; rolling?: boolean | 'appear'; className?: string } & Omit<React.ComponentProps<'span'>, 'children'>) {
-  const shown = useRolling(value, rolling === 'appear');
+  const ref = useRef<HTMLSpanElement>(null);
+  const shown = useRolling(value, rolling === 'appear' ? ref : undefined);
+  if (rolling === 'appear') return (
+    <span className={cn('num', className)} {...rest}>
+      <span ref={ref} aria-hidden>{formatMoney(shown, currency, { sign })}</span>
+      <span className="sr-only">{formatMoney(value, currency, { sign })}</span>
+    </span>
+  );
   return <span className={cn('num', className)} {...rest}>{formatMoney(rolling ? shown : value, currency, { sign })}</span>;
 }
 

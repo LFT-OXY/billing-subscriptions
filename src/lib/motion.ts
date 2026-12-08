@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { animate, useReducedMotion } from 'motion/react';
 
 export const EASE_OUT = [0.2, 0.8, 0.2, 1] as const;
@@ -19,10 +19,10 @@ function onceInView(el: Element, cb: () => void) {
 
 /**
  * 数字滚动：只在值真的变化时从旧值滚到新值。默认首次出现不从 0 数起；
- * fromZero 时首次出现从 0 滚到目标值（统计图表的金额）。换成 0 发生在首帧前的 layout effect 里，服务端渲染仍是目标值。
- * 不等进入视口：屏幕外的金额也要很快变成真实值，读屏和按文字查找的地方不会读到 0。
+ * 传入 appear（数字所在元素）时，首帧前先换成 0，首次进入视口再从 0 滚到目标值（统计图表的金额）；服务端渲染仍是目标值。
+ * 屏幕外的数字会一直是 0，读屏要的最终值由调用方另放（见 Money 的 'appear'）。
  */
-export function useRolling(value: number, fromZero = false) {
+export function useRolling(value: number, appear?: RefObject<Element | null>) {
   const reduce = useReducedMotion();
   const [shown, setShown] = useState(value);
   const prev = useRef(value);
@@ -31,17 +31,29 @@ export function useRolling(value: number, fromZero = false) {
     run.current?.stop();
     run.current = animate(from, to, { duration: 0.5, ease: EASE_OUT, onUpdate: (v) => setShown(Math.round(v)) });
   };
+  // 等待进入视口期间为 true：这时值变了只记下，进入视口后直接滚到最新值
+  const waiting = useRef(false);
   useLayoutEffect(() => {
-    if (!fromZero || !prev.current || reduced()) return;
+    const el = appear?.current;
+    if (!el || !prev.current || reduced()) return;
+    waiting.current = true;
     setShown(0);
-    roll(0, prev.current);
-    return () => run.current?.stop();
+    const stop = onceInView(el, () => {
+      waiting.current = false;
+      roll(0, prev.current);
+    });
+    return () => {
+      stop();
+      run.current?.stop();
+      waiting.current = false;
+    };
     // 只在挂载时从 0 滚一次，之后的变化由下面的 effect 处理
   }, []);
   useEffect(() => {
     if (prev.current === value) return;
     const from = prev.current;
     prev.current = value;
+    if (waiting.current) return;
     if (reduce || document.documentElement.classList.contains('rm')) {
       run.current?.stop();
       setShown(value);
@@ -74,7 +86,11 @@ export function useGrow<T extends HTMLElement | SVGElement>(axis: 'x' | 'y', len
   const prev = useRef<number | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    // 长度为 0 时元素不渲染（例如柱子），记成「没出现过」，之后再出现时从 0 长出而不是从消失前的长度过渡
+    if (!el) {
+      prev.current = null;
+      return;
+    }
     const now = axis === 'x' && el instanceof HTMLElement ? el.offsetWidth : len;
     const from = growFrom(prev.current, now);
     prev.current = now;

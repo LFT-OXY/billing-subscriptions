@@ -158,7 +158,7 @@ function Stat({ label, value, hint }: { label: string; value: number | null; hin
   return (
     <div>
       <dt className="text-[14px] text-text-2">{label}</dt>
-      <dd>{value == null ? <span className="block text-[clamp(22px,2vw,28px)] leading-tight font-bold">—</span> : <Money value={value} rolling="appear" className="block text-[clamp(22px,2vw,28px)] leading-tight font-bold" />}</dd>
+      <dd>{value == null ? <span className="block text-[clamp(22px,2vw,28px)] leading-tight font-bold">—</span> : <Money value={value} className="block text-[clamp(22px,2vw,28px)] leading-tight font-bold" />}</dd>
       {hint && <dd className="text-[13px] text-text-2">{hint}</dd>}
     </div>
   );
@@ -380,7 +380,7 @@ function ShareBody({ d, sources }: { d: CategoryShare; sources: string[] }) {
   return (
     <>
       <p className="num mb-3 text-[14px] text-text-2">{sh.total} <Money value={d.total} rolling="appear" className="font-semibold text-text" /> · {sh.count(items.length)}</p>
-      <RankBars key={`${d.kind}-${d.from}-${d.to}`} items={items} total={d.total} />
+      <RankBars items={items} total={d.total} />
       {d.fxFallback && <p className="mt-2 flex items-center gap-1.5 text-[13px] text-warn-text"><Info className="size-3.5 shrink-0" aria-hidden />{sh.fxFallback}</p>}
     </>
   );
