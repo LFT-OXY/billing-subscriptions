@@ -38,7 +38,7 @@ const EASE = 'cubic-bezier(.2,.8,.2,1)';
  * 来源迷你玻璃卡（design-system.md「页面反馈动效 → 记一笔保存」，数值取自原型 app.js）：
  * 换来源时名称淡出 120ms 再上浮淡入 240ms；swipe() 刷卡 300ms（向右滑过并回位，带一道高光），减少动效时只做 160ms 透明度变化。
  */
-function useSourceCard(name: string) {
+function useSourceCard(name: string | undefined) {
   const ref = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState(name);
   const nameOut = useRef<Animation | null>(null);
@@ -50,7 +50,10 @@ function useSourceCard(name: string) {
     if (!el || !shown || reduced()) return setShown(name);
     const a = el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' });
     nameOut.current = a;
-    a.finished.then(() => setShown(name), () => {});
+    a.finished.then(() => setShown(name), (e: unknown) => {
+      // 来源连换或对话框关闭时淡出被取消，finished 以 AbortError 拒绝，属预期；其他异常照常抛出
+      if (!(e instanceof DOMException && e.name === 'AbortError')) throw e;
+    });
     return () => a.cancel();
   }, [name, shown]);
   // 新名字渲染出来、绘制之前：撤掉停在透明的淡出，接着上浮淡入
@@ -69,9 +72,11 @@ function useSourceCard(name: string) {
       swipeAnims.current = [card.animate([{ opacity: 0.6 }, { opacity: 1 }], { duration: 160 })];
       return;
     }
+    // 桌面卡宽 248 时滑 72px（原型值），手机小卡按比例缩短，避免整张滑出卡片区
+    const dx = Math.round(Math.min(72, card.offsetWidth * 0.29));
     swipeAnims.current = [card.animate([
       { transform: 'none' },
-      { transform: 'translateX(72px) rotate(1.5deg)', offset: 0.42 },
+      { transform: `translateX(${dx}px) rotate(1.5deg)`, offset: 0.42 },
       { transform: 'none' },
     ], { duration: 300, easing: EASE })];
     const sweep = card.querySelector('.lg-sweep');
@@ -110,7 +115,8 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
   }, [me.data?.today, date]);
   const acc = accs.find((a) => a.id === accountId);
   const cur = acc?.currency ?? 'CNY';
-  const card = useSourceCard(acc?.name ?? '');
+  // 还没有来源时 name 为 undefined，卡面回退到 GlassCard 的默认名称
+  const card = useSourceCard(acc?.name);
   const catOptions = (cats.data?.items ?? []).filter((c) => c.kind === (kind === 'income' ? 'income' : 'expense'));
 
   const save = useLedgerAction(
@@ -155,16 +161,19 @@ function QuickAddForm({ onDone }: { onDone: () => void }) {
             aria-invalid={!!err('amount')} className="num h-14 text-[26px] font-semibold" style={{ paddingLeft: `${28 + CURRENCIES[cur].symbol.length * 13}px` }} />
         </div>
       </Field>
-      <div className="lg-stage py-4">
-        <div ref={card.ref} data-source-card className="w-[248px] max-md:w-[240px]"><GlassCard size="mini" name={card.shown} caption={kind === 'income' ? q.inAccount : q.payAccount} /></div>
-      </div>
-      <div className="grid items-start gap-4 sm:grid-cols-2">
-        <Field label={kind === 'income' ? q.inAccount : q.payAccount} required error={err('accountId')} htmlFor="qa-acc">
-          <Select id="qa-acc" value={accountId} onValueChange={setAccountId} invalid={!!err('accountId')} items={accItems} />
-        </Field>
-        <Field label={q.merchant} htmlFor="qa-m">
-          <Input id="qa-m" placeholder={q.merchantPh} value={merchant} onChange={(e) => setMerchant(e.target.value)} />
-        </Field>
+      {/* 手机：卡片缩小放在来源与商户左边，卡片区约 100px 高，「保存」「取消」留在首屏；桌面卡片区整行在上 */}
+      <div className="grid gap-4 max-md:grid-cols-[156px_1fr] max-md:items-start max-md:gap-3">
+        <div className="lg-stage lg-halo py-4 max-md:h-[100px] max-md:py-0">
+          <div ref={card.ref} data-source-card className="w-[248px] max-md:w-[136px]"><GlassCard size="mini" name={card.shown} caption={kind === 'income' ? q.inAccount : q.payAccount} /></div>
+        </div>
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          <Field label={kind === 'income' ? q.inAccount : q.payAccount} required error={err('accountId')} htmlFor="qa-acc">
+            <Select id="qa-acc" value={accountId} onValueChange={setAccountId} invalid={!!err('accountId')} items={accItems} />
+          </Field>
+          <Field label={q.merchant} htmlFor="qa-m">
+            <Input id="qa-m" placeholder={q.merchantPh} value={merchant} onChange={(e) => setMerchant(e.target.value)} />
+          </Field>
+        </div>
       </div>
       <Field label={q.category} error={err('categoryId')} htmlFor="qa-cat">
         <Select id="qa-cat" value={categoryId} onValueChange={(v) => { setCategoryId(v); setErrors(({ categoryId: _, ...rest }) => rest); }} invalid={!!err('categoryId')}

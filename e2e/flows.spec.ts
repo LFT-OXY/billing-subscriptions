@@ -2040,10 +2040,12 @@ test('记一笔：来源处的迷你玻璃卡写着当前来源名称，换来�
   await expect(page.getByText('已记一笔支出：刷卡测试便利店 ¥18.00')).toBeVisible();
   await expect(dialog).toHaveCount(0);
 
-  // 手机：迷你卡完整在对话框内，无横向滚动
+  // 手机：迷你卡完整在对话框内，无横向滚动；默认状态下「保存」「取消」不用滚动就在首屏
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('nav[aria-label="主导航"]').last().getByRole('button', { name: '记一笔' }).click();
   await expect(card).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '保存' })).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('button', { name: '取消' })).toBeInViewport({ ratio: 1 });
   const cb = (await card.boundingBox())!;
   expect(cb.x).toBeGreaterThanOrEqual(0);
   expect(cb.x + cb.width).toBeLessThanOrEqual(390);
