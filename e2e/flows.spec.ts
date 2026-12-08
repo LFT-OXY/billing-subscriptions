@@ -17,6 +17,9 @@ async function pick(trigger: Locator, name: string) {
   await trigger.page().getByRole('option', { name, exact: true }).click();
 }
 
+// 元素及其子孙上由脚本发起、还在播的动画（翻面、弹性落下这类）；不算 CSS 过渡，减少动效时它们缩成 1ms
+const scriptedAnimations = (el: Element) => el.getAnimations({ subtree: true }).filter((a) => !(a instanceof CSSTransition) && !(a instanceof CSSAnimation)).length;
+
 async function login(page: Page) {
   await page.goto('/login');
   await page.getByLabel('用户名').fill(ADMIN.username);
@@ -384,11 +387,32 @@ test('订阅提醒清单：打开自动记账的到期自动记一笔；关掉�
   // 跳过下一期，再撤销（按钮的可访问名称带日期）
   const nextBtn = page.getByRole('button', { name: /^跳过 .+ 这一期$/ }).last();
   const nextDate = (await nextBtn.getAttribute('aria-label'))!.replace(/^跳过 | 这一期$/g, '');
-  await nextBtn.click();
   const skippedRow = periods.filter({ hasText: nextDate });
-  await expect(skippedRow.getByText('已跳过', { exact: true })).toBeVisible();
+  // 印章：灰色圆章写着「已跳过」，读屏能读到这几个字
+  const stamp = skippedRow.locator('[data-stamp]');
+  // 跳过失败：不盖章，状态和按钮保持原样，提示错误
+  await page.route('**/api/periods/*/skip', (route) => route.fulfill({ status: 409, json: { ok: false, message: '这一期刚被改过，请刷新后再试' } }));
+  await nextBtn.click();
+  await expect(page.getByText('这一期刚被改过，请刷新后再试')).toBeVisible();
+  await expect(stamp).toHaveCount(0);
+  await expect(page.getByRole('button', { name: `跳过 ${nextDate} 这一期` })).toBeVisible();
+  await page.unroute('**/api/periods/*/skip');
+  await nextBtn.click();
+  await expect(stamp).toHaveText('已跳过');
+  await expect(stamp).toBeVisible();
+  await expect(skippedRow.getByRole('button', { name: `撤销跳过 ${nextDate} 这一期` })).toBeVisible();
   await page.getByRole('button', { name: `撤销跳过 ${nextDate} 这一期` }).click();
   await expect(page.getByRole('button', { name: `跳过 ${nextDate} 这一期` })).toBeVisible();
+  await expect(stamp).toHaveCount(0);
+  // 减少动效：直接换成印章，不翻面、不弹落（状态处没有在播的动画）
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: `跳过 ${nextDate} 这一期` }).click();
+  await expect(stamp).toBeVisible();
+  expect(await skippedRow.evaluate(scriptedAnimations)).toBe(0);
+  await page.getByRole('button', { name: `撤销跳过 ${nextDate} 这一期` }).click();
+  await expect(stamp).toHaveCount(0);
+  expect(await skippedRow.evaluate(scriptedAnimations)).toBe(0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expect(page.getByText(/可能漏扣|宽限期|已对上|手动关联/)).toHaveCount(0);
 
   await page.goto('/transactions');
@@ -812,6 +836,8 @@ test('统计：图表出现时柱子从零线长出；切换月份时排行条�
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/reports?range=2024&month=2024-11');
   await expect(rows).toHaveText([/^餐饮.*¥300\.00$/, /^交通.*¥100\.00$/]);
+  // 月度明细和月度柱是两份数据，先等柱子出来再在页面里点
+  await expect(page.locator('button[aria-label^="2024 年 12 月："]')).toBeVisible();
   const still = await midFlight('button[aria-label^="2024 年 12 月："]', '[data-month-detail] [data-rank-row="' + cat('购物') + '"]');
   expect(still.bars.every(identity)).toBe(true);
   expect(still.lis.every(identity)).toBe(true);

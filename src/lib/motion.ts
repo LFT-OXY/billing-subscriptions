@@ -3,11 +3,14 @@ import { animate, useReducedMotion } from 'motion/react';
 
 export const EASE_OUT = [0.2, 0.8, 0.2, 1] as const;
 export const EASE_OUT_CSS = `cubic-bezier(${EASE_OUT.join(',')})`;
+/** 翻面前半程（转到侧面）用的加速曲线，与弹性落下（同 --ease-spring），给 Web Animations 用 */
+export const EASE_IN_CSS = 'cubic-bezier(.4,0,1,1)';
+export const EASE_SPRING_CSS = 'cubic-bezier(.34,1.4,.64,1)';
 /** 系统「减少动态效果」或应用内开关（html.rm）是否打开 */
 export const reduced = () => document.documentElement.classList.contains('rm') || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** 首次进入视口时回调一次；返回停止观察的函数 */
-function onceInView(el: Element, cb: () => void) {
+export function onceInView(el: Element, cb: () => void) {
   const io = new IntersectionObserver((es) => {
     if (!es.some((e) => e.isIntersecting)) return;
     io.disconnect();

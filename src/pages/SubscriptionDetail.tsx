@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Link, useParams } from 'react-router';
 import { Ban, ChevronLeft, Pause, Pencil, Play, SkipForward, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -8,7 +8,9 @@ import { SubscriptionFormDialog } from '@/pages/SubscriptionForm';
 import { api, ApiError, type Result } from '@/lib/api';
 import { formatMoney, t } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
+import { EASE_IN_CSS, EASE_OUT_CSS, EASE_SPRING_CSS, onceInView, reduced } from '@/lib/motion';
 import { useLedgerAction, useSubscription } from '@/lib/queries';
+import type { PeriodView } from '@/lib/types';
 
 const d = t.ui.subDetail;
 export function SubscriptionDetail() {
@@ -21,6 +23,9 @@ export function SubscriptionDetail() {
   const cancelAct = useLedgerAction((x: { url: string; body?: unknown }) => api.post<Result<{ version: number }>>(x.url, x.body ?? {}), { silent: true });
   const setStatus = (status: string, version: number, then?: (r: Result<{ version: number }>) => void) =>
     (status === 'cancelled' ? cancelAct : act).mutate({ url: `/api/subscriptions/${id}/status`, body: { status, version } }, { onSuccess: (r) => then?.(r as Result<{ version: number }>) });
+
+  const listRef = useRef<HTMLUListElement>(null);
+  usePeriodsEnter(listRef, !!q.data);
 
   const back = <Link to="/subscriptions" className="mb-3 inline-flex items-center gap-1 text-[17px] text-accent-text"><ChevronLeft className="size-5" aria-hidden />{d.back}</Link>;
   if (q.isError) {
@@ -59,19 +64,20 @@ export function SubscriptionDetail() {
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <Card>
           <CardTitle extra={d.periodsCount(x.periods.length)}>{d.periods}</CardTitle>
-          <ul>
+          <ul ref={listRef}>
             {x.periods.map((p) => (
               // 手机上日期、金额与标签、操作并排成一行（金额在上、标签在下）；桌面四列
               <li key={p.id} className="grid grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-x-3 border-t border-sep py-3 first:border-t-0 sm:grid-cols-[96px_150px_1fr_auto]">
                 <div><p className="num text-[16px] font-semibold">{md(p.due)}</p><p className="num text-[13px] text-text-2">{t.date.year(p.due.slice(0, 4))}</p></div>
                 <div className="grid min-w-0 justify-items-start gap-1 sm:contents">
                   <p className="num truncate text-[16px] font-medium">{d.expected(formatMoney(p.expected, p.currency))}</p>
-                  <div><PeriodTag v={p} /></div>
+                  <PeriodStatus p={p} />
                 </div>
                 <div className="flex justify-end">
-                  {/* 已过扣费日的期跳过只是补个标记，用文字按钮，和未来的期区分 */}
-                  {p.state === 'scheduled' && <Button size="sm" variant={p.status === 'expired' ? 'ghost' : 'secondary'} aria-label={d.skipAria(md(p.due))} onClick={() => act.mutate({ url: `/api/periods/${p.id}/skip` })}><SkipForward aria-hidden />{d.skip}</Button>}
-                  {p.state === 'skipped' && <Button size="sm" variant="secondary" aria-label={d.unskipAria(md(p.due))} onClick={() => act.mutate({ url: `/api/periods/${p.id}/unskip` })}><Undo2 aria-hidden />{d.unskip}</Button>}
+                  {/* 跳过与撤销共用一个按钮位置：请求成功后焦点留在原处。已过扣费日的期跳过只是补个标记，用文字按钮，和未来的期区分 */}
+                  {(p.state === 'scheduled' || p.state === 'skipped') && (p.state === 'scheduled'
+                    ? <Button size="sm" variant={p.status === 'expired' ? 'ghost' : 'secondary'} aria-label={d.skipAria(md(p.due))} onClick={() => act.mutate({ url: `/api/periods/${p.id}/skip` })}><SkipForward aria-hidden />{d.skip}</Button>
+                    : <Button size="sm" variant="secondary" aria-label={d.unskipAria(md(p.due))} onClick={() => act.mutate({ url: `/api/periods/${p.id}/unskip` })}><Undo2 aria-hidden />{d.unskip}</Button>)}
                 </div>
               </li>
             ))}
@@ -94,6 +100,100 @@ export function SubscriptionDetail() {
       <SubscriptionFormDialog open={edit} onOpenChange={setEdit} edit={x} />
       <ConfirmDialog open={confirmCancel} onOpenChange={setConfirmCancel} title={d.cancelTitle} body={d.cancelBody} confirmLabel={d.cancel}
         onConfirm={() => setStatus('cancelled', x.version, (r) => { setConfirmCancel(false); toast(`${x.name}：${t.result.statusSet.cancelled}`, 'success', { label: d.resume, run: () => setStatus('active', r.data!.version) }); })} />
+    </div>
+  );
+}
+
+/** 期次列表首次进入视口时各行按 90ms 依次淡入点亮；「今天扣费」那期的蓝圈随后向外脉冲两次。减少动效时直接显示 */
+function usePeriodsEnter(listRef: RefObject<HTMLUListElement | null>, ready: boolean) {
+  useLayoutEffect(() => {
+    const ul = listRef.current;
+    if (!ul || reduced()) return;
+    const rows = [...ul.children] as HTMLElement[];
+    // 进入视口前先压暗，避免第一帧亮着再闪暗
+    for (const r of rows) r.style.opacity = '0.25';
+    let started = false;
+    const stop = onceInView(ul, () => {
+      started = true;
+      rows.forEach((r, i) => {
+        r.style.opacity = '';
+        r.animate([{ opacity: 0.25, transform: 'translateY(6px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 400, delay: i * 90, easing: EASE_OUT_CSS, fill: 'backwards' });
+      });
+      for (const ring of ul.querySelectorAll<HTMLElement>('[data-pulse]')) {
+        const i = rows.findIndex((r) => r.contains(ring));
+        ring.animate([{ opacity: 0.9, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(1.35)' }], { duration: 900, delay: i * 90 + 280, easing: EASE_OUT_CSS, iterations: 2 });
+      }
+    });
+    return () => {
+      stop();
+      if (!started) for (const r of rows) r.style.opacity = '';
+    };
+  }, [listRef, ready]);
+}
+
+const FLIP = (deg: number) => `perspective(700px) rotateY(${deg}deg)`;
+
+/**
+ * 一期的状态处：已跳过的期是灰色圆形印章，其余是状态标签（今天扣费的外加一圈蓝色描边）。
+ * 跳过 / 撤销请求成功、数据刷新后状态才变，这时翻面：旧的一面先转到侧面（160ms），换成新的一面再转回（300ms），
+ * 跳过时印章带旋转弹性落下（460ms，延迟 160ms）。请求失败时状态不变，不播放；减少动效时直接切换。
+ */
+function PeriodStatus({ p }: { p: PeriodView }) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const stampRef = useRef<HTMLSpanElement>(null);
+  const last = useRef(p);
+  // 翻面前半程期间仍显示旧的一面
+  const [outgoing, setOutgoing] = useState<PeriodView | null>(null);
+  // 前半程结束、等新的一面渲染后接着转回的方向（1 跳过、-1 撤销）
+  const pending = useRef<{ dir: 1 | -1; half: Animation } | null>(null);
+
+  useLayoutEffect(() => {
+    const old = last.current;
+    last.current = p;
+    const el = boxRef.current;
+    const flips = (old.state === 'scheduled' && p.state === 'skipped') || (old.state === 'skipped' && p.state === 'scheduled');
+    if (!flips || !el) return;
+    // 上一次翻面还没播完又切换时，先停掉它再按新状态处理
+    for (const a of el.getAnimations({ subtree: true })) a.cancel();
+    if (reduced()) return;
+    const dir = p.state === 'skipped' ? 1 : -1;
+    setOutgoing(old);
+    const half = el.animate([{ transform: FLIP(0) }, { transform: FLIP(90 * dir) }], { duration: 160, easing: EASE_IN_CSS, fill: 'forwards' });
+    half.onfinish = () => {
+      pending.current = { dir, half };
+      setOutgoing(null);
+    };
+    return () => {
+      half.onfinish = null;
+      half.cancel();
+      pending.current = null;
+      setOutgoing(null);
+    };
+  }, [p]);
+
+  useLayoutEffect(() => {
+    const next = pending.current;
+    const el = boxRef.current;
+    if (outgoing || !next || !el) return;
+    pending.current = null;
+    el.animate([{ transform: FLIP(-90 * next.dir) }, { transform: FLIP(0) }], { duration: 300, easing: EASE_OUT_CSS });
+    next.half.cancel();
+    stampRef.current?.animate([{ opacity: 0, transform: 'scale(1.9) rotate(-22deg)' }, { opacity: 1, transform: 'none' }], { duration: 460, delay: 160, easing: EASE_SPRING_CSS, fill: 'backwards' });
+  }, [outgoing]);
+
+  const v = outgoing ?? p;
+  return (
+    <div ref={boxRef} className="justify-self-start">
+      {v.state === 'skipped' ? (
+        // 印章：灰色双圈圆章写着「已跳过」，不用红色；旋转用独立的 rotate 属性，落下动效只改 transform
+        <span ref={stampRef} data-stamp className="relative my-0.5 grid size-[60px] -rotate-12 place-items-center rounded-full border-2 border-current text-[13px] font-bold tracking-[.04em] text-text-2 before:absolute before:inset-[3px] before:rounded-full before:border before:border-current">{v.label}</span>
+      ) : v.status === 'due' ? (
+        <span className="relative inline-flex">
+          <PeriodTag v={v} />
+          <span aria-hidden className="pointer-events-none absolute -inset-[3px] rounded-full border-2 border-accent-c" />
+          <span aria-hidden data-pulse className="pointer-events-none absolute -inset-[3px] rounded-full border-2 border-accent-c opacity-0" />
+        </span>
+      ) : <PeriodTag v={v} />}
     </div>
   );
 }
