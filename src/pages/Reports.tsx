@@ -14,7 +14,7 @@ import { getAll, setAll } from '@/lib/search-params';
 import { useAccounts, useCategoryShare, useSubscriptionCosts, useTrend } from '@/lib/queries';
 import type { CategoryShare, SubscriptionCost, SubscriptionCosts, Trend } from '@/lib/types';
 import { barPath, TIP_W, tickLabel, tipLeft, trendScale } from '@/lib/trend-scale';
-import { useGrow } from '@/lib/motion';
+import { BAR_STAGGER_MS, useGrow } from '@/lib/motion';
 import { addMonths, monthEnd } from '@shared/dates.ts';
 
 const r = t.ui.reports;
@@ -212,8 +212,8 @@ function TrendChart({ months, asOf, selected, onSelect }: { months: Month[]; asO
                 <g key={m.month}>
                   <g opacity={isSel || hover === i ? 1 : 0.55} className="transition-opacity duration-150">
                     {isSel && <rect x={pad.l + slot * i + 2} y={pad.t} width={slot - 4} height={ih} rx={10} fill="var(--fill)" />}
-                    <Bar id={`${m.month}-expense`} delay={i * 50} x={cx - bw - 1} base={y(0)} end={y(m.expense)} w={bw} fill="var(--chart-expense)" />
-                    <Bar id={`${m.month}-income`} delay={i * 50} x={cx + 1} base={y(0)} end={y(m.income)} w={bw} fill="var(--chart-income)" />
+                    <Bar id={`${m.month}-expense`} delay={i * BAR_STAGGER_MS} x={cx - bw - 1} base={y(0)} end={y(m.expense)} w={bw} fill="var(--chart-expense)" />
+                    <Bar id={`${m.month}-income`} delay={i * BAR_STAGGER_MS} x={cx + 1} base={y(0)} end={y(m.income)} w={bw} fill="var(--chart-income)" />
                   </g>
                   {/* 月份文字不随柱子降透明度，否则对比度不足 4.5:1 */}
                   <text x={cx} y={h - 8} textAnchor="middle" className={cn('num text-[12px]', isSel ? 'fill-text font-semibold' : 'fill-text-2')}>

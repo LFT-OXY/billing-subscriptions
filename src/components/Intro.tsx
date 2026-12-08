@@ -3,13 +3,12 @@ import { Button } from '@/components/ui/button';
 import { GlassCard } from '@/components/GlassCard';
 import { t } from '@/lib/i18n';
 import { setIntroPhase } from '@/lib/intro';
+import { DUR_L, DUR_M, DUR_S, EASE_IN_CSS, EASE_INTRO_FLY_CSS, EASE_OUT_CSS, EASE_SPRING_CSS, EASE_SWEEP_CSS, RM_FADE_MS } from '@/lib/motion';
 
-// 时间线取自 design-system.md「液态玻璃卡 → 开场」（原型 app.js）
-const EASE = 'cubic-bezier(.2,.8,.2,1)';
-const SPRING = 'cubic-bezier(.34,1.4,.64,1)';
-const EASE_IN = 'cubic-bezier(.4,0,1,1)';
-const FLY = 'cubic-bezier(.55,0,.2,1)';
-const RISE_AT = 140, SWEEP_AT = 740, CHARS_AT = 880, CHAR_STEP = 70, FLY_DUR = 560, RM_DUR = 200;
+// 时间线（毫秒）取自 design-system.md「液态玻璃卡 → 开场」，规范未写的起点与收尾取自原型 app.js
+const BACK_IN_MS = 480, RISE_AT = 140, RISE_MS = 760, SWEEP_AT = 740, SWEEP_MS = 680;
+const CHARS_AT = 880, CHAR_STEP = 70, CHAR_MS = 420, CAPTION_AFTER = 80, HOLD_MS = 600;
+const FLY_DUR = 560, FRONT_OUT_MS = 220, CARD_OUT_AFTER = 420, TARGET_IN_AFTER = 440, FINISH_AFTER = 700;
 
 /**
  * 开场覆盖层：光斑淡入 → 玻璃卡带 3D 角度弹性升起 → 高光扫过 → 名称逐字浮现 →
@@ -43,8 +42,8 @@ export function Intro({ reduce }: { reduce: boolean }) {
 
     if (reduce) {
       setIntroPhase('land');
-      for (const el of [back, layer]) A(el, [{ opacity: 1 }, { opacity: 0 }], { duration: RM_DUR, fill: 'forwards' });
-      timers.push(window.setTimeout(finish, RM_DUR));
+      for (const el of [back, layer]) A(el, [{ opacity: 1 }, { opacity: 0 }], { duration: RM_FADE_MS, fill: 'forwards' });
+      timers.push(window.setTimeout(finish, RM_FADE_MS));
     } else {
       const sweep = wrap.querySelector('.lg-sweep');
       const front = wrap.querySelector('.lg-front');
@@ -52,11 +51,11 @@ export function Intro({ reduce }: { reduce: boolean }) {
       const chars = [...wrap.querySelectorAll('.lg-char')];
       // 在动画开始前量好静止位置，飞行终点直接算出
       const c = wrap.getBoundingClientRect();
-      const flyAt = CHARS_AT + chars.length * CHAR_STEP + 600;
+      const flyAt = CHARS_AT + chars.length * CHAR_STEP + HOLD_MS;
       // ① 光斑淡入
-      A(back, [{ opacity: 0 }, { opacity: 1 }], { duration: 480, easing: EASE, fill: 'backwards' });
+      A(back, [{ opacity: 0 }, { opacity: 1 }], { duration: BACK_IN_MS, easing: EASE_OUT_CSS, fill: 'backwards' });
       // ② 卡片带 3D 角度弹性升起
-      A(wrap, [{ transform: 'translateY(380px) rotateX(38deg) rotateZ(-6deg) scale(.9)' }, { transform: 'none' }], { duration: 760, delay: RISE_AT, easing: SPRING, fill: 'backwards' });
+      A(wrap, [{ transform: 'translateY(380px) rotateX(38deg) rotateZ(-6deg) scale(.9)' }, { transform: 'none' }], { duration: RISE_MS, delay: RISE_AT, easing: EASE_SPRING_CSS, fill: 'backwards' });
       // ③ 高光扫过
       if (sweep) {
         A(sweep, [
@@ -64,26 +63,26 @@ export function Intro({ reduce }: { reduce: boolean }) {
           { opacity: 1, offset: 0.2 },
           { opacity: 1, offset: 0.7 },
           { transform: 'translateX(330%) skewX(-18deg)', opacity: 0 },
-        ], { duration: 680, delay: SWEEP_AT, easing: 'cubic-bezier(.4,0,.2,1)' });
+        ], { duration: SWEEP_MS, delay: SWEEP_AT, easing: EASE_SWEEP_CSS });
       }
       // ④ 名称逐字浮现（只动 transform / opacity，不用原型里的 blur 滤镜）
-      chars.forEach((ch, i) => A(ch, [{ opacity: 0, transform: 'translateY(.35em)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: CHARS_AT + i * CHAR_STEP, easing: EASE, fill: 'backwards' }));
-      if (caption) A(caption, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: CHARS_AT + chars.length * CHAR_STEP + 80, easing: EASE, fill: 'backwards' });
+      chars.forEach((ch, i) => A(ch, [{ opacity: 0, transform: 'translateY(.35em)' }, { opacity: 1, transform: 'none' }], { duration: CHAR_MS, delay: CHARS_AT + i * CHAR_STEP, easing: EASE_OUT_CSS, fill: 'backwards' }));
+      if (caption) A(caption, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: DUR_L, delay: CHARS_AT + chars.length * CHAR_STEP + CAPTION_AFTER, easing: EASE_OUT_CSS, fill: 'backwards' });
       // ⑤ 桌面飞进品牌位，手机缩小淡出；光斑退场，页面内容升起
       if (target) {
         const b = target.getBoundingClientRect();
         const dx = b.left + b.width / 2 - (c.left + c.width / 2);
         const dy = b.top + b.height / 2 - (c.top + c.height / 2);
-        A(wrap, [{ transform: 'none' }, { transform: `translate(${dx}px, ${dy}px) scale(${b.width / c.width})` }], { duration: FLY_DUR, delay: flyAt, easing: FLY, fill: 'forwards' });
-        if (front) A(front, [{ opacity: 1 }, { opacity: 0 }], { duration: 220, delay: flyAt, easing: EASE_IN, fill: 'forwards' });
-        A(wrap, [{ opacity: 1 }, { opacity: 0 }], { duration: 160, delay: flyAt + 420, fill: 'forwards' });
-        A(target, [{ opacity: 0, transform: 'scale(.7)' }, { opacity: 1, transform: 'none' }], { duration: 240, delay: flyAt + 440, easing: SPRING, fill: 'both' });
+        A(wrap, [{ transform: 'none' }, { transform: `translate(${dx}px, ${dy}px) scale(${b.width / c.width})` }], { duration: FLY_DUR, delay: flyAt, easing: EASE_INTRO_FLY_CSS, fill: 'forwards' });
+        if (front) A(front, [{ opacity: 1 }, { opacity: 0 }], { duration: FRONT_OUT_MS, delay: flyAt, easing: EASE_IN_CSS, fill: 'forwards' });
+        A(wrap, [{ opacity: 1 }, { opacity: 0 }], { duration: DUR_S, delay: flyAt + CARD_OUT_AFTER, fill: 'forwards' });
+        A(target, [{ opacity: 0, transform: 'scale(.7)' }, { opacity: 1, transform: 'none' }], { duration: DUR_M, delay: flyAt + TARGET_IN_AFTER, easing: EASE_SPRING_CSS, fill: 'both' });
       } else {
-        A(wrap, [{ transform: 'none', opacity: 1 }, { transform: 'scale(.6)', opacity: 0 }], { duration: FLY_DUR, delay: flyAt, easing: FLY, fill: 'forwards' });
+        A(wrap, [{ transform: 'none', opacity: 1 }, { transform: 'scale(.6)', opacity: 0 }], { duration: FLY_DUR, delay: flyAt, easing: EASE_INTRO_FLY_CSS, fill: 'forwards' });
       }
-      A(back, [{ opacity: 1 }, { opacity: 0 }], { duration: FLY_DUR, delay: flyAt, easing: EASE, fill: 'forwards' });
+      A(back, [{ opacity: 1 }, { opacity: 0 }], { duration: FLY_DUR, delay: flyAt, easing: EASE_OUT_CSS, fill: 'forwards' });
       timers.push(window.setTimeout(() => setIntroPhase('land'), flyAt));
-      timers.push(window.setTimeout(finish, flyAt + 700));
+      timers.push(window.setTimeout(finish, flyAt + FINISH_AFTER));
     }
     return () => {
       window.removeEventListener('pointerdown', finish, true);

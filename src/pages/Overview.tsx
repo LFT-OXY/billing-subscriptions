@@ -7,13 +7,15 @@ import { Card, CardTitle, RollingCount, EmptyState, ErrorState, Money, PageHeade
 import { Wallet } from '@/components/Wallet';
 import { SubscriptionFormDialog } from '@/pages/SubscriptionForm';
 import { t } from '@/lib/i18n';
-import { EASE_OUT } from '@/lib/motion';
+import { DUR_M, EASE_OUT, RM_FADE_MS, reduced } from '@/lib/motion';
 import { useIntroPhase } from '@/lib/intro';
 import { useOverview } from '@/lib/queries';
 import type { Overview as O, PeriodView } from '@/lib/types';
 
 const o = t.ui.overview;
 let enteredOnce = false;
+/** 开场落定后总览卡片依次升起的间隔（design-system.md「液态玻璃卡 → 开场」） */
+const CARD_STAGGER_MS = 40;
 
 export function Overview() {
   const q = useOverview();
@@ -22,7 +24,8 @@ export function Overview() {
   const [first] = useState(() => !enteredOnce);
   if (q.data) enteredOnce = true;
   const hold = useIntroPhase() === 'play';
-  const enter = (i: number) => (first ? { initial: { opacity: 0, y: 8 }, animate: hold ? { opacity: 0, y: 8 } : { opacity: 1, y: 0 }, transition: { duration: 0.24, delay: i * 0.04, ease: EASE_OUT } } : {});
+  // 减少动效时不依次错开，整体只做 200ms 淡入（规范「开场」）
+  const enter = (i: number) => (first ? { initial: { opacity: 0, y: 8 }, animate: hold ? { opacity: 0, y: 8 } : { opacity: 1, y: 0 }, transition: reduced() ? { duration: RM_FADE_MS / 1000 } : { duration: DUR_M / 1000, delay: (i * CARD_STAGGER_MS) / 1000, ease: EASE_OUT } } : {});
 
   if (q.isError) return <><PageHeader title={o.title} /><Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card></>;
   const d = q.data;

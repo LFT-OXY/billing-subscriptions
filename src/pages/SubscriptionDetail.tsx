@@ -12,6 +12,10 @@ import { EASE_IN_CSS, EASE_OUT_CSS, EASE_SPRING_CSS, onceInView, reduced } from 
 import { useLedgerAction, useSubscription } from '@/lib/queries';
 import type { PeriodView } from '@/lib/types';
 
+// 取自 design-system.md「页面反馈动效 → 订阅期次」（毫秒）；ROW_ENTER_MS 按「依次入场」单个元素 400ms，PULSE_AFTER 取自原型 app.js
+const ROW_ENTER_MS = 400, ROW_STAGGER_MS = 90, PULSE_MS = 900, PULSE_AFTER = 280;
+const TURN_OUT_MS = 160, TURN_IN_MS = 300, STAMP_MS = 460, STAMP_AT = 160;
+
 const d = t.ui.subDetail;
 export function SubscriptionDetail() {
   const { id = '' } = useParams();
@@ -117,11 +121,11 @@ function usePeriodsEnter(listRef: RefObject<HTMLUListElement | null>, ready: boo
       started = true;
       rows.forEach((r, i) => {
         r.style.opacity = '';
-        r.animate([{ opacity: 0.25, transform: 'translateY(6px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 400, delay: i * 90, easing: EASE_OUT_CSS, fill: 'backwards' });
+        r.animate([{ opacity: 0.25, transform: 'translateY(6px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: ROW_ENTER_MS, delay: i * ROW_STAGGER_MS, easing: EASE_OUT_CSS, fill: 'backwards' });
       });
       for (const ring of ul.querySelectorAll<HTMLElement>('[data-pulse]')) {
         const i = rows.findIndex((r) => r.contains(ring));
-        ring.animate([{ opacity: 0.9, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(1.35)' }], { duration: 900, delay: i * 90 + 280, easing: EASE_OUT_CSS, iterations: 2 });
+        ring.animate([{ opacity: 0.9, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(1.35)' }], { duration: PULSE_MS, delay: i * ROW_STAGGER_MS + PULSE_AFTER, easing: EASE_OUT_CSS, iterations: 2 });
       }
     });
     return () => {
@@ -131,7 +135,8 @@ function usePeriodsEnter(listRef: RefObject<HTMLUListElement | null>, ready: boo
   }, [listRef, ready]);
 }
 
-const FLIP = (deg: number) => `perspective(700px) rotateY(${deg}deg)`;
+/** 状态处翻面（绕 Y 轴转，不是 FLIP 换位技术） */
+const TURN = (deg: number) => `perspective(700px) rotateY(${deg}deg)`;
 
 /**
  * 一期的状态处：已跳过的期是灰色圆形印章，其余是状态标签（今天扣费的外加一圈蓝色描边）。
@@ -158,7 +163,7 @@ function PeriodStatus({ p }: { p: PeriodView }) {
     if (reduced()) return;
     const dir = p.state === 'skipped' ? 1 : -1;
     setOutgoing(old);
-    const half = el.animate([{ transform: FLIP(0) }, { transform: FLIP(90 * dir) }], { duration: 160, easing: EASE_IN_CSS, fill: 'forwards' });
+    const half = el.animate([{ transform: TURN(0) }, { transform: TURN(90 * dir) }], { duration: TURN_OUT_MS, easing: EASE_IN_CSS, fill: 'forwards' });
     half.onfinish = () => {
       pending.current = { dir, half };
       setOutgoing(null);
@@ -176,9 +181,9 @@ function PeriodStatus({ p }: { p: PeriodView }) {
     const el = boxRef.current;
     if (outgoing || !next || !el) return;
     pending.current = null;
-    el.animate([{ transform: FLIP(-90 * next.dir) }, { transform: FLIP(0) }], { duration: 300, easing: EASE_OUT_CSS });
+    el.animate([{ transform: TURN(-90 * next.dir) }, { transform: TURN(0) }], { duration: TURN_IN_MS, easing: EASE_OUT_CSS });
     next.half.cancel();
-    stampRef.current?.animate([{ opacity: 0, transform: 'scale(1.9) rotate(-22deg)' }, { opacity: 1, transform: 'none' }], { duration: 460, delay: 160, easing: EASE_SPRING_CSS, fill: 'backwards' });
+    stampRef.current?.animate([{ opacity: 0, transform: 'scale(1.9) rotate(-22deg)' }, { opacity: 1, transform: 'none' }], { duration: STAMP_MS, delay: STAMP_AT, easing: EASE_SPRING_CSS, fill: 'backwards' });
   }, [outgoing]);
 
   const v = outgoing ?? p;

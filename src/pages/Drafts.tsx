@@ -8,9 +8,9 @@ import { Attachments } from '@/components/Attachments';
 import { Card, categoryItems, ConfirmDialog, ErrorState, Money, PageHeader, Segmented, SkeletonRows, SubIcon, md, mdw } from '@/components/common';
 import { Select } from '@/components/ui/select';
 import { api, ApiError, type Result } from '@/lib/api';
-import { EASE_OUT_CSS, flyChip, reduced } from '@/lib/fly';
+import { flyChip } from '@/lib/fly';
 import { formatMoney, t } from '@/lib/i18n';
-import { EASE_OUT, useRolling } from '@/lib/motion';
+import { DUR_M, DUR_S, EASE_OUT, EASE_OUT_CSS, RM_FADE_MS, reduced, useRolling } from '@/lib/motion';
 import { useAccounts, useCategories, useDrafts, useLedgerAction } from '@/lib/queries';
 import type { Account, Category, Draft } from '@/lib/types';
 import { SUB_DEFAULTS } from '@shared/subscription.ts';
@@ -20,10 +20,14 @@ type Filter = 'all' | 'problems' | 'import' | 'ai';
 const SRC_ICON = { alipay: FileText, wechat: FileText, ai: Bot, manual: FileText } as const;
 /** 手机上把 32px 高的小按钮点击区扩到 44px，视觉大小不变；伪元素按内边距盒定位（按钮有 1px 边框），所以上下各扩 7px */
 const TAP = "relative max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-[7px] max-md:after:content-['']";
-const EXIT = { opacity: 0, height: 0, transition: { duration: 0.24, ease: EASE_OUT } };
+// 取自 design-system.md「页面反馈动效 → 草稿箱批量确认」（毫秒）：行收拢、依次间隔、剩余行上移、计数胶囊回弹
+const COLLAPSE_MS = 260, ROW_STAGGER_MS = 50, ROW_SHIFT_MS = 320, BOUNCE_MS = 360;
+/** 计数胶囊首次出现的淡入（取自原型 app.js） */
+const PILL_FADE_MS = 200;
+const EXIT = { opacity: 0, height: 0, transition: { duration: DUR_M / 1000, ease: EASE_OUT } };
 /** 确认成功被移除的行：按 50ms 间隔上移淡出收拢（不收高度，收完再由剩余行的 layout 动画平滑上移）；减少动效时只做 160ms 淡出 */
-const landExit = (i: number) => (reduced() ? { opacity: 0, transition: { duration: 0.16 } } : { opacity: 0, y: -12, scale: 0.97, transition: { duration: 0.26, delay: i * 0.05, ease: EASE_OUT } });
-const ROW_LAYOUT = { layout: { duration: 0.32, ease: EASE_OUT } };
+const landExit = (i: number) => (reduced() ? { opacity: 0, transition: { duration: DUR_S / 1000 } } : { opacity: 0, y: -12, scale: 0.97, transition: { duration: COLLAPSE_MS / 1000, delay: (i * ROW_STAGGER_MS) / 1000, ease: EASE_OUT } });
+const ROW_LAYOUT = { layout: { duration: ROW_SHIFT_MS / 1000, ease: EASE_OUT } };
 /** 本次确认成功、待列表刷新后认领的行：at 为成功时刻，n 为服务端报的确认条数，ids 为请求发出前要确认的草稿 */
 type Claim = { at: number; n: number; ids: Set<string> };
 /** book：确认成功后登记认领；drop / undrop：丢弃发出时标记、失败时撤销，被丢弃的行不认领为已确认 */
@@ -112,7 +116,7 @@ export function Drafts() {
       let left = f.chips.length;
       let rest = f.n;
       f.chips.forEach((c, i) => {
-        const a = flyChip(c.rect, c.text, pill, i * 50, () => {
+        const a = flyChip(c.rect, c.text, pill, i * ROW_STAGGER_MS, () => {
           anims.current.delete(a);
           // 每落一枚计数加 1，最后一枚补齐服务端报的条数（含当前筛选下看不到的行）
           const add = --left ? Math.min(1, rest) : rest;
@@ -121,7 +125,7 @@ export function Drafts() {
           if (left) return;
           setFlights((fs) => fs.filter((x) => x.key !== f.key));
           // 规范：回弹一次（360ms）后才出现对勾
-          const bounce = pill.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.14)' }, { transform: 'scale(1)' }], { duration: 360, easing: EASE_OUT_CSS });
+          const bounce = pill.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.14)' }, { transform: 'scale(1)' }], { duration: BOUNCE_MS, easing: EASE_OUT_CSS });
           bounce.onfinish = () => setChecked(true);
         });
         anims.current.add(a);
@@ -149,7 +153,7 @@ export function Drafts() {
         actions={<>
           {/* 第一枚金额落地前胶囊只是透明的落点（读屏另有下面的状态文字），落地后才显示计数 */}
           {(booked > 0 || flights.length > 0) && (
-            <motion.span ref={pillRef} data-booked aria-hidden initial={{ opacity: 0 }} animate={{ opacity: booked > 0 ? 1 : 0 }} transition={{ duration: 0.2, ease: EASE_OUT }}
+            <motion.span ref={pillRef} data-booked aria-hidden initial={{ opacity: 0 }} animate={{ opacity: booked > 0 ? 1 : 0 }} transition={{ duration: PILL_FADE_MS / 1000, ease: EASE_OUT }}
               className={cn('num inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[15px] font-medium whitespace-nowrap', checked ? 'bg-ok-soft' : 'bg-fill')}>
               {checked ? <CheckCircle2 className="size-[18px] text-ok-text" aria-hidden /> : <Inbox className="size-[18px] text-text-2" aria-hidden />}
               {dr.booked(shownBooked)}
@@ -164,7 +168,7 @@ export function Drafts() {
       {q.data && q.data.unmapped.length > 0 && <UnmappedBanner items={q.data.unmapped} accounts={accs} />}
       {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card> : q.isPending ? <Card><SkeletonRows rows={5} /></Card> : !showList ? (
         <Card className="flex flex-col items-center py-12 text-center">
-          <motion.span initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 0.24, ease: EASE_OUT }} className="mb-3 grid size-14 place-items-center rounded-full bg-ok-soft text-ok-text"><CheckCircle2 className="size-7" aria-hidden /></motion.span>
+          <motion.span initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: (reduced() ? RM_FADE_MS : DUR_M) / 1000, ease: EASE_OUT }} className="mb-3 grid size-14 place-items-center rounded-full bg-ok-soft text-ok-text"><CheckCircle2 className="size-7" aria-hidden /></motion.span>
           {counts?.all ? <p className="text-[17px] font-semibold">{dr.emptyFilter}</p> : <><p className="text-[17px] font-semibold">{dr.doneTitle}</p><p className="mt-1 max-w-[40ch] text-[15px] text-text-2">{dr.doneLead}</p>
             <Link to="/import" className={buttonVariants({ variant: 'secondary', className: 'mt-4' })}><Download aria-hidden />{dr.importBill}</Link></>}
         </Card>

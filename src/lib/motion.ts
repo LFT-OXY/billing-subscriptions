@@ -1,11 +1,30 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { animate, useReducedMotion } from 'motion/react';
+import { animate } from 'motion/react';
 
+// 动效曲线只在这里定义，各处一律引用（design-system.md「动效令牌」）
+/** --ease-out；EASE_OUT 给 motion 用，*_CSS 给 Web Animations 用 */
 export const EASE_OUT = [0.2, 0.8, 0.2, 1] as const;
 export const EASE_OUT_CSS = `cubic-bezier(${EASE_OUT.join(',')})`;
-/** 翻面前半程（转到侧面）用的加速曲线，与弹性落下（同 --ease-spring），给 Web Animations 用 */
-export const EASE_IN_CSS = 'cubic-bezier(.4,0,1,1)';
+/** --ease-spring 弹性（开场升起、品牌位落定、印章落下） */
 export const EASE_SPRING_CSS = 'cubic-bezier(.34,1.4,.64,1)';
+/** 加速离场（翻面前半程转到侧面、开场卡面飞走前淡出），取自原型 app.js */
+export const EASE_IN_CSS = 'cubic-bezier(.4,0,1,1)';
+/** 开场高光扫过，取自原型 app.js */
+export const EASE_SWEEP_CSS = 'cubic-bezier(.4,0,.2,1)';
+/** 开场卡片飞进品牌位，取自原型 app.js */
+export const EASE_INTRO_FLY_CSS = 'cubic-bezier(.55,0,.2,1)';
+/** 草稿箱金额小胶囊沿弧线飞行（「页面反馈动效 → 草稿箱批量确认」） */
+export const EASE_CHIP_FLY_CSS = 'cubic-bezier(.45,0,.25,1)';
+
+// 时长令牌（毫秒，同 --dur-s / --dur-m / --dur-l）；motion 的 transition 用秒，写成 DUR_M / 1000
+export const DUR_S = 160;
+export const DUR_M = 240;
+export const DUR_L = 320;
+/** 减少动效时淡入淡出的上限（「页面反馈动效」统一要求 ≤200ms） */
+export const RM_FADE_MS = 200;
+/** 数字滚动时长（统计图表金额、导入统计格） */
+export const ROLL_MS = 500;
+
 /** 系统「减少动态效果」或应用内开关（html.rm）是否打开 */
 export const reduced = () => document.documentElement.classList.contains('rm') || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -26,13 +45,12 @@ export function onceInView(el: Element, cb: () => void) {
  * 屏幕外的数字会一直是 0，读屏要的最终值由调用方另放（见 Money 的 'appear'）。
  */
 export function useRolling(value: number, appear?: RefObject<Element | null>) {
-  const reduce = useReducedMotion();
   const [shown, setShown] = useState(value);
   const prev = useRef(value);
   const run = useRef<ReturnType<typeof animate>>(undefined);
   const roll = (from: number, to: number) => {
     run.current?.stop();
-    run.current = animate(from, to, { duration: 0.5, ease: EASE_OUT, onUpdate: (v) => setShown(Math.round(v)) });
+    run.current = animate(from, to, { duration: ROLL_MS / 1000, ease: EASE_OUT, onUpdate: (v) => setShown(Math.round(v)) });
   };
   // 等待进入视口期间为 true：这时值变了只记下，进入视口后直接滚到最新值
   const waiting = useRef(false);
@@ -57,14 +75,14 @@ export function useRolling(value: number, appear?: RefObject<Element | null>) {
     const from = prev.current;
     prev.current = value;
     if (waiting.current) return;
-    if (reduce || document.documentElement.classList.contains('rm')) {
+    if (reduced()) {
       run.current?.stop();
       setShown(value);
       return;
     }
     roll(from, value);
     return () => run.current?.stop();
-  }, [value, reduce]);
+  }, [value]);
   return shown;
 }
 
@@ -74,9 +92,10 @@ export function growFrom(prev: number | null, next: number): number | null {
   return prev == null ? 0 : prev / next;
 }
 
-/** 条形、柱子的长度时长与换位时长（数值取自动效原型） */
+/** 条形、柱子的长度时长与换位时长、月度柱依次错开（数值取自动效原型） */
 export const GROW_MS = 640;
 export const SWAP_S = 0.46;
+export const BAR_STAGGER_MS = 50;
 
 /**
  * 条形 / 柱子的长度动效，只改 transform（scaleX / scaleY），不对宽高做过渡：

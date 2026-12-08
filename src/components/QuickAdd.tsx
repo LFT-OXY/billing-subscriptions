@@ -11,7 +11,7 @@ import { DatePicker } from '@/components/ui/calendar';
 import { api, ApiError, type Result } from '@/lib/api';
 import { CURRENCIES, t, toMinor, type Currency } from '@/lib/i18n';
 import { useAccounts, useCategories, useLedgerAction, useMe } from '@/lib/queries';
-import { reduced } from '@/lib/fly';
+import { DUR_M, DUR_S, EASE_OUT_CSS, reduced } from '@/lib/motion';
 
 const Ctx = createContext<{ open: () => void }>({ open: () => {} });
 export const useQuickAdd = () => useContext(Ctx);
@@ -32,7 +32,8 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
 type Kind = 'expense' | 'income';
 const q = t.ui.quickAdd;
 const parse = (s: string, cur: Currency) => (s.trim() === '' ? NaN : toMinor(Number(s.replace(/,/g, '')), cur));
-const EASE = 'cubic-bezier(.2,.8,.2,1)';
+// 名称淡出取自原型 app.js；刷卡时长取自 design-system.md「页面反馈动效 → 记一笔保存」
+const NAME_OUT_MS = 120, SWIPE_MS = 300;
 
 /**
  * 来源迷你玻璃卡（design-system.md「页面反馈动效 → 记一笔保存」，数值取自原型 app.js）：
@@ -48,7 +49,7 @@ function useSourceCard(name: string | undefined) {
     if (name === shown) return;
     const el = nameEl();
     if (!el || !shown || reduced()) return setShown(name);
-    const a = el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' });
+    const a = el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: NAME_OUT_MS, fill: 'forwards' });
     nameOut.current = a;
     a.finished.then(() => setShown(name), (e: unknown) => {
       // 来源连换或对话框关闭时淡出被取消，finished 以 AbortError 拒绝，属预期；其他异常照常抛出
@@ -62,14 +63,14 @@ function useSourceCard(name: string | undefined) {
     if (!out || !el) return;
     nameOut.current = null;
     out.cancel();
-    el.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE });
+    el.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: DUR_M, easing: EASE_OUT_CSS });
   }, [shown]);
   const swipe = () => {
     const card = ref.current;
     if (!card) return;
     swipeAnims.current.forEach((a) => a.cancel());
     if (reduced()) {
-      swipeAnims.current = [card.animate([{ opacity: 0.6 }, { opacity: 1 }], { duration: 160 })];
+      swipeAnims.current = [card.animate([{ opacity: 0.6 }, { opacity: 1 }], { duration: DUR_S })];
       return;
     }
     // 桌面卡宽 248 时滑 72px（原型值），手机小卡按比例缩短，避免整张滑出卡片区
@@ -78,14 +79,14 @@ function useSourceCard(name: string | undefined) {
       { transform: 'none' },
       { transform: `translateX(${dx}px) rotate(1.5deg)`, offset: 0.42 },
       { transform: 'none' },
-    ], { duration: 300, easing: EASE })];
+    ], { duration: SWIPE_MS, easing: EASE_OUT_CSS })];
     const sweep = card.querySelector('.lg-sweep');
     if (sweep) {
       swipeAnims.current.push(sweep.animate([
         { transform: 'translateX(-160%) skewX(-18deg)', opacity: 0 },
         { opacity: 1, offset: 0.25 },
         { transform: 'translateX(330%) skewX(-18deg)', opacity: 0 },
-      ], { duration: 300, easing: 'ease-out' }));
+      ], { duration: SWIPE_MS, easing: 'ease-out' }));
     }
   };
   return { ref, shown, swipe };

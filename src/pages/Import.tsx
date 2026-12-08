@@ -10,7 +10,7 @@ import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
 import { useAccounts, useBatches, useDrafts, useLedgerAction } from '@/lib/queries';
-import { EASE_OUT_CSS, reduced, useRolling } from '@/lib/motion';
+import { DUR_L, EASE_OUT_CSS, reduced, useRolling } from '@/lib/motion';
 import type { Batch, ImportPreview } from '@/lib/types';
 
 const im = t.ui.import;
@@ -69,7 +69,8 @@ export function Import() {
   return (
     <>
       <PageHeader title={im.title} subtitle={im.lead} />
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+      {/* 手机单列也用 minmax(0,1fr)：默认的 auto 列会被小票固定宽度撑出视口（390 下横向滚动） */}
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <Card>
           <ol className="mb-4 flex flex-wrap gap-2 text-[14px] font-medium">
             {[im.step1, im.step2, im.step3].map((s, i) => (
@@ -124,7 +125,7 @@ export function Import() {
 }
 
 /** 小票时间线（毫秒，取自动效原型）：纸条吐出后逐行打印，每行纸条下推、文字淡入；打完后统计依次滚出 */
-const PAPER_MS = 420, FIRST_LINE_AT = 460, LINE_GAP = 300, LINE_PUSH_MS = 280, LINE_FADE_MS = 200, STATS_AFTER = 360, STAT_GAP = 180, STAT_MS = 320;
+const PAPER_MS = 420, FIRST_LINE_AT = 460, LINE_GAP = 300, LINE_PUSH_MS = 280, LINE_FADE_AT = 60, LINE_FADE_MS = 200, STATS_AFTER = 360, STAT_GAP = 180, STAT_MS = DUR_L;
 
 /**
  * 预览区：锯齿边小票逐行打出将进草稿箱的交易（最多 8 条），打完后统计数字依次滚出。只动 transform / opacity；
@@ -163,7 +164,7 @@ function ReceiptAndStats({ preview }: { preview: ImportPreview }) {
     const line = el.querySelector<HTMLElement>('[data-newest]');
     if (!line) return;
     el.animate([{ transform: `translateY(${-line.offsetHeight}px)` }, { transform: 'none' }], { duration: LINE_PUSH_MS, easing: EASE_OUT_CSS });
-    line.animate([{ opacity: 0 }, { opacity: 1 }], { duration: LINE_FADE_MS, delay: 60, easing: 'ease-out', fill: 'backwards' });
+    line.animate([{ opacity: 0 }, { opacity: 1 }], { duration: LINE_FADE_MS, delay: LINE_FADE_AT, easing: 'ease-out', fill: 'backwards' });
   }, [rm, printed]);
   const body = (n: number) => (
     <>

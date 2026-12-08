@@ -19,7 +19,7 @@ import { toast } from '@/lib/toast';
 import { useLedgerAction, useMe } from '@/lib/queries';
 import type { FxDay, Me } from '@/lib/types';
 import { parseRatePaste, splitBatchError, type BatchErrorBody } from '@/lib/fx-paste';
-import { reduced } from '@/lib/fly';
+import { reduced } from '@/lib/motion';
 import { addMonths } from '@shared/dates.ts';
 import { GLASS_TINTS, SETTINGS_SECTIONS, type SettingsSection } from '@shared/settings.ts';
 import { AUTO_DISABLE_AFTER } from '@shared/notify.ts';
