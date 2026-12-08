@@ -3,7 +3,7 @@
 **What to build:** 统计页月度柱状图与排行条形（`RankBars`）出现时从 0 长出、金额从 0 滚动到目标值；切换选中月份、时间范围、来源时柱高与条长平滑过渡、数字滚动；排行顺序变化时条形平滑换位（FLIP）；负值柱从零线向下生长。表格视图不受影响。刻度与柱路径的纯函数不改。
 
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 **Blocked by:** None — can start immediately
 

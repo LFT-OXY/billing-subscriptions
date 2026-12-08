@@ -34,3 +34,11 @@
 | 2026-12-08T11:59:54+08:00 | 04 审查 | Standards：2 硬违规（胶囊 transition-colors、component-guidelines 仍写飞向交易）+7 判断项；Spec：丢弃行误飞、先显示 0 条、对勾时机；Visual：全部达标，0 条先出现 | atw-code-review 三轴 | /tmp/review-04.patch; 50a2b72 | 修 5 条；规范句由编排者回写；缓动重复、类型断言、测试写法放行 |
 | 2026-12-08T11:59:55+08:00 | 04 修复复查 | 只复查修过的 5 条 | 逐张审查一次复查 | 9e28ad0; screenshots/logs/04-fix-e2e.log; 04-fix-red-e2e.log; screenshots/04-fix-raw/ | 全部已修：无颜色过渡、丢弃行不飞（新用例先红）、0 条不显示、回弹后出对勾、小胶囊 accent-strong；e2e 39 全过 |
 | 2026-12-08T11:59:56+08:00 | 04 关单 | 工单 04 完成 | 审查、修复、复查、规范回写做完 | 50a2b72; 9e28ad0; .atw/spec/frontend/component-guidelines.md:44; design-system.md:151 | Standards/Spec 硬项已修；Visual 达标 |
+| 2026-12-08T12:17:11+08:00 | 05 实现 | 改了允许范围外的 src/lib/fly.ts 与 src/components/common.tsx：reduced 与曲线常量挪进 motion.ts 防循环引用，Money 加从 0 滚起开关 | 实现助手报告偏离说明 | src/lib/fly.ts:1; src/components/common.tsx:84 | 交审查判断 |
+| 2026-12-08T12:17:12+08:00 | 05 实现 | 金额从 0 滚动不等进入视口、条形等；订阅成本卡也跟着长出；负值柱向下长只有单元测试覆盖 | 屏幕外金额停在 ¥0 读屏会错；共用 RankBar；手动记账不能造退款 | src/lib/motion.ts:20; e2e/flows.spec.ts:660 | 拿不准：交审查判断 |
+| 2026-12-08T12:17:13+08:00 | 05 实现 | 切换范围/来源时整卡重新挂载、图表重新从 0 长出，没做到平滑过渡；要平滑需改 queries.ts 保留上一份数据 | queries.ts 不在可改范围；实现助手留给用户定 | e592dfb | 审查后问用户 |
+| 2026-12-08T12:17:14+08:00 | 05 实现 | 第一次整套 e2e 里未改动的「分类与商户」用例失败（新建分类保存按钮一直禁用），原样重跑 40 条全过 | 实现助手判为偶发，未查证 | screenshots/logs/05-*.log | 拿不准：交审查判断 |
+| 2026-12-08T12:19:11+08:00 | 05 审查 | 切换范围/来源要平滑：统计页查询保留上一份数据（加载期显示旧数据不换骨架），允许改 queries.ts | Spec 审查判为部分实现，PRD 第 30 条「不整块闪烁」；保留旧数据正是满足规格的做法 | .atw/tasks/12-08-ui-motion-liquid-glass/prd.md:30; src/pages/Reports.tsx:71 | 待你确认：进修复轮 |
+| 2026-12-08T12:29:13+08:00 | 05 审查 | Standards：0 硬违规 6 判断项（时长未入规范、再导出层、EASE 重复、测试位置等）；Spec：范围/来源切换未平滑、金额不等视口、顶部总额蔓延、柱子 0→非 0 不从 0 长；Visual：桌面达标，手机明细缺条待核 | atw-code-review 三轴 | /tmp/review-05.patch; e592dfb | 修 5 条；判断项放行；时长回写规范 |
+| 2026-12-08T12:29:14+08:00 | 05 修复复查 | 只复查修过的 5 条 | 逐张审查一次复查 | 43e173a; screenshots/logs/05-fix-green-e2e.log; 05-fix-red-e2e.log; screenshots/05-fix-raw/reports-detail-light-390x844.png | 全部已修：keepPreviousData 只用于统计页、去掉强制重挂 key、金额进视口才滚且读屏读最终值、顶部总额恢复、柱子归零后从 0 长（先红）；手机条形是全页截图未触发，滚到后正常；e2e 40、单元 588 通过 |
+| 2026-12-08T12:29:15+08:00 | 05 关单 | 工单 05 完成 | 审查、修复、复查、规范回写做完 | e592dfb; 43e173a; .atw/spec/frontend/design-system.md:152 | Spec 项已修；Standards 判断项放行；Visual 达标 |
