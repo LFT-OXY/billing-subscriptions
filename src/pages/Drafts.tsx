@@ -24,9 +24,12 @@ const EXIT = { opacity: 0, height: 0, transition: { duration: 0.24, ease: EASE_O
 /** 确认成功被移除的行：按 50ms 间隔上移淡出收拢（不收高度，收完再由剩余行的 layout 动画平滑上移）；减少动效时只做 160ms 淡出 */
 const landExit = (i: number) => (reduced() ? { opacity: 0, transition: { duration: 0.16 } } : { opacity: 0, y: -12, scale: 0.97, transition: { duration: 0.26, delay: i * 0.05, ease: EASE_OUT } });
 const ROW_LAYOUT = { layout: { duration: 0.32, ease: EASE_OUT } };
-/** 本次确认成功、待列表刷新后认领的行：at 为成功时刻，n 为服务端报的确认条数 */
-type Claim = { at: number; n: number; match: (d: Draft) => boolean };
-type Book = (n: number, match: (d: Draft) => boolean) => void;
+/** 本次确认成功、待列表刷新后认领的行：at 为成功时刻，n 为服务端报的确认条数，ids 为请求发出前要确认的草稿 */
+type Claim = { at: number; n: number; ids: Set<string> };
+/** book：确认成功后登记认领；drop / undrop：丢弃发出时标记、失败时撤销，被丢弃的行不认领为已确认 */
+type Fly = { book: (n: number, ids: Iterable<string>) => void; drop: (ids: string[]) => void; undrop: (ids: string[]) => void };
+/** 服务端判为没问题、会被整批确认收走的交易草稿 */
+const cleanTx = (list: Draft[]) => list.filter((x) => x.kind === 'transaction' && !x.blockers.length).map((x) => x.id);
 type Landing = Map<string, number>;
 /** 行退出时按 AnimatePresence 传入的 landing 决定：被确认的飞入收拢，其余（丢弃等）保持原来的收起 */
 const leaveVariants = (ids: string[]) => ({
@@ -65,7 +68,13 @@ export function Drafts() {
   const launched = useRef(new Set<number>());
   const flightSeq = useRef(0);
   const anims = useRef(new Set<Animation>());
-  const book: Book = (n, match) => { if (n > 0) claims.current.push({ at: Date.now(), n, match }); };
+  const dropped = useRef(new Set<string>());
+  const [checked, setChecked] = useState(false);
+  const fly: Fly = {
+    book: (n, ids) => { if (n > 0) claims.current.push({ at: Date.now(), n, ids: new Set(ids) }); },
+    drop: (ids) => ids.forEach((id) => dropped.current.add(id)),
+    undrop: (ids) => ids.forEach((id) => dropped.current.delete(id)),
+  };
   const items = q.data?.items;
   const updatedAt = q.dataUpdatedAt;
   // 只读不写 ref：同一份列表重复渲染结果相同；认领在下面的 layout effect 里消费
@@ -74,7 +83,7 @@ export function Drafts() {
     const live = claims.current.filter((c) => c.at <= updatedAt);
     if (!items || !live.length) return m;
     const now = new Set(items.map((d) => d.id));
-    for (const d of prevItems.current) if (!now.has(d.id) && live.some((c) => c.match(d))) m.set(d.id, m.size);
+    for (const d of prevItems.current) if (!now.has(d.id) && !dropped.current.has(d.id) && live.some((c) => c.ids.has(d.id))) m.set(d.id, m.size);
     return m;
   }, [items, updatedAt]);
   useLayoutEffect(() => {
@@ -89,7 +98,10 @@ export function Drafts() {
       return amt ? [{ rect: amt.getBoundingClientRect(), text: amt.textContent ?? '' }] : [];
     });
     if (chips.length) setFlights((f) => [...f, { key: ++flightSeq.current, n, chips }]);
-    else setBooked((b) => b + n);
+    else {
+      setBooked((b) => b + n);
+      setChecked(true);
+    }
   }, [items, updatedAt, landing]);
   useEffect(() => {
     const pill = pillRef.current;
@@ -98,13 +110,19 @@ export function Drafts() {
       if (launched.current.has(f.key)) continue;
       launched.current.add(f.key);
       let left = f.chips.length;
+      let rest = f.n;
       f.chips.forEach((c, i) => {
         const a = flyChip(c.rect, c.text, pill, i * 50, () => {
           anims.current.delete(a);
-          if (--left) return;
+          // 每落一枚计数加 1，最后一枚补齐服务端报的条数（含当前筛选下看不到的行）
+          const add = --left ? Math.min(1, rest) : rest;
+          rest -= add;
+          setBooked((b) => b + add);
+          if (left) return;
           setFlights((fs) => fs.filter((x) => x.key !== f.key));
-          setBooked((b) => b + f.n);
-          pill.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.14)' }, { transform: 'scale(1)' }], { duration: 360, easing: EASE_OUT_CSS });
+          // 规范：回弹一次（360ms）后才出现对勾
+          const bounce = pill.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.14)' }, { transform: 'scale(1)' }], { duration: 360, easing: EASE_OUT_CSS });
+          bounce.onfinish = () => setChecked(true);
         });
         anims.current.add(a);
       });
@@ -117,8 +135,11 @@ export function Drafts() {
   const [drained, setDrained] = useState<Draft[] | null>(null);
   const showList = !!items?.length || (landing.size > 0 && drained !== items);
   const confirmAll = useLedgerAction(() => api.post<Result<{ confirmed: number }>>('/api/drafts/confirm-all'), {
-    onDone: (r) => { if (r.ok) book((r.data as { confirmed: number } | undefined)?.confirmed ?? 0, (d) => d.kind === 'transaction'); },
   });
+  const confirmAllClick = () => {
+    const ids = cleanTx(items ?? []);
+    confirmAll.mutate(undefined, { onSuccess: (r) => { if (r.ok) fly.book((r as Result<{ confirmed: number }>).data?.confirmed ?? 0, ids); } });
+  };
   const counts = q.data?.counts;
   const clean = q.data?.summary.clean ?? 0;
   const accs = accounts.data?.items ?? [];
@@ -126,16 +147,17 @@ export function Drafts() {
     <>
       <PageHeader title={dr.title} subtitle={counts ? dr.lead(counts.all) : ' '}
         actions={<>
+          {/* 第一枚金额落地前胶囊只是透明的落点（读屏另有下面的状态文字），落地后才显示计数 */}
           {(booked > 0 || flights.length > 0) && (
-            <motion.span ref={pillRef} data-booked aria-hidden initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2, ease: EASE_OUT }}
-              className={cn('num inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[15px] font-medium whitespace-nowrap transition-colors', booked > 0 ? 'bg-ok-soft' : 'bg-fill')}>
-              {booked > 0 ? <CheckCircle2 className="size-[18px] text-ok-text" aria-hidden /> : <Inbox className="size-[18px] text-text-2" aria-hidden />}
+            <motion.span ref={pillRef} data-booked aria-hidden initial={{ opacity: 0 }} animate={{ opacity: booked > 0 ? 1 : 0 }} transition={{ duration: 0.2, ease: EASE_OUT }}
+              className={cn('num inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[15px] font-medium whitespace-nowrap', checked ? 'bg-ok-soft' : 'bg-fill')}>
+              {checked ? <CheckCircle2 className="size-[18px] text-ok-text" aria-hidden /> : <Inbox className="size-[18px] text-text-2" aria-hidden />}
               {dr.booked(shownBooked)}
             </motion.span>
           )}
           <p className="sr-only" role="status">{booked > 0 ? dr.booked(booked) : ''}</p>
           <Link to="/import" className={buttonVariants({ variant: 'secondary' })}><Download aria-hidden />{dr.importBill}</Link>
-          <Button disabled={!clean || confirmAll.isPending} onClick={() => confirmAll.mutate(undefined)}><Check aria-hidden />{dr.confirmAll(clean)}</Button>
+          <Button disabled={!clean || confirmAll.isPending} onClick={confirmAllClick}><Check aria-hidden />{dr.confirmAll(clean)}</Button>
         </>} />
       <Segmented<Filter> label={dr.title} value={filter} onChange={(f) => setParams(f === 'all' ? {} : { filter: f }, { replace: true })} className="mb-4 max-w-full overflow-x-auto"
         options={(['all', 'problems', 'import', 'ai'] as const).map((k) => ({ value: k, label: <>{dr.filters[k]} <span className="ml-1 font-medium">{counts?.[k] ?? ''}</span></> }))} />
@@ -154,12 +176,12 @@ export function Drafts() {
                 <motion.li key={`batch-${g.batchId}`} layout="position" transition={ROW_LAYOUT} variants={leaveVariants(g.items.map((d) => d.id))} exit="leave" className="-mx-3 overflow-hidden border-t border-sep py-3 first:border-t-0">
                   {/* 同批草稿放在浅底分组里，批次行在组顶；负外边距放在 li 上，免得浅底被 li 的 overflow-hidden 裁掉 */}
                   <div className="rounded-inner bg-fill/60 px-3">
-                    <AiBatchHead d={g.items[0]} book={book} />
+                    <AiBatchHead d={g.items[0]} items={g.items} fly={fly} />
                     <ul>
                       <AnimatePresence initial={false} custom={landing}>
                         {g.items.map((d) => (
                           <motion.li key={d.id} data-draft-id={d.id} layout="position" transition={ROW_LAYOUT} variants={leaveVariants([d.id])} exit="leave" className="overflow-hidden border-t border-sep">
-                            <DraftRow d={d} accounts={accs} cats={cats.data?.items ?? []} book={book} />
+                            <DraftRow d={d} accounts={accs} cats={cats.data?.items ?? []} fly={fly} />
                           </motion.li>
                         ))}
                       </AnimatePresence>
@@ -168,7 +190,7 @@ export function Drafts() {
                 </motion.li>
               ) : (
                 <motion.li key={g.id} data-draft-id={g.id} layout="position" transition={ROW_LAYOUT} variants={leaveVariants([g.id])} exit="leave" className="overflow-hidden border-t border-sep first:border-t-0">
-                  <DraftRow d={g} accounts={accs} cats={cats.data?.items ?? []} book={book} />
+                  <DraftRow d={g} accounts={accs} cats={cats.data?.items ?? []} fly={fly} />
                 </motion.li>
               ))}
             </AnimatePresence>
@@ -180,8 +202,8 @@ export function Drafts() {
 }
 
 // 修改 / 删除提议不是入账，确认后不进「已入账」计数
-function DraftRow({ d, accounts, cats, book }: { d: Draft; accounts: Account[]; cats: Category[]; book: Book }) {
-  return d.kind === 'transaction' ? <TxDraft d={d} accounts={accounts} cats={cats} book={book} /> : d.kind === 'subscription' ? <SubDraft d={d} book={book} /> : <ProposalDraft d={d} accounts={accounts} cats={cats} />;
+function DraftRow({ d, accounts, cats, fly }: { d: Draft; accounts: Account[]; cats: Category[]; fly: Fly }) {
+  return d.kind === 'transaction' ? <TxDraft d={d} accounts={accounts} cats={cats} fly={fly} /> : d.kind === 'subscription' ? <SubDraft d={d} fly={fly} /> : <ProposalDraft d={d} accounts={accounts} cats={cats} />;
 }
 
 function UnmappedBanner({ items, accounts }: { items: { platform: string; raw: string; count: number }[]; accounts: Account[] }) {
@@ -234,12 +256,19 @@ function Head({ d }: { d: Draft }) {
   );
 }
 /** 批次行：条数与按钮都按整批待处理的草稿算（服务端给出，不受当前筛选影响），与整批操作的实际范围一致 */
-function AiBatchHead({ d, book }: { d: Draft; book: Book }) {
+function AiBatchHead({ d, items, fly }: { d: Draft; items: Draft[]; fly: Fly }) {
   const [asking, setAsking] = useState(false);
-  const confirm = useLedgerAction(() => api.post<Result<{ confirmed: number }>>(`/api/drafts/batches/${d.batchId}/confirm`), {
-    onDone: (r) => { if (r.ok) book((r.data as { confirmed: number } | undefined)?.confirmed ?? 0, (x) => x.batchId === d.batchId && x.kind === 'transaction'); },
-  });
+  const confirm = useLedgerAction(() => api.post<Result<{ confirmed: number }>>(`/api/drafts/batches/${d.batchId}/confirm`));
+  const confirmBatch = () => {
+    const ids = cleanTx(items);
+    confirm.mutate(undefined, { onSuccess: (r) => { if (r.ok) fly.book((r as Result<{ confirmed: number }>).data?.confirmed ?? 0, ids); } });
+  };
   const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/batches/${d.batchId}/discard`), { onDone: () => setAsking(false) });
+  const discardBatch = () => {
+    const ids = items.map((x) => x.id);
+    fly.drop(ids);
+    discard.mutate(undefined, { onError: () => fly.undrop(ids) });
+  };
   return (
     <div data-ai-batch={d.batchId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
       <p className="min-w-0 text-[13px] text-text-2">
@@ -247,10 +276,10 @@ function AiBatchHead({ d, book }: { d: Draft; book: Book }) {
       </p>
       <div className="flex gap-2">
         <Button variant="destructive" size="sm" className={TAP} disabled={discard.isPending} onClick={() => setAsking(true)}>{dr.discardBatch}</Button>
-        <Button variant="secondary" size="sm" className={TAP} disabled={!d.batchClean || confirm.isPending} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirmBatch(d.batchClean)}</Button>
+        <Button variant="secondary" size="sm" className={TAP} disabled={!d.batchClean || confirm.isPending} onClick={confirmBatch}><Check aria-hidden />{dr.confirmBatch(d.batchClean)}</Button>
       </div>
       <ConfirmDialog open={asking} onOpenChange={setAsking} title={dr.discardBatchTitle(d.batchPending)} body={dr.discardBatchBody} confirmLabel={dr.discardBatchConfirm(d.batchPending)}
-        busy={discard.isPending} onConfirm={() => discard.mutate(undefined)} />
+        busy={discard.isPending} onConfirm={discardBatch} />
     </div>
   );
 }
@@ -263,7 +292,7 @@ function Blockers({ d }: { d: Draft }) {
   );
 }
 
-function TxDraft({ d, accounts, cats, book }: { d: Draft; accounts: Account[]; cats: Category[]; book: Book }) {
+function TxDraft({ d, accounts, cats, fly }: { d: Draft; accounts: Account[]; cats: Category[]; fly: Fly }) {
   const p = d.payload;
   const [categoryId, setCategoryId] = useState(p.categoryId ?? '');
   const [categoryError, setCategoryError] = useState('');
@@ -277,12 +306,14 @@ function TxDraft({ d, accounts, cats, book }: { d: Draft; accounts: Account[]; c
   };
   const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, { edits: categoryId !== (p.categoryId ?? '') ? { categoryId: categoryId || null } : {} }), {
     fieldErrors: ['categoryId'],
-    onDone: (r) => { if (r.ok) book(1, (x) => x.id === d.id); },
+    onDone: (r) => { if (r.ok) fly.book(1, [d.id]); },
   });
   // 服务端以 categoryId 拒绝（分类已删除、收支类型对不上）时，原因显示在分类下拉下方
   const confirmTx = () => confirm.mutate(undefined, { onError: (e) => { if (e instanceof ApiError && e.field === 'categoryId') setCategoryError(e.message); } });
   const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/discard`));
   const dup = useLedgerAction((decision: 'keep' | 'discard') => api.post<Result>(`/api/drafts/${d.id}/duplicate`, { decision }));
+  const discardTx = (go: () => void) => { fly.drop([d.id]); go(); };
+  const undrop = { onError: () => fly.undrop([d.id]) };
   const sign = p.kind === 'expense' ? -p.amount : p.amount;
   const unresolvedDup = d.flags.suspectedDuplicateOf && !d.flags.duplicateResolved;
   return (
@@ -318,13 +349,13 @@ function TxDraft({ d, accounts, cats, book }: { d: Draft; accounts: Account[]; c
         {unresolvedDup ? (
           <>
             <Button variant="secondary" size="sm" className={TAP} onClick={() => dup.mutate('keep')}>{dr.keepBoth}</Button>
-            <Button variant="destructive" size="sm" className={TAP} onClick={() => dup.mutate('discard')}>{dr.discardThis}</Button>
+            <Button variant="destructive" size="sm" className={TAP} onClick={() => discardTx(() => dup.mutate('discard', undrop))}>{dr.discardThis}</Button>
             <Button size="sm" className={TAP} disabled={confirm.isPending || !!categoryError} onClick={confirmTx}><Check aria-hidden />{dr.confirm}</Button>
           </>
         ) : (
           <>
             <Button size="sm" className={TAP} disabled={confirm.isPending || !!categoryError} onClick={confirmTx}><Check aria-hidden />{dr.confirm}</Button>
-            <Button variant="secondary" size="sm" className={TAP} onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
+            <Button variant="secondary" size="sm" className={TAP} onClick={() => discardTx(() => discard.mutate(undefined, undrop))}>{dr.discard}</Button>
           </>
         )}
       </div>
@@ -332,9 +363,9 @@ function TxDraft({ d, accounts, cats, book }: { d: Draft; accounts: Account[]; c
   );
 }
 
-function SubDraft({ d, book }: { d: Draft; book: Book }) {
+function SubDraft({ d, fly }: { d: Draft; fly: Fly }) {
   const p = d.payload;
-  const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, {}), { onDone: (r) => { if (r.ok) book(1, (x) => x.id === d.id); } });
+  const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, {}), { onDone: (r) => { if (r.ok) fly.book(1, [d.id]); } });
   const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/discard`));
   return (
     <div className="grid gap-3 py-4 sm:grid-cols-[1fr_auto]">
@@ -355,7 +386,7 @@ function SubDraft({ d, book }: { d: Draft; book: Book }) {
       </div>
       <div className="flex gap-2 sm:w-[160px] sm:flex-col">
         <Button size="sm" className={TAP} onClick={() => confirm.mutate(undefined)}><Check aria-hidden />{dr.confirmSub}</Button>
-        <Button variant="secondary" size="sm" className={TAP} onClick={() => discard.mutate(undefined)}>{dr.discard}</Button>
+        <Button variant="secondary" size="sm" className={TAP} onClick={() => { fly.drop([d.id]); discard.mutate(undefined, { onError: () => fly.undrop([d.id]) }); }}>{dr.discard}</Button>
       </div>
     </div>
   );

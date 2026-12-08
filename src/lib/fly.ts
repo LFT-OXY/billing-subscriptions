@@ -12,7 +12,7 @@ export function flyChip(from: DOMRect, text: string, to: Element, delay: number,
   chip.dataset.flyChip = '';
   chip.className = 'num';
   chip.textContent = text;
-  Object.assign(chip.style, { position: 'fixed', left: '0', top: '0', zIndex: '200', pointerEvents: 'none', padding: '4px 10px', borderRadius: '999px', background: 'var(--accent-c)', color: '#fff', fontSize: '13px', fontWeight: '600', lineHeight: '1.4', whiteSpace: 'nowrap', boxShadow: '0 6px 16px -6px rgba(10,132,255,.6)', opacity: '0' });
+  Object.assign(chip.style, { position: 'fixed', left: '0', top: '0', zIndex: '200', pointerEvents: 'none', padding: '4px 10px', borderRadius: '999px', background: 'var(--accent-strong)', color: '#fff', fontSize: '13px', fontWeight: '600', lineHeight: '1.4', whiteSpace: 'nowrap', boxShadow: '0 6px 16px -6px rgba(0,113,227,.6)', opacity: '0' });
   document.body.appendChild(chip);
   const b = to.getBoundingClientRect();
   const [w, h] = [chip.offsetWidth, chip.offsetHeight];

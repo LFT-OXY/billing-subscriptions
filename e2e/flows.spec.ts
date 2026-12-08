@@ -2072,6 +2072,7 @@ test('草稿箱：确认成功后行飞进页头「已入账 N 条」计数，�
   await submit('e2e-fly-conflict', [item('飞入冲突', 7)]);
   await submit('e2e-fly-discard', [item('飞入丢弃', 9)]);
   await submit('e2e-fly-batch', [item('飞入面包', 12.5), item('飞入咖啡', 30), item('飞入书店', 45)]);
+  await submit('e2e-fly-race', [item('飞入同批丢弃', 77.7)]);
 
   await page.goto('/drafts');
   const row = (name: string) => page.locator('li').filter({ hasText: name }).last();
@@ -2114,12 +2115,35 @@ test('草稿箱：确认成功后行飞进页头「已入账 N 条」计数，�
   await expect(page.getByText('飞入面包')).toHaveCount(0);
   await expect(pill).toHaveText(`已入账 ${1 + nb} 条`);
 
-  // 确认全部：N 等于确认掉的条数
+  // 确认全部进行中丢弃其中一条：两者在同一次列表刷新里消失，被丢弃的那条走原来的收起，不飞、不计数。
+  // 先扣住确认请求与列表刷新，丢弃成功后再放行确认，最后放行刷新
   const label = await page.getByRole('button', { name: /^批量确认 \d+ 条没问题的/ }).textContent();
   const n = Number(/批量确认 (\d+) 条/.exec(label ?? '')![1]);
-  expect(n).toBeGreaterThan(0);
+  expect(n).toBeGreaterThan(1);
+  await page.evaluate(() => {
+    const w = window as unknown as { __raceChip: boolean };
+    w.__raceChip = false;
+    new MutationObserver((ms) => { for (const m of ms) for (const x of m.addedNodes) if (x instanceof HTMLElement && x.matches('[data-fly-chip]') && x.textContent?.includes('77.70')) w.__raceChip = true; }).observe(document.body, { childList: true });
+  });
+  let releaseList!: () => void;
+  const listGate = new Promise<void>((r) => { releaseList = r; });
+  let releaseConfirm!: () => void;
+  const confirmGate = new Promise<void>((r) => { releaseConfirm = r; });
+  await page.route(/\/api\/drafts(\?|$)/, async (route) => { await listGate; await route.continue(); });
+  await page.route('**/api/drafts/confirm-all', async (route) => { await confirmGate; await route.continue(); });
   await page.getByRole('button', { name: /^批量确认 \d+ 条没问题的/ }).click();
-  await expect(pill).toHaveText(`已入账 ${1 + nb + n} 条`);
+  const discarded = page.waitForResponse((r) => /\/api\/drafts\/[^/]+\/discard$/.test(r.url()));
+  await row('飞入同批丢弃').getByRole('button', { name: '丢弃' }).click();
+  expect((await discarded).ok()).toBe(true);
+  const confirmed = page.waitForResponse('**/api/drafts/confirm-all');
+  releaseConfirm();
+  expect((await confirmed).ok()).toBe(true);
+  releaseList();
+  await expect(row('飞入同批丢弃')).toHaveCount(0);
+  await expect(pill).toHaveText(`已入账 ${1 + nb + n - 1} 条`);
+  expect(await page.evaluate(() => (window as unknown as { __raceChip: boolean }).__raceChip)).toBe(false);
+  await page.unroute(/\/api\/drafts(\?|$)/);
+  await page.unroute('**/api/drafts/confirm-all');
 
   // 离开页面后计数清零
   await page.locator('[data-nav="transactions"]').filter({ visible: true }).first().click();
