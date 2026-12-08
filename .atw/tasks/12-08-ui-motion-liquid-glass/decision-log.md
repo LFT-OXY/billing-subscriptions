@@ -29,3 +29,8 @@
 | 2026-12-08T11:28:25+08:00 | 03 审查 | Standards：1 硬违规（空拒绝处理）+4 判断项；Spec：0 缺失、无来源时卡面空白、规范与 PRD 两处冲突；Visual：手机保存被推出首屏、浅色无玻璃感、小字<13px | atw-code-review 三轴 | /tmp/review-03.patch; 1fe7821 | 修 5 条（两条按用户决定）；120ms 淡出、缓动重复、测试绑内部放行 |
 | 2026-12-08T11:28:26+08:00 | 03 修复复查 | 只复查修过的 5 条 | 逐张审查一次复查 | f0d4d52; screenshots/logs/03-fix-e2e.log; screenshots/03-fix-raw/ | 全部已修：只吞 AbortError、手机保存在首屏、卡后蓝色光晕、小字 13px、无来源回退默认名；e2e 38 全过 |
 | 2026-12-08T11:28:27+08:00 | 03 关单 | 工单 03 完成 | 审查、修复、复查、规范回写做完 | 1fe7821; f0d4d52; .atw/spec/frontend/design-system.md:155 | Standards 硬违规已修；Spec 边缘情形已修、规范对齐 PRD；Visual 按用户决定已修 |
+| 2026-12-08T11:49:54+08:00 | 04 实现 | 删除原有确认后飞向导航「交易」的 flyToTransactions，改飞向计数胶囊；修改/删除提议不计数；对勾用 text-ok-text 不用 --ok | 飞入目标换成计数；提议不算入账；--ok 浅色对比度不够 | src/pages/Drafts.tsx:212; src/lib/fly.ts | 待你确认：交审查判断 |
+| 2026-12-08T11:49:55+08:00 | 04 实现 | 确认全部时同时丢弃的一条可能也飞向计数；全部确认后变空只在截图脚本覆盖；失败用拦截 409 模拟 | 实现助手拿不准 | 50a2b72; e2e/flows.spec.ts:2092 | 拿不准：交审查判断 |
+| 2026-12-08T11:59:54+08:00 | 04 审查 | Standards：2 硬违规（胶囊 transition-colors、component-guidelines 仍写飞向交易）+7 判断项；Spec：丢弃行误飞、先显示 0 条、对勾时机；Visual：全部达标，0 条先出现 | atw-code-review 三轴 | /tmp/review-04.patch; 50a2b72 | 修 5 条；规范句由编排者回写；缓动重复、类型断言、测试写法放行 |
+| 2026-12-08T11:59:55+08:00 | 04 修复复查 | 只复查修过的 5 条 | 逐张审查一次复查 | 9e28ad0; screenshots/logs/04-fix-e2e.log; 04-fix-red-e2e.log; screenshots/04-fix-raw/ | 全部已修：无颜色过渡、丢弃行不飞（新用例先红）、0 条不显示、回弹后出对勾、小胶囊 accent-strong；e2e 39 全过 |
+| 2026-12-08T11:59:56+08:00 | 04 关单 | 工单 04 完成 | 审查、修复、复查、规范回写做完 | 50a2b72; 9e28ad0; .atw/spec/frontend/component-guidelines.md:44; design-system.md:151 | Standards/Spec 硬项已修；Visual 达标 |

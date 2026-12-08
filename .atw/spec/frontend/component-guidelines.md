@@ -41,5 +41,5 @@
 ## Convention: 动效
 
 - 时长 160 / 240 / 320ms，曲线 `--ease-out`；只改 transform / opacity；不阻塞点击。
-- 已有：导航高亮滑动（layoutId）、页面切换轻微淡入、弹出层弹性进入（Animate UI）、钱包扇形展开、数字滚动（`useRolling`）、确认草稿后飞向「交易」并轻跳（`lib/fly.ts`）、首次进入总览的一次出场。
+- 已有：导航高亮滑动（layoutId）、页面切换轻微淡入、弹出层弹性进入（Animate UI）、钱包扇形展开、数字滚动（`useRolling`）、确认草稿后金额小胶囊飞向草稿箱页头「已入账 N 条」（`lib/fly.ts` 的 `flyChip`，原「飞向导航『交易』」已去掉）、开场过场（`components/Intro.tsx`）、记一笔刷卡（`components/QuickAdd.tsx`）、首次进入总览的一次出场。
 - 「减少动态效果」：`html.rm`（应用内开关）或系统设置时，CSS 动效降为 1ms，motion 用 `MotionConfig reducedMotion="always"`；`fly.ts` 与 `useRolling` 自己检查并直接到位。
