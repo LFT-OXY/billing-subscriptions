@@ -160,29 +160,30 @@ function ReceiptAndStats({ preview }: { preview: ImportPreview }) {
       return;
     }
     // 新打的一行总在纸的最上方（出票口下方）：整条纸按这一行的高度往下推，文字随后淡入
-    const line = el.querySelector<HTMLElement>('[data-line]');
+    const line = el.querySelector<HTMLElement>('[data-newest]');
     if (!line) return;
     el.animate([{ transform: `translateY(${-line.offsetHeight}px)` }, { transform: 'none' }], { duration: LINE_PUSH_MS, easing: EASE_OUT_CSS });
     line.animate([{ opacity: 0 }, { opacity: 1 }], { duration: LINE_FADE_MS, delay: 60, easing: 'ease-out', fill: 'backwards' });
   }, [rm, printed]);
   const body = (n: number) => (
     <>
-      {sample.length > 0 && n > sample.length && <p data-line className="receipt-note receipt-done num">{im.receiptDone(sample.length, toDrafts)}</p>}
-      <ul aria-label={im.receipt}>
-        {sample.length === 0 ? n > 0 && <li data-line className="receipt-empty">{im.receiptEmpty}</li> : sample.slice(0, n).map((x, i) => (
-          <li key={i} data-line className="receipt-line">
+      {sample.length > 0 && n > sample.length && <p data-newest className="receipt-note receipt-done num">{im.receiptDone(sample.length, toDrafts)}</p>}
+      {/* DOM 与读屏按账单原顺序；视觉上倒过来，最先打的一行在最下面（像真小票一样被后打的行推下去） */}
+      <ul aria-label={im.receipt} className="flex flex-col-reverse">
+        {sample.length === 0 ? n > 0 && <li data-newest className="receipt-empty">{im.receiptEmpty}</li> : sample.slice(0, n).map((x, i) => (
+          <li key={i} data-newest={i === n - 1 || undefined} className="receipt-line">
             <span className="receipt-note num">{x.date.slice(5).replace('-', '/')}</span>
             <span className="truncate">{x.merchantName}</span>
             <Money value={x.amount} currency={x.currency} sign={x.kind !== 'expense'} className="font-semibold whitespace-nowrap" />
           </li>
-        )).reverse()}
+        ))}
       </ul>
       <p className="receipt-note receipt-stub">{im.receiptStub(preview.platformLabel)}</p>
     </>
   );
   return (
     <>
-      <div className="grid justify-items-center rounded-inner bg-inset px-3 pt-6">
+      <div className="grid justify-items-center rounded-inner bg-inset px-3 pt-6 pb-6">
         <div className="receipt-slot" aria-hidden />
         <div className="receipt-window">
           {/* 按打完后的高度占位，打印过程中下方的统计不跟着往下跳 */}

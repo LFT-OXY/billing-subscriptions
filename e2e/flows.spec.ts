@@ -252,6 +252,20 @@ test('导入账单：预览 → 导入 → 对应付款方式 → 选分类确�
     '2026-12-01 09:00:00,投资理财,余额宝,/,余额宝-单次转入,不计收支,500.00,余额,交易成功,2026120122001400904\t,\t,,',
   ].join('\r\n'), 'gb18030');
   await page.goto('/import');
+  // 解析失败：沿用原来的报错，不出现小票
+  await page.locator('input[type=file]').setInputFiles({ name: '不是账单.csv', mimeType: 'text/csv', buffer: Buffer.from('hello') });
+  await expect(page.getByRole('alert').filter({ hasText: '无法识别的账单文件' })).toBeVisible();
+  await expect(page.locator('[data-receipt]')).toHaveCount(0);
+  // 超过 8 条进草稿箱：小票只打前 8 条（账单原顺序），末行写明共几条；日期写死在 2026 年，只预览不导入
+  const many = iconv.encode([
+    '交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,',
+    ...Array.from({ length: 10 }, (_, i) => `2026-11-${String(20 - i).padStart(2, '0')} 12:00:00,餐饮美食,商户${i + 1},x,午饭,支出,${i + 1}.00,余额,交易成功,20261120220014009${String(i).padStart(2, '0')}\t,\t,,`),
+  ].join('\r\n'), 'gb18030');
+  await page.locator('input[type=file]').setInputFiles({ name: '十条.csv', mimeType: 'text/csv', buffer: many });
+  // 先等末行打出（打印结束），再数行数：打印途中恰好打到第 8 行时也会是 8 行
+  await expect(page.locator('[data-receipt]').getByText('前 8 条 · 共 10 条进草稿箱')).toBeVisible();
+  await expect(page.getByRole('list', { name: '将进草稿箱的交易' }).getByRole('listitem')).toHaveText(Array.from({ length: 8 }, (_, i) => `11/${20 - i}商户${i + 1}¥${i + 1}.00`));
+  await page.getByRole('button', { name: '换一个文件' }).click();
   // 整份都被跳过的账单：小票只打一行空提示，统计照常出现
   const skippedOnly = iconv.encode([
     '交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,',
@@ -281,8 +295,8 @@ test('导入账单：预览 → 导入 → 对应付款方式 → 选分类确�
 
   await page.locator('input[type=file]').setInputFiles({ name: '支付宝交易明细.csv', mimeType: 'text/csv', buffer: csv });
   await expect(page.getByText('识别为 支付宝 · 支付宝 App CSV')).toBeVisible();
-  // 小票逐行打出将进草稿箱的两条（新打的一行在出票口下方，最先打的在最下面），跳过的不出现
-  await expect(receipt.getByRole('listitem')).toHaveText(['12/03瑞幸咖啡¥13.90', '12/04盒马¥86.40']);
+  // 小票逐行打出将进草稿箱的两条，读屏按账单原顺序（视觉上最先打的在最下面），跳过的不出现
+  await expect(receipt.getByRole('listitem')).toHaveText(['12/04盒马¥86.40', '12/03瑞幸咖啡¥13.90']);
   await expect(page.locator('[data-receipt]').getByText('共 2 条进草稿箱')).toBeVisible();
   await expect(page.locator('dl').getByText('将进入草稿箱').locator('..')).toContainText('2');
   await expect(page.locator('dl').getByText('交易关闭，跳过').locator('..')).toContainText('1');
