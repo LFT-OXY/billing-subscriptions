@@ -15,6 +15,8 @@ export const EASE_SWEEP_CSS = 'cubic-bezier(.4,0,.2,1)';
 export const EASE_INTRO_FLY_CSS = 'cubic-bezier(.55,0,.2,1)';
 /** 草稿箱金额小胶囊沿弧线飞行（「页面反馈动效 → 草稿箱批量确认」） */
 export const EASE_CHIP_FLY_CSS = 'cubic-bezier(.45,0,.25,1)';
+/** 浏览器内置的 ease-out 关键字（记一笔刷卡高光、小票文字淡入），取自原型 app.js */
+export const EASE_OUT_KEYWORD = 'ease-out';
 
 // 时长令牌（毫秒，同 --dur-s / --dur-m / --dur-l）；motion 的 transition 用秒，写成 DUR_M / 1000
 export const DUR_S = 160;
@@ -22,6 +24,8 @@ export const DUR_M = 240;
 export const DUR_L = 320;
 /** 减少动效时淡入淡出的上限（「页面反馈动效」统一要求 ≤200ms） */
 export const RM_FADE_MS = 200;
+/** 减少动效时 Animate UI 组件（对话框、遮罩、下拉、弹层、悬停提示）的时长倍数：最长的令牌 0.5s 乘 0.4 后为 200ms */
+export const RM_TEMPO = 0.4;
 /** 数字滚动时长（统计图表金额、导入统计格） */
 export const ROLL_MS = 500;
 

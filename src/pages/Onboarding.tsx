@@ -12,6 +12,8 @@ import { t } from '@/lib/i18n';
 import { EASE_OUT } from '@/lib/motion';
 import { toast } from '@/lib/toast';
 
+/** 引导步骤切换的淡入平移（沿用原值，规范未写） */
+const STEP_MS = 200;
 const ob = t.ui.onboarding;
 /** 首次登录的引导：欢迎 → 添加第一个来源 → 导入第一份账单或添加第一个订阅；随时可跳过，跳过后各页显示空状态 */
 export function Onboarding({ hasAccounts }: { hasAccounts: boolean }) {
@@ -41,7 +43,7 @@ export function Onboarding({ hasAccounts }: { hasAccounts: boolean }) {
         ))}
       </ol>
       <AnimatePresence mode="wait" initial={false}>
-        <motion.div key={step} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }} transition={{ duration: 0.2, ease: EASE_OUT }}>
+        <motion.div key={step} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }} transition={{ duration: STEP_MS / 1000, ease: EASE_OUT }}>
           {step === 1 && (
             <>
               <h1 id="ob-title" className="text-[26px] leading-tight font-bold">{ob.welcomeTitle}</h1>

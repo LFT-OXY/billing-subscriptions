@@ -1,6 +1,8 @@
 "use client"
 
 import { Select as SelectPrimitive } from "@animate-ui/react/primitives/base-ui/select"
+import { Select as BaseSelect } from "@base-ui/react/select"
+import { reduced } from "@/lib/motion"
 import { CheckIcon, ChevronsUpDownIcon } from "lucide-react"
 import { cn } from "cn"
 
@@ -66,7 +68,9 @@ function Select({
           className
         )}
       >
-        <SelectPrimitive.Value className="min-w-0 truncate data-placeholder:text-text-2" placeholder={placeholder} />
+        {/* Animate UI 的选中值切换带模糊和位移、不看减少动效；减少动效时换成 Base UI 原样的值，直接切换 */}
+        {reduced() ? <BaseSelect.Value className="min-w-0 truncate data-placeholder:text-text-2" placeholder={placeholder} />
+          : <SelectPrimitive.Value className="min-w-0 truncate data-placeholder:text-text-2" placeholder={placeholder} />}
         <SelectPrimitive.Icon className="flex shrink-0 text-text-2">
           <ChevronsUpDownIcon className="size-4" aria-hidden />
         </SelectPrimitive.Icon>

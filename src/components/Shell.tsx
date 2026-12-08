@@ -13,7 +13,10 @@ import { api } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { useIntroPhase } from '@/lib/intro';
 import { useLedgerAction, useMe, useOverview, useReminders } from '@/lib/queries';
+import { EASE_OUT } from '@/lib/motion';
 
+/** 页面切换的淡入上移（沿用原值，规范未写） */
+const PAGE_ENTER_MS = 200;
 const n = t.ui.nav;
 const TABS = [
   { to: '/', key: 'overview', label: n.overview, icon: LayoutGrid },
@@ -48,7 +51,7 @@ function Brand({ page, scrolled }: { page: string; scrolled: boolean }) {
     <Link to="/" className="flex min-w-0 items-center gap-2.5 text-[16px] font-semibold" aria-label={t.app.name}>
       <span data-intro-target className="grid size-[30px] shrink-0 place-items-center rounded-[9px] bg-accent-c text-white shadow-[0_2px_6px_rgba(10,132,255,.35)]"><CalendarCheck className="size-[18px]" aria-hidden /></span>
       <span className="truncate">{t.app.name}</span>
-      <span aria-hidden className={cn('truncate border-l border-sep pl-2.5 text-[15px] font-medium text-text-2 transition-[opacity,transform] duration-[240ms]', scrolled ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1')}>{page}</span>
+      <span aria-hidden className={cn('truncate border-l border-sep pl-2.5 text-[15px] font-medium text-text-2 transition-[opacity,transform] duration-(--dur-m)', scrolled ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1')}>{page}</span>
     </Link>
   );
 }
@@ -164,11 +167,11 @@ export function Shell({ children, reduceMotion }: { children: ReactNode; reduceM
     <div className="min-h-dvh">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[300] focus:rounded-lg focus:bg-card focus:px-3 focus:py-2">{t.ui.common.skip}</a>
       {/* 桌面：顶部悬浮胶囊；滚动超过约 24px 收缩为浮动毛玻璃胶囊 */}
-      <header className={cn('sticky top-0 z-40 hidden transition-[padding] duration-[240ms] md:block', scrolled ? 'py-2' : 'py-5')}>
-        <div data-scrim="top" aria-hidden className={cn('scrim-top pointer-events-none absolute inset-x-0 top-0 -bottom-7 -z-10 transition-opacity duration-[240ms]', scrolled ? 'opacity-100' : 'opacity-0')} />
+      <header className={cn('sticky top-0 z-40 hidden transition-[padding] duration-(--dur-m) md:block', scrolled ? 'py-2' : 'py-5')}>
+        <div data-scrim="top" aria-hidden className={cn('scrim-top pointer-events-none absolute inset-x-0 top-0 -bottom-7 -z-10 transition-opacity duration-(--dur-m)', scrolled ? 'opacity-100' : 'opacity-0')} />
         <div className="mx-auto grid max-w-[1264px] grid-cols-[1fr_auto_1fr] items-center gap-4 px-8">
           <Brand page={pageName} scrolled={scrolled} />
-          <nav aria-label={n.main} className={cn('flex items-center gap-1 rounded-full p-1 transition-[background-color,box-shadow] duration-[240ms]', scrolled ? 'glass shadow-pop hairline' : 'bg-fill')}>
+          <nav aria-label={n.main} className={cn('flex items-center gap-1 rounded-full p-1 transition-[background-color,box-shadow] duration-(--dur-m)', scrolled ? 'glass shadow-pop hairline' : 'bg-fill')}>
             {TABS.map((tab) => (
               <NavLink key={tab.key} to={tab.to} end={tab.to === '/'} data-nav={tab.key} aria-current={active === tab.key ? 'page' : undefined}
                 className="relative flex h-10 items-center rounded-full px-[22px] text-[15px] font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
@@ -188,9 +191,9 @@ export function Shell({ children, reduceMotion }: { children: ReactNode; reduceM
         </div>
       </header>
       {/* 手机：顶部大标题在页面内；滚动后出现居中小标题 */}
-      <header className={cn('sticky top-0 z-40 flex h-14 items-center justify-between px-4 transition-[background-color] duration-[240ms] md:hidden', scrolled && 'glass glass-pop hairline')}>
+      <header className={cn('sticky top-0 z-40 flex h-14 items-center justify-between px-4 transition-[background-color] duration-(--dur-m) md:hidden', scrolled && 'glass glass-pop hairline')}>
         <span className="w-[84px]" />
-        <span className={cn('text-[17px] font-semibold transition-opacity duration-[240ms]', scrolled ? 'opacity-100' : 'opacity-0')} aria-hidden={!scrolled}>{pageName}</span>
+        <span className={cn('text-[17px] font-semibold transition-opacity duration-(--dur-m)', scrolled ? 'opacity-100' : 'opacity-0')} aria-hidden={!scrolled}>{pageName}</span>
         <div className="flex w-[84px] items-center justify-end gap-1">
           <Reminders />
           {me.data && <AvatarMenu username={me.data.user.username} onLogout={logout} />}
@@ -200,7 +203,7 @@ export function Shell({ children, reduceMotion }: { children: ReactNode; reduceM
       <main id="main" className="mx-auto max-w-[1264px] px-4 pb-32 md:px-8 md:pb-16">
         {/* 页面切换：轻微位移加淡入，不阻塞点击；减少动效时只淡入 */}
         {/* 开场播放中正文透明，设 inert 不让点到、不让 Tab 进去；点在这里仍会结束开场（监听在 window 捕获阶段） */}
-        <motion.div key={loc.pathname} inert={hold} initial={{ opacity: 0, y: 6 }} animate={hold ? { opacity: 0, y: 6 } : { opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}>
+        <motion.div key={loc.pathname} inert={hold} initial={{ opacity: 0, y: 6 }} animate={hold ? { opacity: 0, y: 6 } : { opacity: 1, y: 0 }} transition={{ duration: PAGE_ENTER_MS / 1000, ease: EASE_OUT }}>
           {children}
         </motion.div>
       </main>

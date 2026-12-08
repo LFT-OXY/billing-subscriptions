@@ -11,7 +11,7 @@ import { DatePicker } from '@/components/ui/calendar';
 import { api, ApiError, type Result } from '@/lib/api';
 import { CURRENCIES, t, toMinor, type Currency } from '@/lib/i18n';
 import { useAccounts, useCategories, useLedgerAction, useMe } from '@/lib/queries';
-import { DUR_M, DUR_S, EASE_OUT_CSS, reduced } from '@/lib/motion';
+import { DUR_M, DUR_S, EASE_OUT_CSS, EASE_OUT_KEYWORD, reduced } from '@/lib/motion';
 
 const Ctx = createContext<{ open: () => void }>({ open: () => {} });
 export const useQuickAdd = () => useContext(Ctx);
@@ -86,7 +86,7 @@ function useSourceCard(name: string | undefined) {
         { transform: 'translateX(-160%) skewX(-18deg)', opacity: 0 },
         { opacity: 1, offset: 0.25 },
         { transform: 'translateX(330%) skewX(-18deg)', opacity: 0 },
-      ], { duration: SWIPE_MS, easing: 'ease-out' }));
+      ], { duration: SWIPE_MS, easing: EASE_OUT_KEYWORD }));
     }
   };
   return { ref, shown, swipe };

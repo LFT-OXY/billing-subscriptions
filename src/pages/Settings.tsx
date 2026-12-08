@@ -194,7 +194,7 @@ function Personal({ me }: { me: Me }) {
       <Row label={st.glassTint} hint={st.glassTintHint}>
         <Segmented label={st.glassTint} value={s.glassTint} onChange={(glassTint) => save.mutate({ glassTint })} options={GLASS_TINTS.map((k) => ({ value: k, label: st.glassTints[k] }))} />
       </Row>
-      <div className="lg-stage mb-3.5 h-[176px]" data-glass-preview>
+      <div className="lg-stage lg-halo mb-3.5 h-[176px]" data-glass-preview>
         <GlassCard size="preview" />
       </div>
       <Row label={st.reduceMotion} hint={st.reduceMotionHint}><Switch checked={s.reduceMotion} onCheckedChange={(v) => save.mutate({ reduceMotion: v })} aria-label={st.reduceMotion} /></Row>

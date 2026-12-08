@@ -10,7 +10,7 @@ import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
 import { useAccounts, useBatches, useDrafts, useLedgerAction } from '@/lib/queries';
-import { DUR_L, EASE_OUT_CSS, reduced, useRolling } from '@/lib/motion';
+import { DUR_L, EASE_OUT_CSS, EASE_OUT_KEYWORD, reduced, useRolling } from '@/lib/motion';
 import type { Batch, ImportPreview } from '@/lib/types';
 
 const im = t.ui.import;
@@ -164,7 +164,7 @@ function ReceiptAndStats({ preview }: { preview: ImportPreview }) {
     const line = el.querySelector<HTMLElement>('[data-newest]');
     if (!line) return;
     el.animate([{ transform: `translateY(${-line.offsetHeight}px)` }, { transform: 'none' }], { duration: LINE_PUSH_MS, easing: EASE_OUT_CSS });
-    line.animate([{ opacity: 0 }, { opacity: 1 }], { duration: LINE_FADE_MS, delay: LINE_FADE_AT, easing: 'ease-out', fill: 'backwards' });
+    line.animate([{ opacity: 0 }, { opacity: 1 }], { duration: LINE_FADE_MS, delay: LINE_FADE_AT, easing: EASE_OUT_KEYWORD, fill: 'backwards' });
   }, [rm, printed]);
   const body = (n: number) => (
     <>

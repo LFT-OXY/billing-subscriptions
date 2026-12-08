@@ -336,7 +336,9 @@ html.dark[data-glass-tint="warm"] { --g-tint: rgba(160, 148, 134, 0.24); }
   .lg-name { margin: 0; font-size: 7.4cqw; font-weight: 600; line-height: 1.3; letter-spacing: 0.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lg-card[data-size="mini"] .lg-name { font-size: max(13px, 6.4cqw); }
   /* 迷你卡的小字是界面说明（付款来源 / 入账来源）：按字号表辅助说明 13px、次文字色 */
-  .lg-card[data-size="mini"] .lg-caption { font-size: 13px; letter-spacing: 0; color: var(--text-2); }
+  /* 迷你卡说明字压在半透明玻璃与蓝色光晕上：--text-2 实测浅色最低 3.3、深色 1.7，改用 --text，深色再垫一圈淡暗光，实测 ≥4.5:1 */
+  .lg-card[data-size="mini"] .lg-caption { font-size: 13px; letter-spacing: 0; color: var(--text); }
+  .dark .lg-card[data-size="mini"] .lg-caption { text-shadow: 0 0 4px rgb(0 0 0 / 0.35); }
   .lg-caption { display: block; margin-top: 0.8cqw; font-size: max(10px, 2.9cqw); font-weight: 510; letter-spacing: 0.08em; color: var(--g-ink-2); }
   .lg-guilloche { position: absolute; right: -10cqw; bottom: -16cqw; width: 64cqw; height: 64cqw; opacity: 0.14; pointer-events: none; }
   /* 设置页预览台：点阵底给玻璃边缘一些可折射的内容（光斑只在开场用） */
@@ -344,7 +346,7 @@ html.dark[data-glass-tint="warm"] { --g-tint: rgba(160, 148, 134, 0.24); }
     display: grid; place-items: center; overflow: hidden; border-radius: var(--r-inner); background-color: var(--inset);
     background-image: radial-gradient(circle, var(--g-dot) 1px, transparent 1.6px); background-size: 18px 18px; background-position: center;
   }
-  /* 记一笔迷你卡的小舞台：卡片背后垫一层低透明度蓝色光晕（以 #0A84FF 为主，右下一点紫），让玻璃折射出颜色；不是开场的整屏光斑 */
+  /* 记一笔迷你卡、设置页色调预览的小舞台：卡片背后垫一层低透明度蓝色光晕（以 #0A84FF 为主，右下一点紫），让玻璃折射出颜色；不是开场的整屏光斑 */
   .lg-stage.lg-halo {
     background-image:
       radial-gradient(ellipse 34% 46% at 42% 48%, color-mix(in srgb, var(--blob-1) 70%, transparent), transparent),
@@ -418,3 +420,6 @@ html.rm *, html.rm *::before, html.rm *::after { animation-duration: 1ms !import
 html.rm .lg-sheen { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { .intro-blob { animation: none !important; } }
 html.rm .intro-blob { animation: none !important; }
+/* 加载骨架的脉冲在减少动效时停住 */
+@media (prefers-reduced-motion: reduce) { .animate-pulse { animation: none !important; } }
+html.rm .animate-pulse { animation: none !important; }

@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { formatMoney, t, type Currency } from '@/lib/i18n';
 import { motion } from 'motion/react';
-import { EASE_OUT, useRolling } from '@/lib/motion';
+import { DUR_L, EASE_OUT, useRolling } from '@/lib/motion';
 import { weekdayIndex } from '@shared/dates.ts';
 import type { Category, PeriodView, Tone } from '@/lib/types';
 import type { SelectItems } from '@/components/ui/select';
@@ -73,7 +73,7 @@ export function SubIcon({ name, icon, size = 36, className, layoutId }: { name: 
   }
   // 带 layoutId 时作为共享元素：从总览钱包卡片平滑过渡到订阅详情
   return (
-    <motion.span layoutId={layoutId} transition={{ duration: 0.32, ease: EASE_OUT }} aria-hidden className={cn('inline-grid shrink-0 place-items-center font-semibold text-white', className)}
+    <motion.span layoutId={layoutId} transition={{ duration: DUR_L / 1000, ease: EASE_OUT }} aria-hidden className={cn('inline-grid shrink-0 place-items-center font-semibold text-white', className)}
       style={{ width: size, height: size, borderRadius: size * 0.28, background: bg, fontSize: size * (ch.length > 1 ? 0.38 : 0.44) }}>
       {ch}
     </motion.span>

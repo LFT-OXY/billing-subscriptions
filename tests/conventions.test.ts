@@ -144,21 +144,20 @@ describe('日期、下拉、复选、单选与悬停提示用组件库，不用�
   });
 });
 
-describe('七处页面动效的曲线与时长不手写（design-system.md「动效令牌」「液态玻璃卡」「页面反馈动效」）', () => {
-  // 01–07 七处动效所在的文件；曲线只在 src/lib/motion.ts 定义，时长与依次间隔写成具名常量
-  const MOTION_FILES = ['src/components/Intro.tsx', 'src/components/GlassCard.tsx', 'src/components/QuickAdd.tsx', 'src/components/RankBars.tsx', 'src/pages/Overview.tsx',
-    'src/pages/Drafts.tsx', 'src/pages/Reports.tsx', 'src/pages/Import.tsx', 'src/pages/SubscriptionDetail.tsx', 'src/lib/fly.ts'];
-  const scan = (bad: RegExp) => MOTION_FILES.flatMap((f) => stripComments(readFileSync(path.join(root, f), 'utf8')).split('\n')
-    .flatMap((line, i) => (bad.test(line) ? [`${f}:${i + 1}  ${line.trim().slice(0, 100)}`] : [])));
-  it('曲线一律引用 motion.ts 的具名常量，不另写 cubic-bezier 或曲线数组', () => {
-    expect(scan(/cubic-bezier\(|\[0?\.\d+,\s*0?\.\d+,\s*0?\.\d+,\s*[\d.]+\]/)).toEqual([]);
+describe('动效的曲线与时长不手写（design-system.md「动效令牌」「液态玻璃卡」「页面反馈动效」）', () => {
+  // 曲线只在 src/lib/motion.ts 定义（CSS 里用 --ease-* / --dur-* 令牌），其余文件引用具名常量；时长与依次间隔写成具名常量
+  const MOTION = 'src/lib/motion.ts';
+  const scan = (bad: RegExp) => files(path.join(root, 'src'), /\.tsx?$/).filter((f) => rel(f) !== MOTION)
+    .flatMap((f) => stripComments(readFileSync(f, 'utf8')).split('\n').flatMap((line, i) => (bad.test(line) ? [`${rel(f)}:${i + 1}  ${line.trim().slice(0, 100)}`] : [])));
+  it('曲线一律引用 motion.ts 的具名常量：不另写 cubic-bezier、曲线数组、关键字曲线或 Tailwind 任意曲线', () => {
+    expect(scan(/cubic-bezier\(|\[0?\.\d+,\s*0?\.\d+,\s*0?\.\d+,\s*[\d.]+\]|['"`](ease|ease-in|ease-out|ease-in-out|linear)['"`]|\bease-\[/)).toEqual([]);
   });
-  it('duration / delay 与依次间隔不写裸数字', () => {
-    expect(scan(/\b(duration|delay)\s*[:=]\s*\{?\s*\(?\s*[\d.]|\bi \* [\d.]/)).toEqual([]);
+  it('duration / delay 与依次间隔不写裸数字，Tailwind 不写任意时长', () => {
+    expect(scan(/\b(duration|delay)\s*[:=]\s*\{?\s*\(?\s*[\d.]|\bi \* [\d.]|\b(duration|delay)-\[/)).toEqual([]);
   });
   it('减少动效判断与曲线只从 motion.ts 导入，fly.ts 不做转手再导出', () => {
-    const hits = files(path.join(root, 'src'), /\.tsx?$/).filter((f) => /import \{[^}]*\b(reduced|EASE_\w+)\b[^}]*\} from '@\/lib\/fly'/.test(readFileSync(f, 'utf8'))).map(rel);
-    expect(hits).toEqual([]);
-    expect(readFileSync(path.join(root, 'src/lib/fly.ts'), 'utf8')).not.toMatch(/^export \{/m);
+    const viaFly = /import\s*\{[^}]*\b(reduced|EASE_\w+|DUR_\w+)\b[^}]*\}\s*from\s*['"](@\/lib\/fly|(\.{1,2}\/)+(lib\/)?fly)['"]/;
+    expect(files(path.join(root, 'src'), /\.tsx?$/).filter((f) => viaFly.test(readFileSync(f, 'utf8'))).map(rel)).toEqual([]);
+    expect(readFileSync(path.join(root, 'src/lib/fly.ts'), 'utf8')).not.toMatch(/^\s*export\s*(\{|\*)/m);
   });
 });

@@ -22,6 +22,7 @@ import { api, ApiError } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { useAccounts, useMe } from '@/lib/queries';
 import { useApplyTheme } from '@/lib/theme';
+import { RM_TEMPO } from '@/lib/motion';
 import { Toaster } from '@/lib/toast';
 
 export function App() {
@@ -34,7 +35,7 @@ export function App() {
   }, []);
   const providers = (node: React.ReactNode) => (
     <MotionConfig reducedMotion={reduce ? 'always' : 'user'}>
-      <AnimateUIProvider reducedMotion={reduce ? 'always' : 'user'}>
+      <AnimateUIProvider reducedMotion={reduce ? 'always' : 'user'} tempo={reduce ? RM_TEMPO : undefined}>
         {node}
         <Toaster />
       </AnimateUIProvider>
