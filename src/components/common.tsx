@@ -80,9 +80,9 @@ export function SubIcon({ name, icon, size = 36, className, layoutId }: { name: 
   );
 }
 
-export function Money({ value, currency = 'CNY', sign, rolling, className }: { value: number; currency?: Currency; sign?: boolean; rolling?: boolean; className?: string }) {
+export function Money({ value, currency = 'CNY', sign, rolling, className, ...rest }: { value: number; currency?: Currency; sign?: boolean; rolling?: boolean; className?: string } & Omit<React.ComponentProps<'span'>, 'children'>) {
   const shown = useRolling(value);
-  return <span className={cn('num', className)}>{formatMoney(rolling ? shown : value, currency, { sign })}</span>;
+  return <span className={cn('num', className)} {...rest}>{formatMoney(rolling ? shown : value, currency, { sign })}</span>;
 }
 
 export function RollingCount({ n, className }: { n: number; className?: string }) {

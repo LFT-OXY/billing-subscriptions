@@ -1,15 +1,16 @@
-import { useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { cn } from 'cn';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, ArrowRight, Bot, Check, CheckCircle2, Copy, CreditCard, Download, FileText, RefreshCw, RotateCcw } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bot, Check, CheckCircle2, Copy, CreditCard, Download, FileText, Inbox, RefreshCw, RotateCcw } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Attachments } from '@/components/Attachments';
 import { Card, categoryItems, ConfirmDialog, ErrorState, Money, PageHeader, Segmented, SkeletonRows, SubIcon, md, mdw } from '@/components/common';
 import { Select } from '@/components/ui/select';
 import { api, ApiError, type Result } from '@/lib/api';
-import { flyToTransactions } from '@/lib/fly';
+import { EASE_OUT_CSS, flyChip, reduced } from '@/lib/fly';
 import { formatMoney, t } from '@/lib/i18n';
-import { EASE_OUT } from '@/lib/motion';
+import { EASE_OUT, useRolling } from '@/lib/motion';
 import { useAccounts, useCategories, useDrafts, useLedgerAction } from '@/lib/queries';
 import type { Account, Category, Draft } from '@/lib/types';
 import { SUB_DEFAULTS } from '@shared/subscription.ts';
@@ -20,6 +21,20 @@ const SRC_ICON = { alipay: FileText, wechat: FileText, ai: Bot, manual: FileText
 /** 手机上把 32px 高的小按钮点击区扩到 44px，视觉大小不变；伪元素按内边距盒定位（按钮有 1px 边框），所以上下各扩 7px */
 const TAP = "relative max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-[7px] max-md:after:content-['']";
 const EXIT = { opacity: 0, height: 0, transition: { duration: 0.24, ease: EASE_OUT } };
+/** 确认成功被移除的行：按 50ms 间隔上移淡出收拢（不收高度，收完再由剩余行的 layout 动画平滑上移）；减少动效时只做 160ms 淡出 */
+const landExit = (i: number) => (reduced() ? { opacity: 0, transition: { duration: 0.16 } } : { opacity: 0, y: -12, scale: 0.97, transition: { duration: 0.26, delay: i * 0.05, ease: EASE_OUT } });
+const ROW_LAYOUT = { layout: { duration: 0.32, ease: EASE_OUT } };
+/** 本次确认成功、待列表刷新后认领的行：at 为成功时刻，n 为服务端报的确认条数 */
+type Claim = { at: number; n: number; match: (d: Draft) => boolean };
+type Book = (n: number, match: (d: Draft) => boolean) => void;
+type Landing = Map<string, number>;
+/** 行退出时按 AnimatePresence 传入的 landing 决定：被确认的飞入收拢，其余（丢弃等）保持原来的收起 */
+const leaveVariants = (ids: string[]) => ({
+  leave: (m: Landing | undefined) => {
+    const idx = ids.map((id) => m?.get(id)).filter((x) => x !== undefined);
+    return idx.length ? landExit(Math.min(...idx)) : EXIT;
+  },
+});
 /** 同一批（整批 2 条以上）的 AI 草稿聚成一组，放在这一批第一条出现的位置；其余草稿各占一行 */
 function groupByBatch(items: Draft[]) {
   const out: (Draft | { batchId: string; items: Draft[] })[] = [];
@@ -41,8 +56,68 @@ export function Drafts() {
   const accounts = useAccounts();
   const cats = useCategories();
   const listRef = useRef<HTMLUListElement>(null);
-  const confirmAll = useLedgerAction(() => api.post<Result>('/api/drafts/confirm-all'), {
-    onDone: (r) => { if (r.ok) flyToTransactions(listRef.current?.querySelector('li') ?? null); },
+  const pillRef = useRef<HTMLSpanElement>(null);
+  // 已入账计数只记本次停留期间（组件卸载即清零）；确认成功先记一笔认领，等服务端返回后的列表里这些行真的没了再飞
+  const [booked, setBooked] = useState(0);
+  const [flights, setFlights] = useState<{ key: number; n: number; chips: { rect: DOMRect; text: string }[] }[]>([]);
+  const claims = useRef<Claim[]>([]);
+  const prevItems = useRef<Draft[]>([]);
+  const launched = useRef(new Set<number>());
+  const flightSeq = useRef(0);
+  const anims = useRef(new Set<Animation>());
+  const book: Book = (n, match) => { if (n > 0) claims.current.push({ at: Date.now(), n, match }); };
+  const items = q.data?.items;
+  const updatedAt = q.dataUpdatedAt;
+  // 只读不写 ref：同一份列表重复渲染结果相同；认领在下面的 layout effect 里消费
+  const landing = useMemo<Landing>(() => {
+    const m: Landing = new Map();
+    const live = claims.current.filter((c) => c.at <= updatedAt);
+    if (!items || !live.length) return m;
+    const now = new Set(items.map((d) => d.id));
+    for (const d of prevItems.current) if (!now.has(d.id) && live.some((c) => c.match(d))) m.set(d.id, m.size);
+    return m;
+  }, [items, updatedAt]);
+  useLayoutEffect(() => {
+    const live = claims.current.filter((c) => c.at <= updatedAt);
+    prevItems.current = items ?? [];
+    if (!live.length) return;
+    claims.current = claims.current.filter((c) => !live.includes(c));
+    const n = live.reduce((a, c) => a + c.n, 0);
+    // 被移除的行此时仍在退出动画里，按金额的位置量出起点
+    const chips = reduced() ? [] : [...landing.keys()].flatMap((id) => {
+      const amt = [...(listRef.current?.querySelectorAll(`[data-draft-id="${id}"] [data-fly-amount]`) ?? [])].find((el) => el.getClientRects().length > 0);
+      return amt ? [{ rect: amt.getBoundingClientRect(), text: amt.textContent ?? '' }] : [];
+    });
+    if (chips.length) setFlights((f) => [...f, { key: ++flightSeq.current, n, chips }]);
+    else setBooked((b) => b + n);
+  }, [items, updatedAt, landing]);
+  useEffect(() => {
+    const pill = pillRef.current;
+    if (!pill) return;
+    for (const f of flights) {
+      if (launched.current.has(f.key)) continue;
+      launched.current.add(f.key);
+      let left = f.chips.length;
+      f.chips.forEach((c, i) => {
+        const a = flyChip(c.rect, c.text, pill, i * 50, () => {
+          anims.current.delete(a);
+          if (--left) return;
+          setFlights((fs) => fs.filter((x) => x.key !== f.key));
+          setBooked((b) => b + f.n);
+          pill.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.14)' }, { transform: 'scale(1)' }], { duration: 360, easing: EASE_OUT_CSS });
+        });
+        anims.current.add(a);
+      });
+    }
+  }, [flights]);
+  // 离开页面时收掉还在飞的小胶囊
+  useEffect(() => { const all = anims.current; return () => all.forEach((a) => a.cancel()); }, []);
+  const shownBooked = useRolling(booked);
+  // 确认掉最后几条时列表先留着播完收拢，再换成空状态
+  const [drained, setDrained] = useState<Draft[] | null>(null);
+  const showList = !!items?.length || (landing.size > 0 && drained !== items);
+  const confirmAll = useLedgerAction(() => api.post<Result<{ confirmed: number }>>('/api/drafts/confirm-all'), {
+    onDone: (r) => { if (r.ok) book((r.data as { confirmed: number } | undefined)?.confirmed ?? 0, (d) => d.kind === 'transaction'); },
   });
   const counts = q.data?.counts;
   const clean = q.data?.summary.clean ?? 0;
@@ -51,13 +126,21 @@ export function Drafts() {
     <>
       <PageHeader title={dr.title} subtitle={counts ? dr.lead(counts.all) : ' '}
         actions={<>
+          {(booked > 0 || flights.length > 0) && (
+            <motion.span ref={pillRef} data-booked aria-hidden initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2, ease: EASE_OUT }}
+              className={cn('num inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[15px] font-medium whitespace-nowrap transition-colors', booked > 0 ? 'bg-ok-soft' : 'bg-fill')}>
+              {booked > 0 ? <CheckCircle2 className="size-[18px] text-ok-text" aria-hidden /> : <Inbox className="size-[18px] text-text-2" aria-hidden />}
+              {dr.booked(shownBooked)}
+            </motion.span>
+          )}
+          <p className="sr-only" role="status">{booked > 0 ? dr.booked(booked) : ''}</p>
           <Link to="/import" className={buttonVariants({ variant: 'secondary' })}><Download aria-hidden />{dr.importBill}</Link>
           <Button disabled={!clean || confirmAll.isPending} onClick={() => confirmAll.mutate(undefined)}><Check aria-hidden />{dr.confirmAll(clean)}</Button>
         </>} />
       <Segmented<Filter> label={dr.title} value={filter} onChange={(f) => setParams(f === 'all' ? {} : { filter: f }, { replace: true })} className="mb-4 max-w-full overflow-x-auto"
         options={(['all', 'problems', 'import', 'ai'] as const).map((k) => ({ value: k, label: <>{dr.filters[k]} <span className="ml-1 font-medium">{counts?.[k] ?? ''}</span></> }))} />
       {q.data && q.data.unmapped.length > 0 && <UnmappedBanner items={q.data.unmapped} accounts={accs} />}
-      {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card> : q.isPending ? <Card><SkeletonRows rows={5} /></Card> : !q.data.items.length ? (
+      {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card> : q.isPending ? <Card><SkeletonRows rows={5} /></Card> : !showList ? (
         <Card className="flex flex-col items-center py-12 text-center">
           <motion.span initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 0.24, ease: EASE_OUT }} className="mb-3 grid size-14 place-items-center rounded-full bg-ok-soft text-ok-text"><CheckCircle2 className="size-7" aria-hidden /></motion.span>
           {counts?.all ? <p className="text-[17px] font-semibold">{dr.emptyFilter}</p> : <><p className="text-[17px] font-semibold">{dr.doneTitle}</p><p className="mt-1 max-w-[40ch] text-[15px] text-text-2">{dr.doneLead}</p>
@@ -66,17 +149,17 @@ export function Drafts() {
       ) : (
         <Card className="px-5 py-1">
           <ul ref={listRef}>
-            <AnimatePresence initial={false}>
+            <AnimatePresence initial={false} custom={landing} onExitComplete={() => setDrained(items ?? null)}>
               {groupByBatch(q.data.items).map((g) => 'items' in g ? (
-                <motion.li key={`batch-${g.batchId}`} layout="position" exit={EXIT} className="-mx-3 overflow-hidden border-t border-sep py-3 first:border-t-0">
+                <motion.li key={`batch-${g.batchId}`} layout="position" transition={ROW_LAYOUT} variants={leaveVariants(g.items.map((d) => d.id))} exit="leave" className="-mx-3 overflow-hidden border-t border-sep py-3 first:border-t-0">
                   {/* 同批草稿放在浅底分组里，批次行在组顶；负外边距放在 li 上，免得浅底被 li 的 overflow-hidden 裁掉 */}
                   <div className="rounded-inner bg-fill/60 px-3">
-                    <AiBatchHead d={g.items[0]} />
+                    <AiBatchHead d={g.items[0]} book={book} />
                     <ul>
-                      <AnimatePresence initial={false}>
+                      <AnimatePresence initial={false} custom={landing}>
                         {g.items.map((d) => (
-                          <motion.li key={d.id} layout="position" exit={EXIT} className="overflow-hidden border-t border-sep">
-                            <DraftRow d={d} accounts={accs} cats={cats.data?.items ?? []} />
+                          <motion.li key={d.id} data-draft-id={d.id} layout="position" transition={ROW_LAYOUT} variants={leaveVariants([d.id])} exit="leave" className="overflow-hidden border-t border-sep">
+                            <DraftRow d={d} accounts={accs} cats={cats.data?.items ?? []} book={book} />
                           </motion.li>
                         ))}
                       </AnimatePresence>
@@ -84,8 +167,8 @@ export function Drafts() {
                   </div>
                 </motion.li>
               ) : (
-                <motion.li key={g.id} layout="position" exit={EXIT} className="overflow-hidden border-t border-sep first:border-t-0">
-                  <DraftRow d={g} accounts={accs} cats={cats.data?.items ?? []} />
+                <motion.li key={g.id} data-draft-id={g.id} layout="position" transition={ROW_LAYOUT} variants={leaveVariants([g.id])} exit="leave" className="overflow-hidden border-t border-sep first:border-t-0">
+                  <DraftRow d={g} accounts={accs} cats={cats.data?.items ?? []} book={book} />
                 </motion.li>
               ))}
             </AnimatePresence>
@@ -96,8 +179,9 @@ export function Drafts() {
   );
 }
 
-function DraftRow({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: Category[] }) {
-  return d.kind === 'transaction' ? <TxDraft d={d} accounts={accounts} cats={cats} /> : d.kind === 'subscription' ? <SubDraft d={d} /> : <ProposalDraft d={d} accounts={accounts} cats={cats} />;
+// 修改 / 删除提议不是入账，确认后不进「已入账」计数
+function DraftRow({ d, accounts, cats, book }: { d: Draft; accounts: Account[]; cats: Category[]; book: Book }) {
+  return d.kind === 'transaction' ? <TxDraft d={d} accounts={accounts} cats={cats} book={book} /> : d.kind === 'subscription' ? <SubDraft d={d} book={book} /> : <ProposalDraft d={d} accounts={accounts} cats={cats} />;
 }
 
 function UnmappedBanner({ items, accounts }: { items: { platform: string; raw: string; count: number }[]; accounts: Account[] }) {
@@ -150,9 +234,11 @@ function Head({ d }: { d: Draft }) {
   );
 }
 /** 批次行：条数与按钮都按整批待处理的草稿算（服务端给出，不受当前筛选影响），与整批操作的实际范围一致 */
-function AiBatchHead({ d }: { d: Draft }) {
+function AiBatchHead({ d, book }: { d: Draft; book: Book }) {
   const [asking, setAsking] = useState(false);
-  const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/batches/${d.batchId}/confirm`));
+  const confirm = useLedgerAction(() => api.post<Result<{ confirmed: number }>>(`/api/drafts/batches/${d.batchId}/confirm`), {
+    onDone: (r) => { if (r.ok) book((r.data as { confirmed: number } | undefined)?.confirmed ?? 0, (x) => x.batchId === d.batchId && x.kind === 'transaction'); },
+  });
   const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/batches/${d.batchId}/discard`), { onDone: () => setAsking(false) });
   return (
     <div data-ai-batch={d.batchId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
@@ -177,9 +263,8 @@ function Blockers({ d }: { d: Draft }) {
   );
 }
 
-function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: Category[] }) {
+function TxDraft({ d, accounts, cats, book }: { d: Draft; accounts: Account[]; cats: Category[]; book: Book }) {
   const p = d.payload;
-  const rowRef = useRef<HTMLDivElement>(null);
   const [categoryId, setCategoryId] = useState(p.categoryId ?? '');
   const [categoryError, setCategoryError] = useState('');
   const update = useLedgerAction((edits: Record<string, unknown>) => api.put<Result>(`/api/drafts/${d.id}`, edits), { silent: true });
@@ -192,7 +277,7 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
   };
   const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, { edits: categoryId !== (p.categoryId ?? '') ? { categoryId: categoryId || null } : {} }), {
     fieldErrors: ['categoryId'],
-    onDone: (r) => r.ok && flyToTransactions(rowRef.current),
+    onDone: (r) => { if (r.ok) book(1, (x) => x.id === d.id); },
   });
   // 服务端以 categoryId 拒绝（分类已删除、收支类型对不上）时，原因显示在分类下拉下方
   const confirmTx = () => confirm.mutate(undefined, { onError: (e) => { if (e instanceof ApiError && e.field === 'categoryId') setCategoryError(e.message); } });
@@ -201,12 +286,12 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
   const sign = p.kind === 'expense' ? -p.amount : p.amount;
   const unresolvedDup = d.flags.suspectedDuplicateOf && !d.flags.duplicateResolved;
   return (
-    <div ref={rowRef} className="grid gap-3 py-4 sm:grid-cols-[1fr_auto_148px] sm:gap-5">
+    <div className="grid gap-3 py-4 sm:grid-cols-[1fr_auto_148px] sm:gap-5">
       <div className="min-w-0">
         <Head d={d} />
         <div className="flex items-baseline justify-between gap-3">
           <p className="truncate text-[17px] font-semibold">{p.merchantName || t.kind[p.kind]}</p>
-          <Money value={sign} currency={p.currency} sign={p.kind !== 'expense'} className="text-[17px] font-semibold sm:hidden" />
+          <Money value={sign} currency={p.currency} sign={p.kind !== 'expense'} className="text-[17px] font-semibold sm:hidden" data-fly-amount />
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-[14px] text-text-2">
           {d.flags.needsManual && (
@@ -228,7 +313,7 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
         <Blockers d={{ ...d, blockers: d.blockers.filter((b) => !(b.code === 'unknownMerchant' && categoryId) && !(b.code === 'categoryInvalid' && (categoryId !== (p.categoryId ?? '') || categoryError))) }} />
         <Attachments items={d.attachments} className="mt-3" />
       </div>
-      <Money value={sign} currency={p.currency} sign={p.kind !== 'expense'} className="hidden pt-6 text-right text-[17px] font-semibold sm:block" />
+      <Money value={sign} currency={p.currency} sign={p.kind !== 'expense'} className="hidden pt-6 text-right text-[17px] font-semibold sm:block" data-fly-amount />
       <div className="flex flex-wrap items-start gap-2 sm:flex-col sm:items-stretch">
         {unresolvedDup ? (
           <>
@@ -247,9 +332,9 @@ function TxDraft({ d, accounts, cats }: { d: Draft; accounts: Account[]; cats: C
   );
 }
 
-function SubDraft({ d }: { d: Draft }) {
+function SubDraft({ d, book }: { d: Draft; book: Book }) {
   const p = d.payload;
-  const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, {}));
+  const confirm = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/confirm`, {}), { onDone: (r) => { if (r.ok) book(1, (x) => x.id === d.id); } });
   const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/discard`));
   return (
     <div className="grid gap-3 py-4 sm:grid-cols-[1fr_auto]">
@@ -260,7 +345,7 @@ function SubDraft({ d }: { d: Draft }) {
           <div className="min-w-0">
             <p className="text-[13px] font-medium text-accent-text">{dr.subDraft}</p>
             <p className="truncate text-[17px] font-semibold">{p.name}</p>
-            <p className="num text-[14px] text-text-2">{p.cycle ? t.cycleLabel(p.cycle.every, p.cycle.unit) : ''} · {formatMoney(p.amount, p.currency)}{p.startDate ? ` · ${t.ui.subForm.start} ${md(p.startDate)}` : ''}</p>
+            <p className="num text-[14px] text-text-2">{p.cycle ? t.cycleLabel(p.cycle.every, p.cycle.unit) : ''} · <span data-fly-amount>{formatMoney(p.amount, p.currency)}</span>{p.startDate ? ` · ${t.ui.subForm.start} ${md(p.startDate)}` : ''}</p>
           </div>
         </div>
         {/* 与上面的标题列左缘对齐：图标 36px + 间距 12px */}

@@ -2053,3 +2053,94 @@ test('记一笔：来源处的迷你玻璃卡写着当前来源名称，换来�
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1440, height: 900 });
 });
+
+test('草稿箱：确认成功后行飞进页头「已入账 N 条」计数，单条、整批、确认全部都累加；确认失败不飞不计数；动画中可点别的草稿；离开页面清零；减少动效时不飞直接更新', async ({ page }) => {
+  await login(page);
+  const acc = (await (await page.request.post('/api/accounts', { data: { name: '飞入测试卡', type: 'credit', currency: 'CNY' } })).json()).data as { id: string };
+  const cat = ((await (await page.request.get('/api/categories')).json()).items as { id: string; kind: string; parentId: string | null }[]).find((c) => c.kind === 'expense' && c.parentId)!;
+  const { token } = await (await page.request.post('/api/mcp-tokens', { data: { name: '飞入助手', scope: 'submit' } })).json() as { token: string };
+  const submit = async (idempotencyKey: string, items: Record<string, unknown>[]) => {
+    const r = await page.request.post('/mcp', {
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25' },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'submit_transaction_drafts', arguments: { idempotencyKey, sourceNote: '飞入测试', items } } },
+    });
+    expect(r.status()).toBe(200);
+  };
+  const date = shanghaiToday();
+  const item = (merchantName: string, amount: number) => ({ kind: 'expense', date, amount, accountId: acc.id, merchantName, categoryId: cat.id });
+  await submit('e2e-fly-single', [item('飞入单条', 11)]);
+  await submit('e2e-fly-conflict', [item('飞入冲突', 7)]);
+  await submit('e2e-fly-discard', [item('飞入丢弃', 9)]);
+  await submit('e2e-fly-batch', [item('飞入面包', 12.5), item('飞入咖啡', 30), item('飞入书店', 45)]);
+
+  await page.goto('/drafts');
+  const row = (name: string) => page.locator('li').filter({ hasText: name }).last();
+  const pill = page.locator('[data-booked]');
+  // 记下飞向计数的金额小胶囊出现过几个
+  const chips = () => page.evaluate(() => (window as unknown as { __chips: number }).__chips);
+  await page.evaluate(() => {
+    const w = window as unknown as { __chips: number };
+    w.__chips = 0;
+    new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n instanceof HTMLElement && n.matches('[data-fly-chip]')) w.__chips++; }).observe(document.body, { childList: true });
+  });
+  await expect(row('飞入单条')).toBeVisible();
+  // 还没确认过：不显示计数胶囊
+  await expect(pill).toHaveCount(0);
+
+  // 单条确认：金额小胶囊飞向计数，计数变成 1
+  await row('飞入单条').getByRole('button', { name: '确认入账' }).click();
+  await expect.poll(chips).toBeGreaterThan(0);
+  await expect(pill).toHaveText('已入账 1 条');
+  await expect(row('飞入单条')).toHaveCount(0);
+
+  // 确认失败（服务端以冲突拒绝）：不飞、不计数，草稿留在原处并照常报错
+  const before = await chips();
+  await page.route('**/api/drafts/*/confirm', (route) => route.fulfill({ status: 409, json: { ok: false, message: '这条草稿刚被改过，请刷新后再确认' } }));
+  await row('飞入冲突').getByRole('button', { name: '确认入账' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: '这条草稿刚被改过，请刷新后再确认' })).toBeVisible();
+  await page.unroute('**/api/drafts/*/confirm');
+  await expect(row('飞入冲突')).toBeVisible();
+  await expect(pill).toHaveText('已入账 1 条');
+  expect(await chips()).toBe(before);
+
+  // 整批确认：按整批算；小胶囊还在飞时就能点别的草稿的按钮（丢弃不计数）
+  const batchBtn = page.locator('[data-ai-batch]').filter({ hasText: '这一批 3 条' }).getByRole('button', { name: /^确认这批 \d+ 条没问题的/ });
+  const nb = Number(/确认这批 (\d+) 条/.exec((await batchBtn.textContent()) ?? '')![1]);
+  expect(nb).toBeGreaterThan(0);
+  await batchBtn.click();
+  await expect.poll(chips).toBeGreaterThan(before);
+  await row('飞入丢弃').getByRole('button', { name: '丢弃' }).click();
+  await expect(row('飞入丢弃')).toHaveCount(0);
+  await expect(page.getByText('飞入面包')).toHaveCount(0);
+  await expect(pill).toHaveText(`已入账 ${1 + nb} 条`);
+
+  // 确认全部：N 等于确认掉的条数
+  const label = await page.getByRole('button', { name: /^批量确认 \d+ 条没问题的/ }).textContent();
+  const n = Number(/批量确认 (\d+) 条/.exec(label ?? '')![1]);
+  expect(n).toBeGreaterThan(0);
+  await page.getByRole('button', { name: /^批量确认 \d+ 条没问题的/ }).click();
+  await expect(pill).toHaveText(`已入账 ${1 + nb + n} 条`);
+
+  // 离开页面后计数清零
+  await page.locator('[data-nav="transactions"]').filter({ visible: true }).first().click();
+  await expect(page.getByRole('heading', { name: '交易' })).toBeVisible();
+  await page.locator('[data-nav="drafts"]').filter({ visible: true }).first().click();
+  await expect(page.getByText(/条待确认 · 确认后才会入账/)).toBeVisible();
+  await expect(pill).toHaveCount(0);
+
+  // 减少动效：没有飞行与回弹，行一消失计数就已经更新（不等飞行与滚动）
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await submit('e2e-fly-rm', [item('飞入减少动效', 5)]);
+  await page.reload();
+  await page.evaluate(() => {
+    const w = window as unknown as { __chips: number };
+    w.__chips = 0;
+    new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n instanceof HTMLElement && n.matches('[data-fly-chip]')) w.__chips++; }).observe(document.body, { childList: true });
+  });
+  await row('飞入减少动效').getByRole('button', { name: '确认入账' }).click();
+  await expect(row('飞入减少动效')).toHaveCount(0);
+  await expect(pill).toHaveText('已入账 1 条', { timeout: 300 });
+  expect(await pill.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+  expect(await chips()).toBe(0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+});

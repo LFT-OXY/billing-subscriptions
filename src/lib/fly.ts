@@ -1,34 +1,37 @@
-// 草稿确认后：一个小点从行里飞向导航里的「交易」，到达后「交易」轻跳一下。减少动效时不飞。
+import { EASE_OUT } from '@/lib/motion';
+
 export const reduced = () => document.documentElement.classList.contains('rm') || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-function target() {
-  const all = [...document.querySelectorAll<HTMLElement>('[data-nav="transactions"]')];
-  return all.find((el) => el.offsetParent !== null) ?? null;
-}
-function bumpNav(name: string) {
-  for (const el of document.querySelectorAll<HTMLElement>(`[data-nav="${name}"]`)) {
-    el.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: reduced() ? 1 : 320, easing: 'cubic-bezier(.2,.8,.2,1)' });
-  }
-}
-export function flyToTransactions(from: Element | null) {
-  const to = target();
-  if (!from || !to || reduced()) {
-    bumpNav('transactions');
-    return;
-  }
-  const a = from.getBoundingClientRect();
+/** 设计规范「页面反馈动效 → 草稿箱批量确认」：金额小胶囊沿弧线飞 620ms，用这条专门的曲线 */
+const FLY_EASE = 'cubic-bezier(.45,0,.25,1)';
+export const EASE_OUT_CSS = `cubic-bezier(${EASE_OUT.join(',')})`;
+
+/** 草稿确认后：一枚金额小胶囊从行里的金额处沿弧线飞向目标（页头计数胶囊），落地时回调；动画被取消时只移除小胶囊、不回调 */
+export function flyChip(from: DOMRect, text: string, to: Element, delay: number, onLand: () => void) {
+  const chip = document.createElement('div');
+  chip.setAttribute('aria-hidden', 'true');
+  chip.dataset.flyChip = '';
+  chip.className = 'num';
+  chip.textContent = text;
+  Object.assign(chip.style, { position: 'fixed', left: '0', top: '0', zIndex: '200', pointerEvents: 'none', padding: '4px 10px', borderRadius: '999px', background: 'var(--accent-c)', color: '#fff', fontSize: '13px', fontWeight: '600', lineHeight: '1.4', whiteSpace: 'nowrap', boxShadow: '0 6px 16px -6px rgba(10,132,255,.6)', opacity: '0' });
+  document.body.appendChild(chip);
   const b = to.getBoundingClientRect();
-  const dot = document.createElement('div');
-  dot.setAttribute('aria-hidden', 'true');
-  Object.assign(dot.style, { position: 'fixed', left: `${a.left + a.width / 2 - 7}px`, top: `${a.top + a.height / 2 - 7}px`, width: '14px', height: '14px', borderRadius: '999px', background: 'var(--accent-c)', zIndex: '200', pointerEvents: 'none', boxShadow: '0 4px 12px rgba(10,132,255,.4)' });
-  document.body.appendChild(dot);
-  const dx = b.left + b.width / 2 - (a.left + a.width / 2);
-  const dy = b.top + b.height / 2 - (a.top + a.height / 2);
-  const anim = dot.animate(
-    [{ transform: 'translate(0,0) scale(1)', opacity: 1 }, { transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 40}px) scale(.9)`, opacity: 1, offset: 0.55 }, { transform: `translate(${dx}px, ${dy}px) scale(.5)`, opacity: 0.2 }],
-    { duration: 520, easing: 'cubic-bezier(.2,.8,.2,1)' },
+  const [w, h] = [chip.offsetWidth, chip.offsetHeight];
+  const [x0, y0] = [from.right - w, from.top + from.height / 2 - h / 2];
+  const [x1, y1] = [b.left + b.width / 2 - w / 2, b.top + b.height / 2 - h / 2];
+  const [mx, my] = [(x0 + x1) / 2, Math.min(y0, y1) - 60];
+  const anim = chip.animate(
+    [
+      { transform: `translate(${x0}px, ${y0}px) scale(1)`, opacity: 0 },
+      { transform: `translate(${x0}px, ${y0 - 8}px) scale(1)`, opacity: 1, offset: 0.12 },
+      { transform: `translate(${mx}px, ${my}px) scale(.85)`, opacity: 1, offset: 0.55 },
+      { transform: `translate(${x1}px, ${y1}px) scale(.45)`, opacity: 0.2 },
+    ],
+    { duration: 620, delay, easing: FLY_EASE, fill: 'both' },
   );
   anim.onfinish = () => {
-    dot.remove();
-    bumpNav('transactions');
+    chip.remove();
+    onLand();
   };
+  anim.oncancel = () => chip.remove();
+  return anim;
 }

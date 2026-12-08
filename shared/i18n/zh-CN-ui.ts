@@ -68,7 +68,7 @@ export const ui = {
     confirmModify: '确认修改', confirmDelete: '确认删除', toDelete: '将删除的记录',
     deleteProposalTitle: (who: string) => `删除「${who}」？`, deleteProposalBody: '按这条提议从账本里删除原记录，删除后不能恢复。', deleteProposalConfirm: '删除',
     on: '开', off: '关',
-    subDraft: '订阅草稿', confirmSub: '确认添加订阅', doneTitle: '都处理完了', doneLead: '草稿箱是空的。下次导入的账单会先放在这里等你确认。', emptyFilter: '这个筛选下没有草稿',
+    booked: (n: number) => `已入账 ${n} 条`, subDraft: '订阅草稿', confirmSub: '确认添加订阅', doneTitle: '都处理完了', doneLead: '草稿箱是空的。下次导入的账单会先放在这里等你确认。', emptyFilter: '这个筛选下没有草稿',
     pickCategory: '选择分类…', needsManual: '需人工处理',
     aiSource: (token: string) => `AI · ${token}`, batchCount: (n: number) => `这一批 ${n} 条`,
     confirmBatch: (n: number) => `确认这批 ${n} 条没问题的`, discardBatch: '丢弃这批',
