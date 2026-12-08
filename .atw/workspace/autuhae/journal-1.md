@@ -216,3 +216,51 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 6: 界面动效：液态玻璃开场卡与六处页面动画
+<!-- atw-session: v=2 fp=7e631e4526ee8784 -->
+
+**Date**: 2026-12-08
+**Task**: 界面动效：液态玻璃开场卡与六处页面动画
+**Branch**: `main`
+
+### Summary
+
+OpenDesign 原型定稿后，按 8 张工单逐张审查做完：液态玻璃卡与色调设置、开场过场（约 2.5 秒，刷新不播）、记一笔迷你卡刷卡、草稿箱飞入已入账计数、统计图表生长换位、导入小票、订阅期次盖章、跨页面一致性（曲线与时长收口到 motion.ts，减少动效全站 ≤200ms）。用户决定：开场时长按原型、记一笔卡后光晕与手机并排布局、手机印章 11px 例外、原型数值写入规范、总览入场 240ms 例外。验收通过并归档。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `576ca5d` | docs(spec): 设计规范加入液态玻璃卡与页面反馈动效，放宽卡片玻璃限制 chore(task): 动效任务需求、设计说明、8 张工单与原型副本 Task: ui-motion-liquid-glass |
+| `5cdb2f1` | feat(settings): 个人设置加玻璃色调（清透 / 蓝 / 暖灰），存账号并随备份恢复 feat(web): 共用液态玻璃卡组件，三档尺寸，不支持 url 滤镜时降级模糊 test: 色调迁移、设置接口、备份恢复、约定测试与设置页端到端用例 Task: ui-motion-liquid-glass #01 |
+| `67310fb` | fix(web): 液态玻璃卡色调直接切换，去掉背景色过渡，动效只改 transform / opacity Task: ui-motion-liquid-glass #01 |
+| `58b9f63` | docs(spec): 液态玻璃卡补记迷你卡与预览档折射 scale 40，色调切换不做颜色过渡 chore(task): 工单 01 审查通过并关单 Task: ui-motion-liquid-glass #01 |
+| `bb3c07e` | feat(web): 打开应用播放液态玻璃开场，卡片飞进品牌位，刷新不重播 feat(web): 开场不拦截点击，点任意处、跳过或 Esc 结束，减少动效只淡出 test: 开场的标签页标记、点击穿透、跳过、深层地址、引导页与减少动效用例 Task: ui-motion-liquid-glass #02 |
+| `549ccf3` | fix(web): 开场中正文设 inert，卡片下补一块蓝色光斑，手机跳过点击区补足 fix(web): 开场标记读写只接住存储抛出的 DOMException，不再空 catch test: 开场跳过、Esc、点记一笔与点正文只等 300ms，补点击区与 inert 检查 Task: ui-motion-liquid-glass #02 |
+| `3958a86` | docs(spec): 状态规范补开场阶段与会话标记，目录规范补 intro.ts，规则表加过场 e2e 只等 300ms docs(task): 开场时长按原型改为约 2.5 秒（用户确认），工单 02 审查通过并关单 Task: ui-motion-liquid-glass #02 |
+| `1fe7821` | feat(web): 记一笔来源处加迷你液态玻璃卡，写当前来源名，换来源时淡出淡入 feat(web): 点保存时迷你卡与请求并行刷卡 300ms，减少动效只做 160ms 淡入 test: 迷你卡名称跟随来源、保存刷卡、失败回位、减少动效不位移与手机用例 Task: ui-motion-liquid-glass #03 |
+| `f0d4d52` | fix(web): 手机上迷你卡缩小并排在来源左边，卡片区约 100px，保存留在首屏 fix(web): 迷你卡舞台垫蓝色光晕，小字改 13px 次文字色，无来源时回退默认名 fix(web): 名称淡出被取消时只吞 AbortError，其他异常照常抛出 test: 手机默认状态下「保存」「取消」在视口内 Task: ui-motion-liquid-glass #03 |
+| `660b177` | docs(spec): 记一笔刷卡规范对齐需求：不做连续记账、卡后光晕、手机并排布局 docs(task): 记一笔卡后光晕按用户决定写进需求，工单 03 审查通过并关单 Task: ui-motion-liquid-glass #03 |
+| `50a2b72` | feat(web): 草稿箱页头加「已入账 N 条」计数，只记本次停留期间确认成功的条数 feat(web): 确认成功后被移除的行依次收拢，金额小胶囊飞向计数，计数滚动并回弹 refactor(web): 草稿确认不再飞向导航「交易」，删去不再使用的 flyToTransactions test: 单条、整批、确认全部累加计数，失败不飞不计数，离开清零与减少动效 Task: ui-motion-liquid-glass #04 |
+| `9e28ad0` | fix(web): 只认领请求前要确认且未被丢弃的行，同批丢弃的那条照原样收起 fix(web): 计数胶囊首枚金额落地前只是透明落点，回弹结束后才出现对勾 fix(web): 计数胶囊底色直接切换；金额小胶囊白字改压 --accent-strong test: 确认全部进行中丢弃其中一条，被丢弃的不飞小胶囊、不计数 Task: ui-motion-liquid-glass #04 |
+| `f344c16` | docs(spec): 草稿箱飞入计数规范补对勾颜色、透明落点与丢弃行不认领，组件规范去掉飞向交易 chore(task): 工单 04 审查通过并关单 Task: ui-motion-liquid-glass #04 |
+| `e592dfb` | feat(web): 统计柱状图与排行条形出现时从 0 长出，长度变化只用缩放过渡 feat(web): 排行名次变化时条形平滑换位，图表金额首次出现从 0 滚到目标值 refactor(web): 减少动效判断与缓动曲线移到 motion.ts，fly.ts 照旧导出 test: 起始缩放比例；切换月份时条形过渡、换位且不重叠，减少动效直接到位 Task: ui-motion-liquid-glass #05 |
+| `43e173a` | fix(web): 统计页切换范围或来源时保留上一份数据，图表从旧值过渡不重新长出 fix(web): 图表金额进入视口后才从 0 滚动，读屏另读最终值；总额不再从 0 滚 fix(web): 柱子归零后再出现时从 0 长出，不从消失前的长度过渡 test: 切换来源时条形不重挂、从旧长度过渡；归零的柱子再出现时从 0 长出 Task: ui-motion-liquid-glass #05 |
+| `7060b80` | docs(spec): 统计图表动效规范补生长与换位时长、读屏最终值、切换时保留上一份数据 chore(task): 工单 05 审查通过并关单 Task: ui-motion-liquid-glass #05 |
+| `922bb00` | feat(server): 导入预览返回 sample，最多 8 条将进草稿箱的交易，按账单原顺序 feat(web): 导入预览加锯齿边小票逐行打印交易，打完后统计数字依次滚出 feat(web): 之前导入过、格式不对、需人工处理大于 0 时用 --warn 色加图标 test: 预览 sample 的条数、顺序、只含进草稿箱的行，全部跳过时为空 test: e2e 小票内容与空提示、打印中可点换文件、减少动效直接完整显示 Task: ui-motion-liquid-glass #06 |
+| `cc504a1` | fix(web): 小票列表 DOM 按账单原顺序、表头在前，视觉倒序改用 CSS fix(web): 小票舞台底部加 24px 内边距，锯齿下的阴影不再被裁 test: e2e 超过 8 条只打前 8 条并写明共几条，解析失败不出现小票 Task: ui-motion-liquid-glass #06 |
+| `6aa86f3` | docs(spec): 导入小票规范补 sample 来源、读屏顺序、小票令牌与时长 chore(task): 工单 06 审查通过并关单 Task: ui-motion-liquid-glass #06 |
+| `c279af8` | feat(web): 订阅期次进入视口时各行按 90ms 依次淡入点亮 feat(web): 今天扣费一期的状态标签外加蓝色描边，进入时向外脉冲两次 feat(web): 跳过成功后状态处翻面落下灰色圆形「已跳过」印章，撤销翻回 fix(web): 跳过与撤销共用一个按钮位置，请求成功后焦点不丢 test: e2e 跳过失败不盖章、跳过出现印章与撤销、减少动效时直接切换 test: e2e 统计用例在页面内点月度柱前先等柱子出现，去掉加载竞态 Task: ui-motion-liquid-glass #07 |
+| `95b84d4` | fix(web): 印章悬在原标签位上，不撑高所在行；手机上缩小一号不压金额 fix(server): 撤销跳过返回「已撤销跳过 订阅名 日期 这一期」，读屏听得出 test: 撤销跳过的返回消息写明订阅名与哪一期 test: e2e 恢复「已跳过」原断言，加跳过前后行高不变与撤销提示断言 test: e2e 统计用例点 12 月柱子前同样先等柱子出现 Task: ui-motion-liquid-glass #07 |
+| `d515954` | docs(spec): 订阅期次印章规范补占位不撑行、读屏文案与手机字号例外，规则表加 e2e 点数据元素前先等出现 chore(task): 工单 07 审查通过并关单 Task: ui-motion-liquid-glass #07 |
+| `a7144cf` | refactor(web): 动效曲线与时长令牌集中到 motion.ts，七处改为引用具名常量 refactor(web): 去掉 fly.ts 对 reduced 与曲线的转手导出，改从 motion.ts 导入 refactor(web): 数字滚动的减少动效判断统一用 reduced()，翻面函数改名 TURN fix(web): 减少动效时总览卡片不再依次错开，只做 200ms 淡入 fix(web): 减少动效时草稿箱处理完的对勾淡入不超过 200ms fix(web): 导入页手机单列改用 minmax(0,1fr)，小票不再撑出横向滚动 test: 约定检查七处动效不手写曲线与时长，不从 fly.ts 导入 Task: ui-motion-liquid-glass #08 |
+| `7afa846` | fix(web): 减少动效时轻提示、对话框、遮罩、下拉与弹层都不超过 200ms fix(web): 减少动效时下拉选中值直接切换，加载骨架的脉冲停住 fix(web): 本机记住减少动效设置，账号设置返回前就生效 fix(web): 记一笔迷你卡说明字改用主文字色，深色加淡暗光，对比度达 4.5:1 feat(web): 设置页色调预览卡背后垫一层蓝色光晕，看得出折射 refactor(web): 顶栏、轻提示、钱包卡等的曲线与时长改为引用动效令牌 test: 约定检查扫描 src 全部文件，补关键字曲线、Tailwind 任意时长与 ./fly 导入 Task: ui-motion-liquid-glass #08 |
+| `7dac915` | docs(spec): 动效规范追加原型时间线与各处时长、总览入场例外、共用组件减少动效与曲线收口规则 chore(task): 工单 08 审查通过并关单 Task: ui-motion-liquid-glass #08 |
+| `fdba533` | chore(task): 动效任务 8 张工单全部完成，转入验收 Task: ui-motion-liquid-glass |
+| `c54dfe5` | chore(task): ui-motion-liquid-glass 验收检查 Task: ui-motion-liquid-glass |
+
+### Status
+
+[OK] **Completed**
