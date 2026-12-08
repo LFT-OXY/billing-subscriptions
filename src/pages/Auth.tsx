@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/common';
 import { api, ApiError } from '@/lib/api';
 import { t } from '@/lib/i18n';
+import { resetIntro } from '@/lib/intro';
 
 const au = t.ui.auth;
 function Frame({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
@@ -66,7 +67,7 @@ function CredFields({ f, newPassword }: { f: ReturnType<typeof useCredForm>; new
 export function Setup() {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const f = useCredForm((b) => api.post('/api/setup', b), () => { void qc.invalidateQueries(); navigate('/'); });
+  const f = useCredForm((b) => api.post('/api/setup', b), () => { resetIntro(); void qc.invalidateQueries(); navigate('/'); });
   return (
     <Frame title={au.setupTitle} lead={au.setupLead}>
       <form className="grid gap-4" onSubmit={f.submit} noValidate><CredFields f={f} newPassword /><Button type="submit" disabled={f.busy}>{au.setupSubmit}</Button></form>
@@ -76,7 +77,7 @@ export function Setup() {
 export function Login() {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const f = useCredForm((b) => api.post('/api/auth/login', b), () => { void qc.invalidateQueries(); navigate('/'); });
+  const f = useCredForm((b) => api.post('/api/auth/login', b), () => { resetIntro(); void qc.invalidateQueries(); navigate('/'); });
   return (
     <Frame title={au.loginTitle} lead={au.loginLead}>
       <form className="grid gap-4" onSubmit={f.submit} noValidate><CredFields f={f} /><Button type="submit" disabled={f.busy}>{au.loginSubmit}</Button></form>
@@ -88,7 +89,7 @@ export function Invite() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const valid = useQuery({ queryKey: ['invite', token], queryFn: () => api.get<{ valid: boolean }>(`/api/invites/${token}`) });
-  const f = useCredForm((b) => api.post(`/api/invites/${token}/accept`, b), () => { void qc.invalidateQueries(); navigate('/'); });
+  const f = useCredForm((b) => api.post(`/api/invites/${token}/accept`, b), () => { resetIntro(); void qc.invalidateQueries(); navigate('/'); });
   return (
     <Frame title={au.inviteTitle} lead={au.inviteLead}>
       {valid.data?.valid === false ? <p className="text-[15px] text-text-2">{au.inviteInvalid}</p> : (

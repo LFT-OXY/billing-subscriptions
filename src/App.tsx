@@ -56,7 +56,7 @@ export function App() {
   }
   return providers(
     <QuickAddProvider>
-      <Shell>
+      <Shell reduceMotion={reduce}>
         {!me.data.user.onboarded ? <OnboardingGate /> : (
           <Routes>
             <Route path="/" element={<Overview />} />

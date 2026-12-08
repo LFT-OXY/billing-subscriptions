@@ -55,7 +55,7 @@ function edgeMap(w: number, h: number, r: number, band: number) {
  * 液态玻璃卡：折射、亮边、流动光泽、厚度与色调。色调只读 CSS 变量 --g-tint（由 <html data-glass-tint> 决定）。
  * 卡面只有名称、小号说明、芯片与几何标识；纯装饰，默认对读屏隐藏。
  */
-export function GlassCard({ size, name = t.app.name, caption = t.ui.glass.caption, className, ...rest }: { size: GlassCardSize; name?: string; caption?: string } & Omit<ComponentProps<'div'>, 'children'>) {
+export function GlassCard({ size, name = t.app.name, caption = t.ui.glass.caption, split = false, className, ...rest }: { size: GlassCardSize; name?: string; caption?: string; /** 名称逐字拆成 .lg-char，供开场逐字浮现 */ split?: boolean } & Omit<ComponentProps<'div'>, 'children'>) {
   const filterId = `lg${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const cardRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<SVGFilterElement>(null);
@@ -116,7 +116,7 @@ export function GlassCard({ size, name = t.app.name, caption = t.ui.glass.captio
           </svg>
           <div className="lg-chip" />
           <div className="min-w-0">
-            <p className="lg-name">{name}</p>
+            <p className="lg-name">{split ? [...name].map((ch, i) => <span key={i} className="lg-char">{ch}</span>) : name}</p>
             <span className="lg-caption">{caption}</span>
           </div>
           <svg className="lg-guilloche" viewBox="0 0 200 200" fill="none" stroke="currentColor" strokeWidth=".8" aria-hidden>
@@ -125,6 +125,7 @@ export function GlassCard({ size, name = t.app.name, caption = t.ui.glass.captio
             <circle cx="100" cy="100" r="60" />
           </svg>
         </div>
+        <div className="lg-sweep" />
         <div className="lg-glow" />
         <div className="lg-rim" />
       </div>

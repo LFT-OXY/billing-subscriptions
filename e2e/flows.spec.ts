@@ -39,6 +39,129 @@ test('首次部署：创建管理员，看到首次使用引导，跳过后各�
   await expect(page.getByRole('heading', { name: '欢迎使用账单订阅' })).toHaveCount(0);
 });
 
+// 开场覆盖层：卡片层带 data-intro，对读屏隐藏，所以「跳过」按钮要带 includeHidden 才找得到
+const intro = (page: Page) => page.locator('[data-intro]');
+const introSkip = (page: Page) => page.getByRole('button', { name: '跳过', exact: true, includeHidden: true });
+
+test('开场：新标签页打开时播放，期间点「记一笔」直接打开对话框；刷新不再播放；跳过、Esc 结束；直接打开深层地址结束后停在该页；手机上卡片完整在屏内', async ({ page }) => {
+  await login(page);
+  await expect(intro(page)).toBeVisible();
+  // 覆盖层不拦截点击：直接点下面的「记一笔」
+  await page.getByRole('button', { name: '记一笔' }).first().click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: '记一笔' })).toBeVisible();
+  await expect(intro(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // 刷新：同一标签页已播过，不再出现
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '总览' })).toBeVisible();
+  await expect(intro(page)).toHaveCount(0);
+
+  // 已登录时新开标签页：再播一次；直接打开深层地址，等开场自然结束后仍停在该页
+  const deep = await page.context().newPage();
+  await deep.goto('/drafts');
+  await expect(intro(deep)).toBeVisible();
+  await expect(intro(deep)).toHaveCount(0, { timeout: 5_000 });
+  await expect(deep).toHaveURL(/\/drafts$/);
+  await expect(deep.getByRole('heading', { name: '草稿箱', level: 1 })).toBeVisible();
+  await deep.close();
+
+  // 「跳过」
+  const skip = await page.context().newPage();
+  await skip.goto('/');
+  await expect(intro(skip)).toBeVisible();
+  await introSkip(skip).click();
+  await expect(intro(skip)).toHaveCount(0);
+  await skip.close();
+
+  // Esc
+  const esc = await page.context().newPage();
+  await esc.goto('/');
+  await expect(intro(esc)).toBeVisible();
+  await esc.keyboard.press('Escape');
+  await expect(intro(esc)).toHaveCount(0);
+  await esc.close();
+
+  // 手机：卡宽约 280px，完整在屏幕内，无横向滚动
+  const phone = await page.context().newPage();
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.goto('/');
+  await expect(intro(phone)).toBeVisible();
+  // 升起过程中带缩放和旋转，按布局尺寸与位置量（不含 transform）
+  const card = await intro(phone).locator('.lg-card').evaluate((el: HTMLElement) => {
+    let left = 0;
+    for (let n: HTMLElement | null = el; n; n = n.offsetParent as HTMLElement | null) left += n.offsetLeft;
+    return { width: el.offsetWidth, left };
+  });
+  expect(card.width).toBe(280);
+  expect(card.left).toBeGreaterThanOrEqual(0);
+  expect(card.left + card.width).toBeLessThanOrEqual(390);
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await phone.close();
+});
+
+test('开场：未完成引导的用户也播放，结束后停在引导页；系统或应用内「减少动效」时覆盖层在 300ms 内消失', async ({ browser, page }) => {
+  await login(page);
+  const user = { username: 'introuser', password: 'introuser password 123' };
+  expect((await page.request.post('/api/admin/users', { data: { ...user, role: 'user' } })).ok()).toBe(true);
+  // 记下覆盖层出现与消失的时刻
+  const watch = () => {
+    const w = window as unknown as { __intro: { shown?: number; gone?: number } };
+    w.__intro = {};
+    new MutationObserver(() => {
+      const on = !!document.querySelector('[data-intro]');
+      if (on && w.__intro.shown === undefined) w.__intro.shown = performance.now();
+      if (!on && w.__intro.shown !== undefined && w.__intro.gone === undefined) w.__intro.gone = performance.now();
+    }).observe(document, { childList: true, subtree: true });
+  };
+  const span = (p: Page) => p.evaluate(() => (window as unknown as { __intro: { shown?: number; gone?: number } }).__intro);
+
+  // 未引导的新用户：登录后播放，等它自然结束，停在引导页
+  const ctx = await browser.newContext();
+  try {
+    const p = await ctx.newPage();
+    await p.goto('/login');
+    await p.getByLabel('用户名').fill(user.username);
+    await p.getByLabel('密码', { exact: true }).fill(user.password);
+    await p.getByRole('button', { name: '登录' }).click();
+    await expect(intro(p)).toBeVisible();
+    await expect(intro(p)).toHaveCount(0, { timeout: 5_000 });
+    await expect(p.getByRole('heading', { name: '欢迎使用账单订阅' })).toBeVisible();
+  } finally {
+    await ctx.close();
+  }
+
+  // 系统「减少动态效果」
+  const sys = await browser.newContext({ reducedMotion: 'reduce' });
+  try {
+    const p = await sys.newPage();
+    await p.addInitScript(watch);
+    expect((await p.request.post('/api/auth/login', { data: ADMIN })).ok()).toBe(true);
+    await p.goto('/');
+    await expect(p.getByRole('heading', { name: '总览' })).toBeVisible();
+    await expect.poll(async () => (await span(p)).gone).toBeDefined();
+    const s = await span(p);
+    expect(s.gone! - s.shown!).toBeLessThanOrEqual(300);
+  } finally {
+    await sys.close();
+  }
+
+  // 应用内「减少动效」开关
+  expect((await page.request.put('/api/me/settings', { data: { reduceMotion: true } })).ok()).toBe(true);
+  const app = await page.context().newPage();
+  try {
+    await app.addInitScript(watch);
+    await app.goto('/');
+    await expect(app.getByRole('heading', { name: '总览' })).toBeVisible();
+    await expect.poll(async () => (await span(app)).gone).toBeDefined();
+    const s = await span(app);
+    expect(s.gone! - s.shown!).toBeLessThanOrEqual(300);
+  } finally {
+    await app.close();
+    expect((await page.request.put('/api/me/settings', { data: { reduceMotion: false } })).ok()).toBe(true);
+  }
+});
+
 test('统计：还没有交易时显示空状态与「导入账单」，不显示空图表', async ({ page }) => {
   await login(page);
   await page.goto('/reports');

@@ -7,9 +7,11 @@ import { cn } from 'cn';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Input } from '@/components/ui/input';
+import { Intro } from '@/components/Intro';
 import { useQuickAdd } from '@/components/QuickAdd';
 import { api } from '@/lib/api';
 import { t } from '@/lib/i18n';
+import { useIntroPhase } from '@/lib/intro';
 import { useLedgerAction, useMe, useOverview, useReminders } from '@/lib/queries';
 
 const n = t.ui.nav;
@@ -44,7 +46,7 @@ function DraftBadge({ count }: { count: number }) {
 function Brand({ page, scrolled }: { page: string; scrolled: boolean }) {
   return (
     <Link to="/" className="flex min-w-0 items-center gap-2.5 text-[16px] font-semibold" aria-label={t.app.name}>
-      <span className="grid size-[30px] shrink-0 place-items-center rounded-[9px] bg-accent-c text-white shadow-[0_2px_6px_rgba(10,132,255,.35)]"><CalendarCheck className="size-[18px]" aria-hidden /></span>
+      <span data-intro-target className="grid size-[30px] shrink-0 place-items-center rounded-[9px] bg-accent-c text-white shadow-[0_2px_6px_rgba(10,132,255,.35)]"><CalendarCheck className="size-[18px]" aria-hidden /></span>
       <span className="truncate">{t.app.name}</span>
       <span aria-hidden className={cn('truncate border-l border-sep pl-2.5 text-[15px] font-medium text-text-2 transition-[opacity,transform] duration-[240ms]', scrolled ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1')}>{page}</span>
     </Link>
@@ -134,7 +136,7 @@ function SearchBox() {
   );
 }
 
-export function Shell({ children }: { children: ReactNode }) {
+export function Shell({ children, reduceMotion }: { children: ReactNode; reduceMotion: boolean }) {
   const loc = useLocation();
   const scrolled = useScrolled();
   const me = useMe();
@@ -143,6 +145,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const active = activeTab(loc.pathname);
+  // 开场播放中压住页面内容，卡片飞向品牌位时再用原有的入场方式升起
+  const intro = useIntroPhase();
+  const hold = intro === 'play';
   const pageName = PAGE_NAMES.find(([re]) => re.test(loc.pathname))?.[1] ?? '';
   const drafts = overview.data?.drafts.summary.total ?? 0;
   const logout = async () => {
@@ -194,7 +199,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
       <main id="main" className="mx-auto max-w-[1264px] px-4 pb-32 md:px-8 md:pb-16">
         {/* 页面切换：轻微位移加淡入，不阻塞点击；减少动效时只淡入 */}
-        <motion.div key={loc.pathname} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}>
+        <motion.div key={loc.pathname} initial={{ opacity: 0, y: 6 }} animate={hold ? { opacity: 0, y: 6 } : { opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}>
           {children}
         </motion.div>
       </main>
@@ -209,6 +214,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </button>
         {TABS.slice(2, 4).map((tab) => <TabItem key={tab.key} tab={tab} active={active === tab.key} badge={tab.key === 'drafts' ? drafts : 0} />)}
       </nav>
+      {intro !== 'off' && <Intro reduce={reduceMotion} />}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { Wallet } from '@/components/Wallet';
 import { SubscriptionFormDialog } from '@/pages/SubscriptionForm';
 import { t } from '@/lib/i18n';
 import { EASE_OUT } from '@/lib/motion';
+import { useIntroPhase } from '@/lib/intro';
 import { useOverview } from '@/lib/queries';
 import type { Overview as O, PeriodView } from '@/lib/types';
 
@@ -17,10 +18,11 @@ let enteredOnce = false;
 export function Overview() {
   const q = useOverview();
   const [addSub, setAddSub] = useState(false);
-  // 第一次进入时的一次出场；之后刷新数据不重播
-  const first = !enteredOnce;
+  // 第一次进入时的一次出场；之后刷新数据不重播。开场播放中先压住，卡片飞向品牌位时再依次升起
+  const [first] = useState(() => !enteredOnce);
   if (q.data) enteredOnce = true;
-  const enter = (i: number) => (first ? { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.24, delay: i * 0.04, ease: EASE_OUT } } : {});
+  const hold = useIntroPhase() === 'play';
+  const enter = (i: number) => (first ? { initial: { opacity: 0, y: 8 }, animate: hold ? { opacity: 0, y: 8 } : { opacity: 1, y: 0 }, transition: { duration: 0.24, delay: i * 0.04, ease: EASE_OUT } } : {});
 
   if (q.isError) return <><PageHeader title={o.title} /><Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card></>;
   const d = q.data;
