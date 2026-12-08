@@ -299,6 +299,8 @@ describe('账单上传', () => {
     const bob = await userVia(admin, 'bob');
     const preview = await admin.post('/api/imports/preview', form(csv));
     expect(preview.data).toMatchObject({ platform: 'alipay', format: 'alipay-app-csv', rowCount: 2, toDrafts: 1, skippedClosed: 1, skippedDuplicate: 0 });
+    // 交易样例只含将进草稿箱的那一行，金额以分为单位
+    expect(preview.data.sample).toEqual([{ merchantName: '美团外卖', amount: 3680, currency: 'CNY', date: '2026-12-04', kind: 'expense' }]);
     const imp = await admin.post('/api/imports', form(csv));
     expect(imp.status).toBe(200);
     const again = await admin.post('/api/imports', form(csv));

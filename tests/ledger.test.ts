@@ -146,6 +146,40 @@ describe('账单导入', () => {
     // 预览只试算，不写入
     expect(env.ledger.previewRows('alipay', rows)).toMatchObject({ rowCount: 3, toDrafts: 0, skippedClosed: 1, skippedDuplicate: 2, needsManual: 0 });
   });
+  it('预览带出最多 8 条将进草稿箱的交易（商户、金额、币种、日期、收支方向），按账单原顺序，跳过的行不算', () => {
+    const env = createTestEnv();
+    basicAccounts(env);
+    const L = env.ledger;
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'old.csv', rows: [row({ amount: 100, counterparty: '旧账', platformTxId: 'OLD-1' })] });
+    const rows = [
+      row({ time: '2026-12-01 09:00:00', amount: 1000, counterparty: '商户1' }),
+      row({ amount: 500, counterparty: '一卡通', status: '交易关闭' }),
+      row({ time: '2026-12-02 09:00:00', amount: 3000, counterparty: '退款方', direction: '收入' }),
+      row({ amount: 5000, counterparty: '余额宝', direction: '不计收支', goods: '余额宝-单次转入' }),
+      row({ amount: 100, counterparty: '旧账', platformTxId: 'OLD-1' }),
+      ...[3, 4, 5, 6, 7, 8, 9, 10].map((n) => row({ time: `2026-12-${String(n).padStart(2, '0')} 09:00:00`, amount: n * 100, counterparty: `商户${n}` })),
+    ];
+    const p = L.previewRows('alipay', rows);
+    expect(p.toDrafts).toBe(10);
+    expect(p.sample).toEqual([
+      { merchantName: '商户1', amount: 1000, currency: 'CNY', date: '2026-12-01', kind: 'expense' },
+      { merchantName: '退款方', amount: 3000, currency: 'CNY', date: '2026-12-02', kind: 'income' },
+      { merchantName: '商户3', amount: 300, currency: 'CNY', date: '2026-12-03', kind: 'expense' },
+      { merchantName: '商户4', amount: 400, currency: 'CNY', date: '2026-12-04', kind: 'expense' },
+      { merchantName: '商户5', amount: 500, currency: 'CNY', date: '2026-12-05', kind: 'expense' },
+      { merchantName: '商户6', amount: 600, currency: 'CNY', date: '2026-12-06', kind: 'expense' },
+      { merchantName: '商户7', amount: 700, currency: 'CNY', date: '2026-12-07', kind: 'expense' },
+      { merchantName: '商户8', amount: 800, currency: 'CNY', date: '2026-12-08', kind: 'expense' },
+    ]);
+  });
+  it('整份账单都被跳过时，预览的交易样例为空', () => {
+    const env = createTestEnv();
+    basicAccounts(env);
+    const rows = [row({ amount: 500, counterparty: '一卡通', status: '交易关闭' }), row({ amount: 5000, counterparty: '余额宝', direction: '不计收支', goods: '余额宝-单次转入' })];
+    const p = env.ledger.previewRows('alipay', rows);
+    expect(p.toDrafts).toBe(0);
+    expect(p.sample).toEqual([]);
+  });
   it('入账后保留平台交易单号、商户单号、交易对方、付款方式原文、状态原文和原始行', () => {
     const env = createTestEnv();
     const a = basicAccounts(env);

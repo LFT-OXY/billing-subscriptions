@@ -66,6 +66,9 @@ export interface TxPayload {
   raw?: Record<string, string> | null;
   original?: { amount: number; currency: Currency } | null;
 }
+/** 导入预览里的交易样例：导入页小票逐行打印 */
+export type PreviewSample = Pick<TxPayload, 'merchantName' | 'amount' | 'currency' | 'date' | 'kind'>;
+const PREVIEW_SAMPLE_MAX = 8;
 /** 草稿负载的统一视图：交易字段，加上提议（targetId/before/after）与订阅草稿（name）字段 */
 type DraftPayload = TxPayload & { targetType?: ProposalTarget; targetId?: string; targetVersion?: number; before?: Record<string, unknown>; after?: Record<string, unknown>; reason?: string; name?: string };
 export interface SubscriptionInput {
@@ -1173,7 +1176,7 @@ export class LedgerService {
   previewRows(platform: Platform, rows: StandardRow[]) {
     const map = this.payMap(platform);
     const seen = new Set<string>();
-    const out = { rowCount: rows.length, toDrafts: 0, skippedClosed: 0, skippedNonConsumption: 0, skippedDuplicate: 0, needsManual: 0, unmappedPayMethods: [] as string[] };
+    const out = { rowCount: rows.length, toDrafts: 0, skippedClosed: 0, skippedNonConsumption: 0, skippedDuplicate: 0, needsManual: 0, unmappedPayMethods: [] as string[], sample: [] as PreviewSample[] };
     const unmapped = new Set<string>();
     for (const row of rows) {
       const r = this.rowToPayload(platform, row, map);
@@ -1181,6 +1184,10 @@ export class LedgerService {
       if (row.platformTxId && (seen.has(row.platformTxId) || this.platformTxExists(platform, row.platformTxId))) { out.skippedDuplicate++; continue; }
       seen.add(row.platformTxId);
       out.toDrafts++;
+      if (out.sample.length < PREVIEW_SAMPLE_MAX) {
+        const { merchantName, amount, currency, date, kind } = r.payload;
+        out.sample.push({ merchantName, amount, currency, date, kind });
+      }
       if (r.needsManual) out.needsManual++;
       if (!r.payload.accountId && r.payload.payMethodRaw && !map.has(r.payload.payMethodRaw)) unmapped.add(r.payload.payMethodRaw);
     }

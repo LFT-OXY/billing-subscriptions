@@ -110,6 +110,8 @@ export const ui = {
     advice: '建议只导支付宝和微信的账单；银行卡和信用卡只导没走这两个平台的部分，避免同一笔记两次。',
     nonConsumptionHint: '信用卡还款、充值提现、余额宝 / 零钱通转入转出、自己账户之间互转不是消费，导入时直接跳过。',
     allSkipped: '这份账单里没有要进草稿箱的流水，导入后只留下导入记录。',
+    receipt: '将进草稿箱的交易', receiptEmpty: '没有可进草稿箱的交易', receiptStub: (p: string) => `${p} · 预览，不入账`,
+    receiptDone: (shown: number, total: number) => (shown < total ? `前 ${shown} 条 · 共 ${total} 条进草稿箱` : `共 ${total} 条进草稿箱`),
   },
   glass: { caption: 'billing-subscriptions' },
   settings: {

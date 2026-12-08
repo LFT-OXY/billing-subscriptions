@@ -98,6 +98,11 @@ export interface Batch {
   id: string; platform: string; format: string; fileName: string; rowCount: number; draftCount: number; skippedClosed: number; skippedNonConsumption: number; skippedDuplicate: number; skippedMalformed: number; needsManual: number;
   status: 'active' | 'undone'; importedAt: string; undoneAt: string | null; platformLabel: string; formatLabel: string; confirmed: number; pending: number; hasFile: boolean;
 }
+/** 导入预览，字段含义见 server/services/ledger.ts 的 previewRows；sample 是将进草稿箱的前 8 条（账单原顺序），金额以最小单位计 */
+export interface ImportPreview {
+  platform: string; format: string; platformLabel: string; formatLabel: string; rowCount: number; toDrafts: number; skippedClosed: number; skippedNonConsumption: number; skippedDuplicate: number; needsManual: number; skippedMalformed: number; unmappedPayMethods: string[];
+  sample: { merchantName: string; amount: number; currency: Currency; date: string; kind: 'expense' | 'income' | 'refund' }[];
+}
 export interface Reminder { id: string; kind: string; title: string; link: string | null; tone: Tone; createdAt: string; readAt: string | null }
 /** 汇率月视图的一天：source 只看当天；rate/rateDate 是这天实际取用的（缺失时为替代日期的） */
 export interface FxDay { date: string; source: 'auto' | 'manual' | 'missing'; rate: number | null; rateDate: string | null; autoRate: number | null }

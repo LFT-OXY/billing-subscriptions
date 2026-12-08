@@ -1,23 +1,23 @@
-import { useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { ArrowRight, Check, CheckCircle2, Download, FileSpreadsheet, FileText, Lightbulb, RefreshCw, Undo2, Upload } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Check, CheckCircle2, Download, FileSpreadsheet, FileText, Lightbulb, RefreshCw, Undo2, Upload } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Card, CardTitle, ConfirmDialog, EmptyState, ErrorState, PageHeader, SkeletonRows, StatusTag, dateTime } from '@/components/common';
+import { Card, CardTitle, ConfirmDialog, EmptyState, ErrorState, Money, PageHeader, SkeletonRows, StatusTag, dateTime } from '@/components/common';
 import { Select } from '@/components/ui/select';
 import { api, ApiError, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
 import { useAccounts, useBatches, useDrafts, useLedgerAction } from '@/lib/queries';
-import type { Batch } from '@/lib/types';
+import { EASE_OUT_CSS, reduced, useRolling } from '@/lib/motion';
+import type { Batch, ImportPreview } from '@/lib/types';
 
 const im = t.ui.import;
-interface Preview { platform: string; format: string; platformLabel: string; formatLabel: string; rowCount: number; toDrafts: number; skippedClosed: number; skippedNonConsumption: number; skippedDuplicate: number; needsManual: number; skippedMalformed: number; unmappedPayMethods: string[] }
 
 export function Import() {
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ message: string; draftCount: number } | null>(null);
@@ -37,7 +37,7 @@ export function Import() {
     setDone(null);
     setBusy(true);
     try {
-      setPreview(await api.post<Preview>('/api/imports/preview', form(f)));
+      setPreview(await api.post<ImportPreview>('/api/imports/preview', form(f)));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
     } finally {
@@ -95,11 +95,7 @@ export function Import() {
             <div className="grid gap-4">
               <p className="flex items-center gap-2 text-[15px]"><FileSpreadsheet className="size-5 text-accent-text" aria-hidden /><span className="min-w-0 truncate font-medium">{file?.name}</span></p>
               <p className="text-[14px] text-text-2">{im.detected(preview.platformLabel, preview.formatLabel)}</p>
-              <dl className="num grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {[[im.toDrafts, preview.toDrafts, 'text-accent-text'], [im.closed, preview.skippedClosed, ''], [im.nonConsumption, preview.skippedNonConsumption, ''], [im.dup, preview.skippedDuplicate, ''], [im.malformedCount, preview.skippedMalformed, preview.skippedMalformed ? 'text-warn-text' : ''], [im.manual, preview.needsManual, preview.needsManual ? 'text-warn-text' : '']].map(([label, n, cls]) => (
-                  <div key={label as string} className="rounded-inner bg-inset px-4 py-3"><dt className="text-[13px] text-text-2">{label}</dt><dd className={cn('text-[26px] font-bold', cls as string)}>{n}</dd></div>
-                ))}
-              </dl>
+              <ReceiptAndStats preview={preview} />
               {(preview.skippedNonConsumption > 0 || preview.toDrafts === 0) && (
                 <p className="text-[14px] text-text-2">{preview.toDrafts === 0 && <span className="font-medium text-text">{im.allSkipped}</span>}{preview.skippedNonConsumption > 0 && im.nonConsumptionHint}</p>
               )}
@@ -124,6 +120,96 @@ export function Import() {
       </div>
       <Batches />
     </>
+  );
+}
+
+/** 小票时间线（毫秒，取自动效原型）：纸条吐出后逐行打印，每行纸条下推、文字淡入；打完后统计依次滚出 */
+const PAPER_MS = 420, FIRST_LINE_AT = 460, LINE_GAP = 300, LINE_PUSH_MS = 280, LINE_FADE_MS = 200, STATS_AFTER = 360, STAT_GAP = 180, STAT_MS = 320;
+
+/**
+ * 预览区：锯齿边小票逐行打出将进草稿箱的交易（最多 8 条），打完后统计数字依次滚出。只动 transform / opacity；
+ * 减少动效时一开始就完整显示。打印期间不挡任何按钮。
+ */
+function ReceiptAndStats({ preview }: { preview: ImportPreview }) {
+  const { sample, toDrafts } = preview;
+  // 打印的行数：交易各一行，最后一行是「共 N 条」；没有交易时只打一行空提示
+  const total = sample.length ? sample.length + 1 : 1;
+  const warn = (n: number) => (n > 0 ? 'warn' : undefined);
+  const stats: [string, number, 'accent' | 'warn' | undefined][] = [
+    [im.toDrafts, toDrafts, 'accent'], [im.closed, preview.skippedClosed, undefined], [im.nonConsumption, preview.skippedNonConsumption, undefined],
+    [im.dup, preview.skippedDuplicate, warn(preview.skippedDuplicate)], [im.malformedCount, preview.skippedMalformed, warn(preview.skippedMalformed)], [im.manual, preview.needsManual, warn(preview.needsManual)],
+  ];
+  const [rm] = useState(reduced);
+  const [printed, setPrinted] = useState(rm ? total : 0);
+  const [revealed, setRevealed] = useState(rm ? stats.length : 0);
+  const paper = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (rm) return;
+    const timers: number[] = [];
+    const at = (ms: number, fn: () => void) => timers.push(window.setTimeout(fn, ms));
+    for (let i = 1; i <= total; i++) at(FIRST_LINE_AT + LINE_GAP * (i - 1), () => setPrinted(i));
+    const statsAt = FIRST_LINE_AT + LINE_GAP * (total - 1) + STATS_AFTER;
+    for (let i = 1; i <= stats.length; i++) at(statsAt + STAT_GAP * (i - 1), () => setRevealed(i));
+    return () => timers.forEach(clearTimeout);
+  }, [rm, total, stats.length]);
+  useLayoutEffect(() => {
+    const el = paper.current;
+    if (rm || !el) return;
+    if (!printed) {
+      el.animate([{ transform: 'translateY(-100%)' }, { transform: 'none' }], { duration: PAPER_MS, easing: EASE_OUT_CSS });
+      return;
+    }
+    // 新打的一行总在纸的最上方（出票口下方）：整条纸按这一行的高度往下推，文字随后淡入
+    const line = el.querySelector<HTMLElement>('[data-line]');
+    if (!line) return;
+    el.animate([{ transform: `translateY(${-line.offsetHeight}px)` }, { transform: 'none' }], { duration: LINE_PUSH_MS, easing: EASE_OUT_CSS });
+    line.animate([{ opacity: 0 }, { opacity: 1 }], { duration: LINE_FADE_MS, delay: 60, easing: 'ease-out', fill: 'backwards' });
+  }, [rm, printed]);
+  const body = (n: number) => (
+    <>
+      {sample.length > 0 && n > sample.length && <p data-line className="receipt-note receipt-done num">{im.receiptDone(sample.length, toDrafts)}</p>}
+      <ul aria-label={im.receipt}>
+        {sample.length === 0 ? n > 0 && <li data-line className="receipt-empty">{im.receiptEmpty}</li> : sample.slice(0, n).map((x, i) => (
+          <li key={i} data-line className="receipt-line">
+            <span className="receipt-note num">{x.date.slice(5).replace('-', '/')}</span>
+            <span className="truncate">{x.merchantName}</span>
+            <Money value={x.amount} currency={x.currency} sign={x.kind !== 'expense'} className="font-semibold whitespace-nowrap" />
+          </li>
+        )).reverse()}
+      </ul>
+      <p className="receipt-note receipt-stub">{im.receiptStub(preview.platformLabel)}</p>
+    </>
+  );
+  return (
+    <>
+      <div className="grid justify-items-center rounded-inner bg-inset px-3 pt-6">
+        <div className="receipt-slot" aria-hidden />
+        <div className="receipt-window">
+          {/* 按打完后的高度占位，打印过程中下方的统计不跟着往下跳 */}
+          <div className="receipt-paper invisible" aria-hidden>{body(total)}</div>
+          <div ref={paper} data-receipt className="receipt-paper">{body(printed)}</div>
+        </div>
+      </div>
+      <dl className="num grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {stats.map(([label, n, tone], i) => <PreviewStat key={label} label={label} n={n} tone={tone} shown={i < revealed} animate={!rm} />)}
+      </dl>
+    </>
+  );
+}
+
+/** 一格统计：轮到它时淡入上移并从 0 滚到目标值；滚动数字对读屏隐藏，读屏直接读最终值。需要注意的数字用 --warn 加图标 */
+function PreviewStat({ label, n, tone, shown, animate }: { label: string; n: number; tone?: 'accent' | 'warn'; shown: boolean; animate: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const v = useRolling(shown ? n : 0);
+  useLayoutEffect(() => {
+    if (!shown || !animate) return;
+    ref.current?.animate([{ opacity: 0.35, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: STAT_MS, easing: EASE_OUT_CSS });
+  }, [shown, animate]);
+  return (
+    <div ref={ref} className={cn('rounded-inner bg-inset px-4 py-3', !shown && 'opacity-35')}>
+      <dt className="flex items-center gap-1 text-[13px] text-text-2">{tone === 'warn' && <AlertTriangle className="size-3.5 shrink-0 text-warn" aria-hidden />}{label}</dt>
+      <dd className={cn('text-[26px] font-bold', tone === 'warn' && 'text-warn-text', tone === 'accent' && 'text-accent-text')}><span aria-hidden>{v}</span><span className="sr-only">{n}</span></dd>
+    </div>
   );
 }
 

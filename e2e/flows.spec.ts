@@ -252,8 +252,38 @@ test('导入账单：预览 → 导入 → 对应付款方式 → 选分类确�
     '2026-12-01 09:00:00,投资理财,余额宝,/,余额宝-单次转入,不计收支,500.00,余额,交易成功,2026120122001400904\t,\t,,',
   ].join('\r\n'), 'gb18030');
   await page.goto('/import');
+  // 整份都被跳过的账单：小票只打一行空提示，统计照常出现
+  const skippedOnly = iconv.encode([
+    '交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,',
+    '2026-12-02 10:00:00,充值缴费,一卡通充值,/,一卡通,支出,50.00,余额,交易关闭,2026120222001400913\t,\t,,',
+    '2026-12-01 09:00:00,投资理财,余额宝,/,余额宝-单次转入,不计收支,500.00,余额,交易成功,2026120122001400914\t,\t,,',
+  ].join('\r\n'), 'gb18030');
+  const receipt = page.getByRole('list', { name: '将进草稿箱的交易' });
+  await page.locator('input[type=file]').setInputFiles({ name: '全部跳过.csv', mimeType: 'text/csv', buffer: skippedOnly });
+  await expect(page.getByText('识别为 支付宝 · 支付宝 App CSV')).toBeVisible();
+  // 小票打印中（第一行要约 460ms 后才出来）就能点「换一个文件」，不用等动画
+  await expect(receipt).toBeAttached();
+  await page.getByRole('button', { name: '换一个文件' }).click({ timeout: 300 });
+  await expect(page.getByText('把账单文件拖到这里，或点击选择')).toBeVisible({ timeout: 300 });
+  await page.locator('input[type=file]').setInputFiles({ name: '全部跳过.csv', mimeType: 'text/csv', buffer: skippedOnly });
+  await expect(receipt.getByRole('listitem')).toHaveText(['没有可进草稿箱的交易']);
+  await expect(page.locator('dl').getByText('将进入草稿箱').locator('..')).toContainText('0');
+  await expect(page.locator('dl').getByText('交易关闭，跳过').locator('..')).toContainText('1');
+  await page.getByRole('button', { name: '换一个文件' }).click();
+  // 减少动效：小票与数字一出来就是完整的（不等打印，数字不从 0 滚）
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('input[type=file]').setInputFiles({ name: '全部跳过.csv', mimeType: 'text/csv', buffer: skippedOnly });
+  await expect(page.getByText('识别为 支付宝 · 支付宝 App CSV')).toBeVisible();
+  await expect(receipt.getByRole('listitem')).toHaveText(['没有可进草稿箱的交易'], { timeout: 300 });
+  await expect(page.locator('dl').getByText('交易关闭，跳过').locator('..').locator('dd [aria-hidden]')).toHaveText('1', { timeout: 300 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.getByRole('button', { name: '换一个文件' }).click();
+
   await page.locator('input[type=file]').setInputFiles({ name: '支付宝交易明细.csv', mimeType: 'text/csv', buffer: csv });
   await expect(page.getByText('识别为 支付宝 · 支付宝 App CSV')).toBeVisible();
+  // 小票逐行打出将进草稿箱的两条（新打的一行在出票口下方，最先打的在最下面），跳过的不出现
+  await expect(receipt.getByRole('listitem')).toHaveText(['12/03瑞幸咖啡¥13.90', '12/04盒马¥86.40']);
+  await expect(page.locator('[data-receipt]').getByText('共 2 条进草稿箱')).toBeVisible();
   await expect(page.locator('dl').getByText('将进入草稿箱').locator('..')).toContainText('2');
   await expect(page.locator('dl').getByText('交易关闭，跳过').locator('..')).toContainText('1');
   await expect(page.locator('dl').getByText('非消费流水，跳过').locator('..')).toContainText('1');
