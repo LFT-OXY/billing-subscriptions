@@ -228,6 +228,7 @@ export const ui = {
       fx: (cur: string, m: number, d: number) => `${cur} 按 ${m} 月 ${d} 日汇率估算`,
       missingRate: '缺少汇率，未计入合计', trial: '试用中 · 按正价', noRenew: (m: number, d: number) => `不续费 · ${m} 月 ${d} 日到期`,
       include: (name: string) => `计入合计：${name}`, excluded: (n: number) => `已排除 ${n} 个`, includeAll: '全部计入',
+      expand: (n: number) => `展开全部 ${n} 个`, collapse: '收起',
       empty: '没有扣费中的订阅', note: '取消勾选可临时不计入合计；年付订阅按 12 个月平摊；已退订、已到期的不计入。',
     },
     basis: '统计口径：交易只有支出、收入、退款三种；退款冲减原支出；外币按交易日汇率折合人民币，用了替代日期汇率的月份在明细里标注。',

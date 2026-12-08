@@ -254,23 +254,24 @@ function FilterPanel({ count, onClear, children }: { count: number; onClear: () 
 function TxRow({ tx, onOpen }: { tx: Tx; onOpen: () => void }) {
   const Icon = KIND_ICON[tx.kind];
   const sign = tx.kind === 'expense' ? -tx.amount : tx.amount;
+  // 来源标签只在 sm 以上显示；手机上没有其它标签时整行标签不占位
+  const hasTags = !!(tx.originalCurrency || tx.currency !== 'CNY' || tx.subscriptionName || tx.refundOfTx);
   return (
     <li className="border-t border-sep first:border-t-0">
-      <button onClick={onOpen} className="flex w-full items-center gap-3 py-3 text-left">
-        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-fill text-text-2"><Icon className="size-[18px]" aria-hidden /></span>
-        <span className="grid min-w-0 flex-1">
+      {/* 手机上标签换到第二行、占满名称到金额的宽度并可换行；sm 以上叠在金额下方靠右 */}
+      <button onClick={onOpen} className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 py-3 text-left">
+        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-fill text-text-2 sm:row-span-2"><Icon className="size-[18px]" aria-hidden /></span>
+        <span className="grid min-w-0 sm:row-span-2">
           <span className="truncate text-[16px] font-medium">{tx.merchantName || tx.kindLabel}</span>
           <span className="num truncate text-[14px] text-text-2">{[tx.categoryLabel, tx.refundCategoryLabel && x.byOriginal(tx.refundCategoryLabel), tx.accountName, tx.time, tx.note].filter(Boolean).join(' · ')}</span>
         </span>
-        <span className="grid shrink-0 justify-items-end gap-1">
-          <Money value={sign} currency={tx.currency} sign={tx.kind !== 'expense'} className="text-[16px] font-semibold" />
-          <span className="flex flex-wrap justify-end gap-1">
-            {tx.originalCurrency && <StatusTag tone="neutral" label={x.original(formatMoney(tx.originalAmount!, tx.originalCurrency))} />}
-            {tx.currency !== 'CNY' && <StatusTag tone={tx.fxFallback ? 'warning' : 'neutral'} label={`≈ ${formatMoney(tx.amountCNY)}${tx.fxFallback ? ` · ${x.fxFallback}` : ''}`} />}
-            {tx.subscriptionName && <StatusTag tone="neutral" label={tx.subscriptionName} status="active" />}
-            {tx.refundOfTx && <StatusTag tone="neutral" label={x.refundOf(t.date.md(tx.refundOfTx.date))} />}
-            <span className="hidden sm:inline"><StatusTag tone="neutral" label={tx.sourceLabel} /></span>
-          </span>
+        <Money value={sign} currency={tx.currency} sign={tx.kind !== 'expense'} className="justify-self-end text-[16px] font-semibold whitespace-nowrap sm:self-end" />
+        <span className={cn('col-span-2 col-start-2 flex min-w-0 flex-wrap gap-1 sm:col-span-1 sm:col-start-3 sm:justify-end sm:self-start', !hasTags && 'max-sm:hidden')}>
+          {tx.originalCurrency && <StatusTag tone="neutral" label={x.original(formatMoney(tx.originalAmount!, tx.originalCurrency))} />}
+          {tx.currency !== 'CNY' && <StatusTag tone={tx.fxFallback ? 'warning' : 'neutral'} label={`≈ ${formatMoney(tx.amountCNY)}${tx.fxFallback ? ` · ${x.fxFallback}` : ''}`} />}
+          {tx.subscriptionName && <StatusTag tone="neutral" label={tx.subscriptionName} status="active" />}
+          {tx.refundOfTx && <StatusTag tone="neutral" label={x.refundOf(t.date.md(tx.refundOfTx.date))} />}
+          <span className="hidden sm:inline"><StatusTag tone="neutral" label={tx.sourceLabel} /></span>
         </span>
       </button>
     </li>

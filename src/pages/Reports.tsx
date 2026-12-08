@@ -386,6 +386,8 @@ function ShareBody({ d, sources }: { d: CategoryShare; sources: string[] }) {
 
 type CostSort = 'monthly' | 'yearly';
 const COST_KEY = { monthly: 'monthlyCNY', yearly: 'yearlyCNY' } as const;
+// 默认只列金额最高的几条，避免与左侧卡片高度相差太多；多出不到 3 条时直接全列
+const COST_FOLD = 8;
 const mdParts = (iso: string) => [Number(iso.slice(5, 7)), Number(iso.slice(8, 10))] as const;
 
 function CostCard({ sort, onSort }: { sort: CostSort; onSort: (v: CostSort) => void }) {
@@ -413,6 +415,7 @@ function CostCard({ sort, onSort }: { sort: CostSort; onSort: (v: CostSort) => v
 function CostBody({ d, sort, excluded, onToggle, onIncludeAll }: { d: SubscriptionCosts; sort: CostSort; excluded: ReadonlySet<string>; onToggle: (id: string) => void; onIncludeAll: () => void }) {
   const c = r.cost;
   const key = COST_KEY[sort];
+  const [expanded, setExpanded] = useState(false);
   if (!d.items.length) return <p className="py-2 text-[14px] text-text-2">{c.empty}</p>;
   // 缺少汇率的没有金额，排在最后
   const items = [...d.items].sort((a, b) => (b[key] ?? -1) - (a[key] ?? -1));
@@ -421,6 +424,8 @@ function CostBody({ d, sort, excluded, onToggle, onIncludeAll }: { d: Subscripti
   const off = items.filter((x) => !x.missingRate && excluded.has(x.id)).length;
   // 条形共用一把尺子（最大值），排除某行时比例不变
   const max = Math.max(0, ...items.map((x) => x[key] ?? 0));
+  const foldable = items.length > COST_FOLD + 2;
+  const shown = foldable && !expanded ? items.slice(0, COST_FOLD) : items;
   return (
     <>
       <div className="mb-3 flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
@@ -433,8 +438,14 @@ function CostBody({ d, sort, excluded, onToggle, onIncludeAll }: { d: Subscripti
         )}
       </div>
       <ul className="grid gap-0.5">
-        {items.map((x) => <CostRow key={x.id} x={x} sort={sort} max={max} included={!excluded.has(x.id)} onToggle={() => onToggle(x.id)} />)}
+        {shown.map((x) => <CostRow key={x.id} x={x} sort={sort} max={max} included={!excluded.has(x.id)} onToggle={() => onToggle(x.id)} />)}
       </ul>
+      {foldable && (
+        <Button variant="secondary" className="mt-2 w-full" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          {expanded ? c.collapse : c.expand(items.length)}
+          <ChevronDown className={cn('size-4 text-text-2 transition-transform duration-150', expanded && 'rotate-180')} aria-hidden />
+        </Button>
+      )}
     </>
   );
 }
