@@ -12,3 +12,12 @@
 | 2026-12-08T10:44:48+08:00 | 01 审查 | 迷你卡/预览档折射 scale 40（规格只写 52/64）不改代码，回写进 design-system.md | 取自用户认可的原型 app.js 记一笔卡 | src/components/GlassCard.tsx:9 | 待你确认：待回写 |
 | 2026-12-08T10:44:49+08:00 | 01 修复复查 | 只复查已修的颜色过渡一条 | 逐张审查一次复查 | 67310fb; screenshots/logs/01-fix-unit.log; 01-fix-e2e-with-setup.log | 已修，单元 584 通过、色调 e2e 通过 |
 | 2026-12-08T10:45:17+08:00 | 01 关单 | 工单 01 完成 | 审查、修复、复查、规范回写都做完 | 5cdb2f1; 67310fb; .atw/spec/frontend/design-system.md; .atw/spec/frontend/quality-guidelines.md | Standards 1 硬违规已修、4 判断项放行；Spec 0 缺失 2 偏差（过渡已修，scale 40 回写规范）；Visual 两条验收达到 |
+| 2026-12-08T10:56:14+08:00 | 02 实现 | 开场全程按规范时间线约 2.46 秒，没按工单写的约 1.5 秒 | 工单与 design-system.md 时间线自相矛盾，实现助手选规范 | src/components/Intro.tsx:86 | 待你确认：交审查判断 |
+| 2026-12-08T10:56:15+08:00 | 02 实现 | 开场期间顶栏、导航、记一笔保持可见可点（光斑层在顶栏下、卡片层在顶栏上），与基线不同 | 满足「下方页面照常可用」 | src/index.css:343,355 | 待你确认：交视觉审查 |
+| 2026-12-08T10:56:16+08:00 | 02 实现 | 名称逐字浮现去掉原型的 blur；跳过按钮 tabIndex=-1 靠 Esc；减少动效时覆盖层不透明出现再 200ms 淡出；Overview first 用 useState 固定 | 只改 transform/opacity；覆盖层 aria-hidden 不抢焦点 | src/components/Intro.tsx:69,104,46; src/pages/Overview.tsx:22 | 已提交 bb3c07e |
+| 2026-12-08T10:56:17+08:00 | 02 实现 | sessionStorage 不可用时不播开场；手机跳过放标签栏上方 96px | 实现助手拿不准 | src/lib/intro.ts:19 | 拿不准：交审查判断 |
+| 2026-12-08T10:56:18+08:00 | 02 实现 | 截图没用 shoot.mjs 直接截页面，自写 Playwright 脚本冻结在 1150ms 再包 HTML 做对比图；截图库是空数据 | 开场按时间播放且要登录，工具步骤做不到（偏离说明） | screenshots/02-scripts/; screenshots/intro-*-compare/ | 交视觉审查 |
+| 2026-12-08T11:00:33+08:00 | 02 审查 | 开场时长以原型时间线约 2.5 秒为准；PRD 第 1 节、用户故事 2、第 187 行与工单 02 的「约 1.5 秒」改成「约 2.5 秒」 | 工单/PRD 与 design-system.md 时间线矛盾，问用户；用户选「按原型约 2.5 秒」 | .atw/tasks/12-08-ui-motion-liquid-glass/prd.md:26; src/components/Intro.tsx:86 | 代码不动，需求已改 |
+| 2026-12-08T11:03:50+08:00 | 02 审查 | Standards：1 硬违规（空 catch）+判断项（全局状态未入规范、缓动重复、e2e 等待过长、类名绑定）；Spec：时长矛盾、透明正文可点；Visual：0 未达标，跳过点击区<44、浅色卡后无可折射色、小字/扫光待帧确认 | atw-code-review 三轴 | /tmp/review-02.patch; bb3c07e | 修 6 条；时长问用户；缓动重复放行；全局状态回写规范 |
+| 2026-12-08T11:03:51+08:00 | 02 修复复查 | 只复查修过的 6 条 | 逐张审查一次复查 | 549ccf3; screenshots/logs/02-fix-e2e.log; 02-fix-red-esc-e2e.log; screenshots/02-fix-intro-raw/ | 全部已修：守卫 0、inert、e2e 37 全过且 Esc 去掉会红、点击区补足、卡后蓝斑、900ms 有扫光、1700ms 有小字 |
+| 2026-12-08T11:03:52+08:00 | 02 关单 | 工单 02 完成 | 审查、修复、复查、规范回写做完 | bb3c07e; 549ccf3; .atw/spec/frontend/state-management.md; directory-structure.md; quality-guidelines.md | Standards 硬违规已修；Spec 时长按用户定 2.5 秒、正文 inert 已修；Visual 全部达标 |

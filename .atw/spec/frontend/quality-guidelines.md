@@ -26,4 +26,5 @@
 | 消息目录（`shared/i18n/`）不出现旧模型的说法：余额、期初、校准、可能漏扣、无账单导入、转正、转账（「余额宝」是产品名不算；`aiKindRemoved` 是 AI 提交旧类型时的拒收原因，放行） | test | `tests/conventions.test.ts`「消息目录里没有旧模型的说法」 | 12-07-flow-and-subscriptions 工单 10 | — |
 | 统计页各卡按自己的时间范围判断空：月度收支为空时只换掉月度收支卡，分类占比与订阅成本照常挂载 | test | `e2e/flows.spec.ts:496`（来源只在今年有交易、月度切到去年，分类占比仍显示今年合计）、`:488`；写法见 design-system.md「来源筛选」 | 12-07-flow-and-subscriptions 工单 11（跨模型复查要改 1） | — |
 | 过渡与动画只改 transform / opacity（液态玻璃的 `backdrop-filter` 折射是唯一例外），颜色、背景、尺寸不做过渡——玻璃色调切换也直接换 | Docs only（下次再犯就升级为 `tests/conventions.test.ts` 检查 `src/index.css` 与组件里 `transition` 的属性） | design-system.md「动效令牌」「液态玻璃卡」；component-guidelines.md:43 | 12-08-ui-motion-liquid-glass 工单 01 审查（`.lg-tint` 背景色过渡，67310fb 修） | — |
+| 开场等会自己结束的过场，e2e 断言「操作后消失」时把等待压到约 300ms（不用默认 5 秒），否则功能坏了也会因自动结束而通过 | test | `e2e/flows.spec.ts:46` 开场用例（去掉 Esc 处理会变红，日志 `.atw/tasks/12-08-ui-motion-liquid-glass/screenshots/logs/02-fix-red-esc-e2e.log`） | 12-08-ui-motion-liquid-glass 工单 02 审查 | — |
 | 1440 与 390 视口对照视觉基线 | Docs only | 取证用 atw-ui 截图工具 `--compare`，尚未做成自动化测试 | PRD 测试决策、P1 评审复核遗留 | — |

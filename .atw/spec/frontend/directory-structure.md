@@ -11,11 +11,11 @@ src/
 │   ├── QuickAdd.tsx        # 记一笔（全局弹出层，useQuickAdd().open()）
 │   └── Wallet.tsx          # 钱包式叠放卡片
 ├── pages/                  # 每页一个文件
-└── lib/                    # api.ts、queries.ts、types.ts、i18n.ts、toast.tsx、theme.ts、motion.ts、fly.ts
+└── lib/                    # api.ts、queries.ts、types.ts、i18n.ts、toast.tsx、theme.ts、motion.ts、fly.ts、intro.ts（开场阶段与会话标记）
 shared/i18n/zh-CN.ts、zh-CN-ui.ts、zh-CN-notify.ts   # 消息目录（前后端共用）
 ```
 
-- `dev/`：开发承载页（如 `dev/rank-bars.html`），只在 `pnpm dev:web` 下按路径打开，给还没有页面使用的共用组件截图取证；`vite.config.ts` 只以 `index.html` 为入口，所以不进生产构建。不要在这里放产品功能。
+- `dev/`：开发承载页（如 `dev/rank-bars.html`），只在 `pnpm dev:web` 下按路径打开，给还没有页面使用的共用组件截图取证；`vite.config.ts` 只以 `index.html` 为入口，所以不进生产构建。不要在这里放产品功能。（例：`dev/glass-card.html` 在开场接入前给 `GlassCard` 大卡档取证。）
 - 前端组件测试（导入 `@/` 组件，需要 JSX / DOM 类型）放 `tests/`，用 `react-dom/server` 的 `renderToStaticMarkup` 渲染后断言；类型检查归 `tsconfig.app.json`（把文件加进其 `include`），同时从 `tsconfig.server.json` 的 `exclude` 排除，排除行上用注释写原因（底线守卫要求例外写在该行上）。`vitest.config.ts` 已配 `@` 别名。参考 `tests/rank-bars.test.ts`。
 - 新页面放 `src/pages/`，在 `App.tsx` 加路由；桌面顶部胶囊是总览、订阅、草稿箱、交易、统计五项；手机底部标签栏仍是总览、订阅、草稿箱、交易四项加中间「＋」，统计放头像菜单（P2 起，见 design-system.md）；其余页面放头像菜单。
 - `src/components/ui/` 下的文件由 CLI 生成：重新 `shadcn add --overwrite` 会冲掉样式与 Animate UI 改接，之后要重跑 `pnpm dlx @animate-ui/cli@latest animate all` 并重新套样式。
