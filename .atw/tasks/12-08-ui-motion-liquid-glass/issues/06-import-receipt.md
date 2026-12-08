@@ -3,7 +3,7 @@
 **What to build:** 导入预览接口新增 `sample` 字段：最多 8 条将进入草稿箱的交易（商户、金额、币种、日期、收支方向），按账单原顺序；其他字段不变。预览区统计数字上方加一张带锯齿边的小票，逐行打印这些交易，打完后统计数字依次滚出。`sample` 为空时只打一行「没有可进草稿箱的交易」。打印过程中「确认导入」「重新选择」随时可点。小票只是预览，不入账。
 
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 **Blocked by:** None — can start immediately
 
