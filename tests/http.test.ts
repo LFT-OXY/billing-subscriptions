@@ -239,6 +239,35 @@ describe('乐观并发', () => {
     expect((await admin.get(`/api/periods/${period.id}/candidates`)).status).toBe(404);
     expect((await admin.post(`/api/subscriptions/${sub.id}/update-price`, { version: sub.version })).status).toBe(404);
   });
+  it('标记已支付与撤销：今天扣费的期标记后记一笔、变为已记账；撤销后回到今天扣费；不能标记的期返回 422', async () => {
+    const admin = await setupAdmin();
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
+    const created = await admin.post('/api/subscriptions', { name: '哔哩哔哩', amount: 1500, currency: 'CNY', accountId: acc.id, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 }, autoPost: false });
+    expect(created.status).toBe(200);
+    const periodOf = async (due: string) => {
+      const r = await admin.get(`/api/subscriptions/${created.data.data.id}`);
+      expect(r.status).toBe(200);
+      return r.data.periods.find((p: { due: string }) => p.due === due);
+    };
+    const today = await periodOf('2026-12-05');
+    const marked = await admin.post(`/api/periods/${today.id}/mark-paid`);
+    expect([marked.status, marked.data.ok]).toEqual([200, true]);
+    expect(await periodOf('2026-12-05')).toMatchObject({ status: 'paid', canUndoPaid: true });
+    const txs = (await admin.get('/api/transactions')).data.items;
+    expect(txs.map((x: { source: string; amount: number }) => [x.source, x.amount])).toEqual([['subscription-paid', 1500]]);
+    const undone = await admin.post(`/api/periods/${today.id}/unmark-paid`);
+    expect([undone.status, undone.data.ok]).toEqual([200, true]);
+    expect(await periodOf('2026-12-05')).toMatchObject({ status: 'due', canMarkPaid: true });
+    const far = await periodOf('2027-01-05');
+    expect((await admin.post(`/api/periods/${far.id}/mark-paid`)).status).toBe(422);
+    expect((await admin.post(`/api/periods/${far.id}/unmark-paid`)).status).toBe(422);
+    // 别人的账本里的期：找不到，不记账
+    const bob = await userVia(admin, 'bob');
+    expect((await bob.post(`/api/periods/${today.id}/mark-paid`)).status).toBe(404);
+    expect((await bob.post(`/api/periods/${today.id}/unmark-paid`)).status).toBe(404);
+    expect((await admin.get('/api/transactions')).data.items).toEqual([]);
+    expect(await periodOf('2026-12-05')).toMatchObject({ status: 'due', canMarkPaid: true });
+  });
   it('订阅的动作接口用旧版本号返回 409，订阅不变', async () => {
     const admin = await setupAdmin();
     const sub = await newSub(admin);

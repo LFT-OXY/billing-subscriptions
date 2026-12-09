@@ -17,7 +17,7 @@ import { classifyRow } from '../domain/classify.ts';
 import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cycle.ts';
 import { subscriptionCosts, type LatestRates, type SubCost } from '../domain/sub-cost.ts';
 import { blockers, isRefundOf, isSuspectedDuplicate } from '../domain/drafts.ts';
-import { periodStatus } from '../domain/periods.ts';
+import { canMarkPaid, periodStatus } from '../domain/periods.ts';
 import { summarizeByCategory, summarizeByMonth, trendMonths, trendTotals, type CategoryShare, type StatItem } from '../domain/stats.ts';
 import type { Cycle, DraftFlags, DraftKind, Platform, RowSkip, StandardRow, TxKind, TxSource } from '../domain/types.ts';
 import { notFound, rule, RowsRuleError, RuleError, type Result, type RowError } from './errors.ts';
@@ -2095,6 +2095,38 @@ export class LedgerService {
       return { ok: true, message: t.result.unskipped(this.sub(p.subscriptionId)!.name, t.date.md(p.due)) };
     });
   }
+  /** 标记已支付：为这一期记一笔支出（扣费日前记今天，否则记扣费日），这一期转为已记账 */
+  markPeriodPaid(periodId: string): Result {
+    return this.atomic(() => {
+      const p = this.period(periodId) ?? notFound(t.rule.periodNotFound);
+      const s = this.sub(p.subscriptionId)!;
+      if (!canMarkPaid(p, s.remindDays, this.today)) rule(t.rule.cannotMarkPaid);
+      const acc = this.account(s.accountId);
+      if (!acc || acc.archived) return rule(t.rule.markPaidAccountArchived(acc?.name ?? t.unmappedAccount));
+      const date = this.today < p.due ? this.today : p.due;
+      const c = this.convertBetween(p.expected, p.currency, acc.currency, date);
+      if ('missing' in c) return rule(t.rule.markPaidFxMissing(t.currency[c.missing]));
+      const foreign = p.currency !== acc.currency;
+      const tx = this.db.insert(transactions).values({
+        id: randomUUID(), ledgerId: this.ledgerId, kind: 'expense', date, amount: c.value, currency: acc.currency, accountId: acc.id, merchantName: s.name, categoryId: s.categoryId,
+        note: t.markPaidNote, source: 'subscription-paid', originalAmount: foreign ? p.expected : null, originalCurrency: foreign ? p.currency : null,
+      }).returning().get();
+      this.db.update(subscriptionPeriods).set({ state: 'paid', matchedTxId: tx.id }).where(eq(subscriptionPeriods.id, p.id)).run();
+      return { ok: true, message: t.result.markedPaid(s.name, t.date.md(p.due)) };
+    });
+  }
+  /** 撤销已支付：删掉标记时记的那一笔，这一期回到未付；打开自动记账且扣费日已到的改为已跳过，免得马上又被自动记一笔 */
+  unmarkPeriodPaid(periodId: string): Result {
+    return this.atomic(() => {
+      const p = this.period(periodId) ?? notFound(t.rule.periodNotFound);
+      const tx = p.state === 'paid' && p.matchedTxId ? this.getTransaction(p.matchedTxId) : undefined;
+      if (tx?.source !== 'subscription-paid') return rule(t.rule.onlyMarkedPaidUndo);
+      const s = this.sub(p.subscriptionId)!;
+      this.db.update(subscriptionPeriods).set({ state: s.autoPost && p.due <= this.today ? 'skipped' : 'scheduled', matchedTxId: null }).where(eq(subscriptionPeriods.id, p.id)).run();
+      this.removeTx(tx.id);
+      return { ok: true, message: t.result.unmarkedPaid(s.name, t.date.md(p.due)) };
+    });
+  }
   /**
    * 生成各期扣费；打开自动记账的订阅，已到期、未跳过的期记一笔支出。
    * 重开自动记账前已过扣费日的期不补记，unskippedPeriodId（用户刚撤销跳过的那一期）除外。
@@ -2139,19 +2171,22 @@ export class LedgerService {
     return fxMissing;
   }
 
-  private periodView(p: PeriodRow, s: SubRow, accs: Map<string, AccountRow>) {
+  private periodView(p: PeriodRow, s: SubRow, accs: Map<string, AccountRow>, markedPaidTx: Set<string>) {
     const exp = this.convertToCNY(p.expected, p.currency, p.due);
     const st = periodStatus(p, this.subRule(s), this.today);
     return {
       ...p, ...st, subscriptionId: s.id, name: s.name, icon: s.icon, accountName: accs.get(s.accountId)?.name ?? t.unmappedAccount, expectedCNY: exp.value, fxFallback: exp.fallback,
-      dateLabel: t.date.md(p.due),
+      dateLabel: t.date.md(p.due), canMarkPaid: canMarkPaid(p, s.remindDays, this.today), canUndoPaid: p.state === 'paid' && !!p.matchedTxId && markedPaidTx.has(p.matchedTxId),
     };
   }
   private periodViews(where: SQL | undefined, order: 'asc' | 'desc') {
     const rows = this.db.select({ p: subscriptionPeriods, s: subscriptions }).from(subscriptionPeriods).innerJoin(subscriptions, eq(subscriptions.id, subscriptionPeriods.subscriptionId))
       .where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), where)).orderBy(order === 'asc' ? asc(subscriptionPeriods.due) : desc(subscriptionPeriods.due)).all();
     const accs = this.accountMap();
-    return rows.map(({ p, s }) => this.periodView(p, s, accs));
+    const txIds = rows.map(({ p }) => p.matchedTxId).filter((x): x is string => !!x);
+    const markedPaidTx = new Set(txIds.length ? this.db.select({ id: transactions.id }).from(transactions)
+      .where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.source, 'subscription-paid'), inArray(transactions.id, txIds))).all().map((x) => x.id) : []);
+    return rows.map(({ p, s }) => this.periodView(p, s, accs, markedPaidTx));
   }
   upcoming(days = 30) {
     return this.periodViews(and(eq(subscriptionPeriods.state, 'scheduled'), gte(subscriptionPeriods.due, this.today), lte(subscriptionPeriods.due, addDays(this.today, days))), 'asc');

@@ -21,3 +21,7 @@ export function periodStatus(
   if (days === 0) return { status: 'due', label: t.period.today, tone: 'accent', daysUntil: 0 };
   return { status: 'expired', label: t.period.expired, tone: 'neutral' };
 }
+/** 可以标记已支付：还没记账、没跳过的期，且已进入提醒范围（扣费日前 remindDays 天起，含已到期） */
+export function canMarkPaid(p: PeriodFacts, remindDays: number, today: string): boolean {
+  return p.state === 'scheduled' && diffDays(p.due, today) <= remindDays;
+}

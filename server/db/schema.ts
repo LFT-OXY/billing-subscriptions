@@ -193,7 +193,7 @@ export const transactions = sqliteTable('transactions', {
   merchantName: text('merchant_name').notNull().default(''),
   categoryId: text('category_id'),
   note: text('note').notNull().default(''),
-  source: text('source', { enum: ['manual', 'alipay', 'wechat', 'ai', 'subscription-auto'] }).notNull(),
+  source: text('source', { enum: ['manual', 'alipay', 'wechat', 'ai', 'subscription-auto', 'subscription-paid'] }).notNull(),
   platform: text('platform'),
   platformTxId: text('platform_tx_id'),
   merchantOrderId: text('merchant_order_id'),

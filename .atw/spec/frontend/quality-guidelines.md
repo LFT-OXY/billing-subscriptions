@@ -9,6 +9,7 @@
 | 表单报错、失败提示用 warning（橙），不用 danger | test（部分） | 同上 | P1 评审 | — |
 | 手机上输入框字号 ≥ 16px | Docs only | `Select` / `Input` 默认 `text-base`；atw-ui 截图工具会报 | P1 取证 | — |
 | 危险操作二次确认 | Docs only | `ConfirmDialog` | design-system.md、P1 评审 | — |
+| 订阅详情页每期一行：有「已支付」/「撤销已支付」时，手机（<640px）上操作换到该行第二行（`max-sm:col-span-2 col-start-2`），标记前后都是两行、行高不变，按钮不压住金额与状态标签；桌面仍在行尾；「已支付」与「撤销已支付」是同一个按钮位置（同一元素），点后焦点不丢 | test | `e2e/flows.spec.ts`「订阅提醒清单…」Netflix 段（1440 与 390 断言按钮不越界、不重叠、排版高度不变、焦点在「撤销」上）；实现 `src/pages/SubscriptionDetail.tsx` 期次行 | 12-09-sub-mark-paid-and-sort 工单 01（390 下按钮压住金额，取证时发现） | — |
 | 关键流程有浏览器端到端测试 | test | `e2e/flows.spec.ts`（`pnpm build && pnpm test:e2e`；用例前后串连——后面的用例依赖前面创建的管理员与账户——不能用 `--grep` 只跑一部分，要跑就跑整套） | PRD 测试决策 | — |
 | 顶栏（桌面滚动后）与底部标签栏（手机）背后有渐隐底衬，内容不与导航控件叠在一起；页面最底的内容能滚出标签栏 | test | `e2e/flows.spec.ts:155`「桌面顶部胶囊」、`e2e/flows.spec.ts:176`「手机：底部标签栏」（每次检查前重新滚到底，避免异步加载变长导致不稳定）、`e2e/flows.spec.ts:231` 统计页手机明细滚出标签栏；实现 `src/components/Shell.tsx:161`、`src/components/Shell.tsx:201` | 12-06-billing-p1-ui-polish | — |
 | 状态不能只靠颜色：导入步骤条已完成步骤有对勾与读屏「已完成」；提醒中心未读除蓝点与加粗外，标题前有读屏文字「未读，」 | test（部分：只覆盖导入步骤条；未读读屏文字暂无自动测试） | `e2e/flows.spec.ts:75`；实现 `src/pages/Import.tsx:76`；未读读屏 `src/components/Shell.tsx` 的 `Reminders`（`t.ui.reminders.unreadMark`） | design-system.md、12-06-billing-p1-ui-polish | — |

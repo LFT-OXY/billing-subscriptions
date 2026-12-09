@@ -437,7 +437,46 @@ test('订阅提醒清单：打开自动记账的到期自动记一笔；关掉�
   await page.getByRole('link', { name: /Netflix/ }).click();
   const netflixPast = page.locator('li').filter({ hasText: md(shift(-3)) }).filter({ has: page.getByText('应扣 ¥68.00') });
   await expect(netflixPast.getByText('已到期', { exact: true })).toBeVisible();
-  await expect(page.getByText('只提醒，不记账')).toBeVisible();
+  await expect(page.getByText('只提醒，付了以后点「已支付」记一笔')).toBeVisible();
+  // 已到期的期可以标记已支付：「已支付」与「跳过」同在一行不溢出（桌面与手机 390）；点了变为已记账，同一位置换成「撤销」，行高不变
+  const pastMd = md(shift(-3));
+  const markPaid = netflixPast.getByRole('button', { name: `标记 Netflix ${pastMd} 这一期已支付` });
+  const fitsRow = async () => {
+    const row = (await netflixPast.boundingBox())!;
+    for (const b of [markPaid, netflixPast.getByRole('button', { name: `跳过 ${pastMd} 这一期` })]) {
+      const box = (await b.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(row.x + row.width + 0.5);
+      expect(box.y + box.height).toBeLessThanOrEqual(row.y + row.height + 0.5);
+      // 不压住金额和状态标签
+      for (const other of [netflixPast.getByText('应扣 ¥68.00'), netflixPast.getByText('已到期', { exact: true })]) {
+        const o = (await other.boundingBox())!;
+        const overlap = box.x < o.x + o.width && o.x < box.x + box.width && box.y < o.y + o.height && o.y < box.y + box.height;
+        expect(overlap).toBe(false);
+      }
+    }
+  };
+  await expect(markPaid).toBeVisible();
+  await fitsRow();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fitsRow();
+  // 行入场动画带缩放，量排版高度（offsetHeight）而不是外框
+  const layoutHeight = () => netflixPast.evaluate((el) => (el as HTMLElement).offsetHeight);
+  const pastHeight = await layoutHeight();
+  await markPaid.click();
+  await expect(page.getByText(`已标记 Netflix ${pastMd} 这一期已支付`)).toBeVisible();
+  await expect(netflixPast.getByText('已记账', { exact: true })).toBeVisible();
+  const undoPaid = netflixPast.getByRole('button', { name: `撤销 Netflix ${pastMd} 这一期的已支付` });
+  await expect(undoPaid).toBeVisible();
+  await expect(undoPaid).toBeFocused();
+  expect(await layoutHeight()).toBe(pastHeight);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await undoPaid.click();
+  await expect(netflixPast.getByText('已到期', { exact: true })).toBeVisible();
+  await expect(markPaid).toBeVisible();
+  // 扣费日在提醒范围外的期（下个月）不显示「已支付」
+  const netflixNext = page.locator('li').filter({ has: page.getByText('应扣 ¥68.00') }).filter({ hasNotText: pastMd });
+  await expect(netflixNext.first()).toBeVisible();
+  await expect(netflixNext.getByRole('button', { name: /已支付$/ })).toHaveCount(0);
   await expect(page.getByText('扣费前 5 天')).toBeVisible();
   await expect(page.getByText(/可能漏扣|宽限期/)).toHaveCount(0);
   // 后面统计订阅成本的用例只算它自己加的订阅：Netflix 直接退订

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Link, useParams } from 'react-router';
-import { Ban, ChevronLeft, Pause, Pencil, Play, SkipForward, Undo2 } from 'lucide-react';
+import { Ban, Check, ChevronLeft, Pause, Pencil, Play, SkipForward, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Attachments } from '@/components/Attachments';
 import { Card, CardTitle, ConfirmDialog, EmptyState, ErrorState, Money, PeriodTag, SkeletonRows, StatusTag, SubIcon, md, mdw } from '@/components/common';
@@ -77,7 +77,12 @@ export function SubscriptionDetail() {
                   <p className="num truncate text-[16px] font-medium">{d.expected(formatMoney(p.expected, p.currency))}</p>
                   <PeriodStatus p={p} />
                 </div>
-                <div className="flex justify-end">
+                {/* 手机上一行放不下「已支付」加「跳过」：有已支付 / 撤销已支付时操作换到第二行（标记前后都是两行，行高不变） */}
+                <div className={`flex justify-end gap-2 ${p.canMarkPaid || p.canUndoPaid ? 'max-sm:col-span-2 max-sm:col-start-2 max-sm:mt-2' : ''}`}>
+                  {/* 已支付与撤销已支付共用一个按钮位置（同一个元素），请求成功后焦点留在原处 */}
+                  {(p.canMarkPaid || p.canUndoPaid) && (p.canMarkPaid
+                    ? <Button size="sm" aria-label={d.markPaidAria(x.name, md(p.due))} onClick={() => act.mutate({ url: `/api/periods/${p.id}/mark-paid` })}><Check aria-hidden />{d.markPaid}</Button>
+                    : <Button size="sm" variant="secondary" aria-label={d.undoPaidAria(x.name, md(p.due))} onClick={() => act.mutate({ url: `/api/periods/${p.id}/unmark-paid` })}><Undo2 aria-hidden />{d.undoPaid}</Button>)}
                   {/* 跳过与撤销共用一个按钮位置：请求成功后焦点留在原处。已过扣费日的期跳过只是补个标记，用文字按钮，和未来的期区分 */}
                   {(p.state === 'scheduled' || p.state === 'skipped') && (p.state === 'scheduled'
                     ? <Button size="sm" variant={p.status === 'expired' ? 'ghost' : 'secondary'} aria-label={d.skipAria(md(p.due))} onClick={() => act.mutate({ url: `/api/periods/${p.id}/skip` })}><SkipForward aria-hidden />{d.skip}</Button>
@@ -91,8 +96,8 @@ export function SubscriptionDetail() {
           <CardTitle>{d.settings}</CardTitle>
           <dl className="grid gap-0">
             <div className="flex items-start justify-between gap-3 py-2.5">
-              <dt className="text-[15px] text-text-2">{d.autoPost}</dt>
-              <dd className="text-right"><StatusTag tone={x.autoPost ? 'success' : 'neutral'} label={x.autoPost ? d.on : d.off} /><p className="mt-1 text-[13px] text-text-2">{x.autoPost ? d.autoPostOn : d.autoPostOff}</p></dd>
+              <dt className="shrink-0 text-[15px] text-text-2">{d.autoPost}</dt>
+              <dd className="text-right"><StatusTag tone={x.autoPost ? 'success' : 'neutral'} label={x.autoPost ? d.on : d.off} /><p className="mt-1 text-[13px] text-balance text-text-2">{x.autoPost ? d.autoPostOn : d.autoPostOff}</p></dd>
             </div>
             <div className="flex items-center justify-between gap-3 border-t border-sep py-2.5">
               <dt className="text-[15px] text-text-2">{d.remind}</dt>

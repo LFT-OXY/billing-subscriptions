@@ -451,6 +451,8 @@ export function createApp(deps: AppDeps) {
   });
   authed.post('/periods/:id/skip', (c) => c.json(L(c).skipPeriod(c.req.param('id'))));
   authed.post('/periods/:id/unskip', (c) => c.json(L(c).unskipPeriod(c.req.param('id'))));
+  authed.post('/periods/:id/mark-paid', (c) => c.json(L(c).markPeriodPaid(c.req.param('id'))));
+  authed.post('/periods/:id/unmark-paid', (c) => c.json(L(c).unmarkPeriodPaid(c.req.param('id'))));
 
   // 月度收支与分类占比可按来源筛选：accountId 可重复出现（与交易查询相同），不传为全部；订阅成本不受来源影响
   authed.get('/stats/trend', (c) => {

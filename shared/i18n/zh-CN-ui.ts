@@ -49,14 +49,15 @@ export const ui = {
     back: '订阅', next: '下次扣费', avg: '月均 / 年均', since: '开始于', daysLeft: (n: number) => `${n} 天后`, noNext: '没有待扣的期',
     noRenew: '不续费', resume: '恢复扣费', cancel: '退订', edit: '编辑', cancelTitle: '退订这个订阅？', cancelBody: '退订后会删除之后还没到期的扣费期，订阅不再出现在列表里。之后可以恢复。',
     endsOn: (d: string) => `服务到 ${d} 为止，不再续费`, periods: '每期记录', periodsCount: (n: number) => `${n} 期`, expected: (s: string) => `应扣 ${s}`,
-    skip: '跳过这一期', unskip: '撤销跳过', skipAria: (d: string) => `跳过 ${d} 这一期`, unskipAria: (d: string) => `撤销跳过 ${d} 这一期`, notFound: '找不到这个订阅，可能已被删除',
-    settings: '记账与提醒', on: '已打开', off: '已关闭', autoPost: '到期自动记一笔', autoPostOn: '扣费日当天自动记一笔支出', autoPostOff: '只提醒，不记账', remind: '提前提醒',
+    skip: '跳过这一期', unskip: '撤销跳过', skipAria: (d: string) => `跳过 ${d} 这一期`, unskipAria: (d: string) => `撤销跳过 ${d} 这一期`,
+    markPaid: '已支付', undoPaid: '撤销', markPaidAria: (name: string, d: string) => `标记 ${name} ${d} 这一期已支付`, undoPaidAria: (name: string, d: string) => `撤销 ${name} ${d} 这一期的已支付`, notFound: '找不到这个订阅，可能已被删除',
+    settings: '记账与提醒', on: '已打开', off: '已关闭', autoPost: '到期自动记一笔', autoPostOn: '扣费日当天自动记一笔支出', autoPostOff: '只提醒，付了以后点「已支付」记一笔', remind: '提前提醒',
     remindDays: (n: number) => (n ? `扣费前 ${n} 天` : '扣费当天'),
   },
   subForm: {
     titleAdd: '添加订阅', titleEdit: '编辑订阅', name: '名称', namePh: '例如：iCloud+ 200GB', amount: '金额', currency: '币种', every: '每', unit: '周期', account: '扣款来源', start: '首次扣费日',
     category: '分类', trialEnd: '试用结束日', trialAmount: '试用价格', trialHint: '试用期内按试用价算，结束日起按正价',
-    autoPost: '到期自动记一笔', autoPostHint: '扣款已在导入账单里就关掉，只提醒', remind: '提前几天提醒', remindHint: '0 表示扣费当天提醒', noAccount: '先添加一个来源', selectAccount: '选择来源…', noCategory: '不选分类',
+    autoPost: '到期自动记一笔', autoPostHint: '只提醒，付了以后点「已支付」记一笔', remind: '提前几天提醒', remindHint: '0 表示扣费当天提醒', noAccount: '先添加一个来源', selectAccount: '选择来源…', noCategory: '不选分类',
   },
   drafts: {
     title: '草稿箱', lead: (n: number) => `${n} 条待确认 · 确认后才会入账`, confirmAll: (n: number) => `批量确认 ${n} 条没问题的`, importBill: '导入账单',
@@ -84,7 +85,7 @@ export const ui = {
     allCategories: '全部分类', allMerchants: '全部商户', emptyTitle: '还没有交易', emptyLead: '记一笔或导入一份账单，入账的记录会按日期排在这里。', noMatch: '没有符合条件的交易', noMatchLead: '换个关键词或放宽日期、金额范围试试。',
     dayCount: (n: number) => `${n} 笔`, loadMore: '加载更多', original: (s: string) => `原币 ${s}`, fxFallback: '替代日期汇率', refundOf: (s: string) => `退款 · 原支出 ${s}`, byOriginal: (s: string) => `按原支出：${s}`, subscription: (s: string) => s,
     detail: '交易详情', kind: '类型', source: '录入方式', version: (n: number) => `第 ${n} 版`, platformTxId: '平台交易单号', merchantOrderId: '商户单号', counterparty: '交易对方', payMethod: '付款方式原文', status: '状态原文',
-    deleteTitle: '删除这笔交易？', deleteBody: '删除后不能恢复；如果是订阅自动记的一笔，那一期会转为已跳过，不再补记。', undoAuto: '撤销自动记账', note: '备注', time: '时间', export: '导出 CSV',
+    deleteTitle: '删除这笔交易？', deleteBody: '删除后不能恢复；如果是订阅记的一笔（自动记账或标记已支付），那一期会转为已跳过，不再补记。', undoAuto: '撤销自动记账', note: '备注', time: '时间', export: '导出 CSV',
     // 筛选收拢：常驻搜索、日期按钮与「筛选」，其余条件在面板里
     searchPh: '搜索商户、备注', filter: '筛选', filterCount: (n: number) => `筛选，已选 ${n} 个条件`, clearFilters: '清除条件', kinds: '类型', amountShort: '金额', dateRange: '日期范围', custom: '自选',
     presets: { all: '全部时间', month: '本月', last: '上月', last3: '近 3 个月', last30: '近 30 天', year: '今年' } as Record<string, string>,

@@ -1,7 +1,7 @@
 import type { Currency } from '../../shared/money.ts';
 
 export type TxKind = 'expense' | 'income' | 'refund';
-export type TxSource = 'manual' | 'alipay' | 'wechat' | 'ai' | 'subscription-auto';
+export type TxSource = 'manual' | 'alipay' | 'wechat' | 'ai' | 'subscription-auto' | 'subscription-paid';
 export type Platform = 'alipay' | 'wechat';
 type CycleUnit = 'day' | 'week' | 'month' | 'year';
 export interface Cycle {
