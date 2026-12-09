@@ -1,0 +1,11 @@
+{"file": ".atw/tasks/12-09-sub-mark-paid-and-sort/research/discover-decisions.md", "reason": "发现阶段的用户决定与代码现状"}
+{"file": "GLOSSARY.md", "reason": "期、已到期、已记账、标记已支付、疑似重复等术语"}
+{"file": ".atw/spec/backend/index.md", "reason": "服务端规范入口"}
+{"file": ".atw/spec/backend/database-guidelines.md", "reason": "期状态、交易来源取值与导出恢复"}
+{"file": ".atw/spec/backend/error-handling.md", "reason": "缺汇率、来源已归档的拒绝方式"}
+{"file": ".atw/spec/backend/quality-guidelines.md", "reason": "服务端质量要求"}
+{"file": ".atw/spec/frontend/index.md", "reason": "前端规范入口"}
+{"file": ".atw/spec/frontend/design-system.md", "reason": "按钮、期次列表、动效与 390 布局规则"}
+{"file": ".atw/spec/frontend/component-guidelines.md", "reason": "详情页、列表行、总览组件写法"}
+{"file": ".atw/spec/frontend/quality-guidelines.md", "reason": "前端质量要求"}
+{"file": ".atw/spec/guides/cross-layer-thinking-guide.md", "reason": "服务端视图字段驱动前端按钮显示"}
