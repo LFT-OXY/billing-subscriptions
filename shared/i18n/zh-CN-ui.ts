@@ -63,7 +63,7 @@ export const ui = {
     title: '草稿箱', lead: (n: number) => `${n} 条待确认 · 确认后才会入账`, confirmAll: (n: number) => `批量确认 ${n} 条没问题的`, importBill: '导入账单',
     filters: { all: '全部', problems: '有问题', import: '账单导入', ai: 'AI 助手' } as Record<string, string>,
     unmappedBanner: (n: number) => `有 ${n} 种付款方式还没对应到来源。对应一次，以后导入会自动记住。`, selectAccount: '选择来源…',
-    confirm: '确认入账', discard: '丢弃', keepBoth: '两条都保留', discardThis: '丢弃这条', category: '分类', account: '来源', note: '备注', kind: '类型',
+    confirm: '确认入账', discard: '丢弃', replaceWithThis: '用导入的这条替换', keepBoth: '两条都保留', discardThis: '丢弃这条', category: '分类', account: '来源', note: '备注', kind: '类型',
     existing: (s: string) => `账本里已有：${s}`, refundOf: (s: string) => `退款将关联：${s}`, refundUnlinked: '没找到原支出，确认后作为单独的退款记录',
     proposalModify: '修改提议', proposalDelete: '删除提议', before: '修改前', after: '修改后', reason: '理由', refresh: '按最新内容重新生成对比', targetGone: '原记录已被删除',
     confirmModify: '确认修改', confirmDelete: '确认删除', toDelete: '将删除的记录',

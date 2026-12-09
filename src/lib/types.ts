@@ -48,7 +48,7 @@ export interface Draft {
   tokenName: string | null; sourceNote: string | null;
   /** 所在批次（整批，不受筛选影响）还没处理的条数与其中可直接确认的条数；没有批次时为 0 */
   batchPending: number; batchClean: number;
-  flags: { unmappedPayMethod?: string; suspectedDuplicateOf?: string; duplicateResolved?: boolean; unknownMerchant?: string; refundCandidate?: string; refundUnlinked?: boolean; conflict?: { currentVersion?: number; deleted?: boolean }; needsManual?: string };
+  flags: { unmappedPayMethod?: string; suspectedDuplicateOf?: string; duplicateOfSubscription?: boolean; duplicateResolved?: boolean; unknownMerchant?: string; refundCandidate?: string; refundUnlinked?: boolean; conflict?: { currentVersion?: number; deleted?: boolean }; needsManual?: string };
   payload: {
     kind: Tx['kind']; date: string; time: string | null; amount: number; currency: Currency; accountId: string | null; merchantId: string | null; merchantName: string;
     categoryId: string | null; note: string; platform?: string | null; payMethodRaw?: string | null;
@@ -61,7 +61,7 @@ export interface Draft {
   /** 订阅修改提议的目标订阅（交易提议时为 null） */
   targetSubscription: { id: string; name: string; amount: number; currency: Currency; cycleUnit: string; cycleEvery: number; version: number } | null;
   refundTarget: { id: string; date: string; merchantName: string; amount: number } | null;
-  duplicateOf: { id: string; date: string; merchantName: string; amount: number; currency: Currency; source: string; sourceLabel: string } | null;
+  duplicateOf: { id: string; date: string; merchantName: string; amount: number; currency: Currency; source: string; sourceLabel: string; canReplace: boolean } | null;
 }
 export interface DraftSummary {
   total: number; alipay: number; wechat: number; ai: number; suspectedDuplicate: number; refund: number; unknownMerchant: number; unmapped: number; proposals: number; conflicts: number; clean: number;

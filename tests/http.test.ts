@@ -328,6 +328,42 @@ describe('乐观并发', () => {
   });
 });
 
+describe('导入疑似重复：用导入的这条替换', () => {
+  it('指向订阅交易时替换成功，这一期仍是已记账；指向手动记账、别人的草稿被拒绝', async () => {
+    const admin = await setupAdmin();
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
+    const sub = (await admin.post('/api/subscriptions', { name: '哔哩哔哩', amount: 1500, currency: 'CNY', accountId: acc.id, startDate: '2026-12-05', cycle: { unit: 'month', every: 1 } })).data.data;
+    expect((await admin.post('/api/transactions', { kind: 'expense', amount: 3300, accountId: acc.id, merchantName: '午饭', date: '2026-12-04' })).status).toBe(200);
+    const me = (await admin.get('/api/me')).data;
+    const L = new LedgerService(deps.db, { ledgerId: ledgerOf(deps.db, me.user.id).id, userId: me.user.id, today: () => '2026-12-05' });
+    L.runDaily();
+    L.mapPayMethod('alipay', '余额', acc.id);
+    L.addMerchant({ name: '哔哩哔哩', categoryId: L.categoryIdByKey('digital-cloud') });
+    const base = { direction: '支出', goods: '', payMethod: '余额', status: '交易成功', txType: '', note: '', raw: {} };
+    L.importRows({ platform: 'alipay', format: 'alipay-app-csv', fileName: 'a.csv', rows: [
+      { ...base, line: 1, time: '2026-12-06 09:00:00', counterparty: '哔哩哔哩', amount: 1500, platformTxId: 'B-1', merchantOrderId: 'MB-1' },
+      { ...base, line: 2, time: '2026-12-04 12:00:00', counterparty: '午饭', amount: 3300, platformTxId: 'B-2', merchantOrderId: 'MB-2' },
+    ] });
+    const list = await admin.get('/api/drafts');
+    expect(list.status).toBe(200);
+    const items = list.data.items as { id: string; payload: { merchantName: string }; duplicateOf: { canReplace: boolean } | null }[];
+    const bili = items.find((d) => d.payload.merchantName === '哔哩哔哩')!;
+    const lunch = items.find((d) => d.payload.merchantName === '午饭')!;
+    expect([bili.duplicateOf?.canReplace, lunch.duplicateOf?.canReplace]).toEqual([true, false]);
+    const bob = await userVia(admin, 'bob');
+    expect((await bob.post(`/api/drafts/${bili.id}/duplicate`, { decision: 'replace' })).status).toBe(404);
+    const rejected = await admin.post(`/api/drafts/${lunch.id}/duplicate`, { decision: 'replace' });
+    expect(rejected.status).toBe(422);
+    expect(rejected.data.error.message).toBe('只有与订阅记的那笔疑似重复时，才能用导入的这条替换');
+    const replaced = await admin.post(`/api/drafts/${bili.id}/duplicate`, { decision: 'replace' });
+    expect([replaced.status, replaced.data.ok]).toEqual([200, true]);
+    const txs = (await admin.get('/api/transactions')).data.items as { id: string; source: string; date: string }[];
+    expect(txs.map((x) => [x.source, x.date]).sort()).toEqual([['alipay', '2026-12-06'], ['manual', '2026-12-04']]);
+    const period = (await admin.get(`/api/subscriptions/${sub.id}`)).data.periods.find((p: { due: string }) => p.due === '2026-12-05');
+    expect(period).toMatchObject({ status: 'paid', matchedTxId: txs.find((x) => x.source === 'alipay')!.id });
+  });
+});
+
 describe('账单上传', () => {
   const csv = iconv.encode([
     '------------------------支付宝（中国）网络技术有限公司  电子客户回单------------------------',

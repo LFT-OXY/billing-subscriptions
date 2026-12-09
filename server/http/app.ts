@@ -423,7 +423,10 @@ export function createApp(deps: AppDeps) {
     return c.json(r, r.ok ? 200 : 409);
   });
   authed.post('/drafts/:id/discard', (c) => c.json(L(c).discardDraft(c.req.param('id'))));
-  authed.post('/drafts/:id/duplicate', async (c) => c.json(L(c).resolveDuplicate(c.req.param('id'), (await body<{ decision: 'keep' | 'discard' }>(c)).decision === 'discard' ? 'discard' : 'keep')));
+  authed.post('/drafts/:id/duplicate', async (c) => {
+    const { decision, edits } = await body<{ decision: 'keep' | 'discard' | 'replace'; edits?: { categoryId?: string | null } }>(c);
+    return c.json(L(c).resolveDuplicate(c.req.param('id'), decision === 'discard' || decision === 'replace' ? decision : 'keep', decision === 'replace' && (typeof edits?.categoryId === 'string' || edits?.categoryId === null) ? { categoryId: edits.categoryId } : {}));
+  });
   authed.post('/drafts/:id/refresh', (c) => c.json(L(c).refreshProposal(c.req.param('id'))));
   authed.get('/pay-methods', (c) => c.json({ items: L(c).listPayMethodMaps() }));
   authed.post('/pay-methods', async (c) => {

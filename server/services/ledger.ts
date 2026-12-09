@@ -16,7 +16,7 @@ import {
 import { classifyRow } from '../domain/classify.ts';
 import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cycle.ts';
 import { subscriptionCosts, type LatestRates, type SubCost } from '../domain/sub-cost.ts';
-import { blockers, isRefundOf, isSuspectedDuplicate } from '../domain/drafts.ts';
+import { blockers, isRefundOf, isSubscriptionTx, isSuspectedDuplicate, isSuspectedSubscriptionDuplicate, SUB_DUP_DAYS, SUBSCRIPTION_TX_SOURCES } from '../domain/drafts.ts';
 import { canMarkPaid, periodStatus } from '../domain/periods.ts';
 import { summarizeByCategory, summarizeByMonth, trendMonths, trendTotals, type CategoryShare, type StatItem } from '../domain/stats.ts';
 import type { Cycle, DraftFlags, DraftKind, Platform, RowSkip, StandardRow, TxKind, TxSource } from '../domain/types.ts';
@@ -1242,7 +1242,11 @@ export class LedgerService {
       if (b.status !== 'active') rule(t.rule.batchUndone);
       const mine = this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.batchId, b.id))).all();
       const kept = mine.filter((x) => x.version > 1);
-      for (const x of mine) if (x.version === 1) this.removeTx(x.id);
+      for (const x of mine.filter((m) => m.version === 1)) {
+        // 用导入的这条替换过订阅记账的期：撤销导入后回到未付（不按删交易转为已跳过），之后照自动记账规则处理
+        this.db.update(subscriptionPeriods).set({ state: 'scheduled', matchedTxId: null }).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.matchedTxId, x.id))).run();
+        this.removeTx(x.id);
+      }
       const droppedIds = this.db.select({ id: drafts.id }).from(drafts).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.batchId, b.id), eq(drafts.status, 'pending'))).all().map((x) => x.id);
       const dropped = this.db.update(drafts).set({ status: 'discarded', resolvedAt: nowIso() }).where(and(eq(drafts.ledgerId, this.ledgerId), eq(drafts.batchId, b.id), eq(drafts.status, 'pending'))).run().changes;
       if (droppedIds.length) this.db.delete(attachments).where(and(eq(attachments.ledgerId, this.ledgerId), inArray(attachments.draftId, droppedIds))).run();
@@ -1274,12 +1278,28 @@ export class LedgerService {
       const same = this.db.select().from(transactions).where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.kind, 'expense'), eq(transactions.date, payload.date), eq(transactions.amount, payload.amount))).all();
       const dup = same.find((x) => isSuspectedDuplicate(payload, x));
       if (dup) flags.suspectedDuplicateOf = dup.id;
+      else this.flagSubscriptionDuplicate(payload, flags);
     }
     const row = this.db.insert(drafts).values({
       id: randomUUID(), ledgerId: this.ledgerId, kind: 'transaction', source, batchId, status: 'pending', flags: flags as Record<string, unknown>,
       payload: payload as unknown as Record<string, unknown>, platform: payload.platform ?? null, platformTxId: payload.platformTxId ?? null, ...extra,
     }).returning().get();
     return row;
+  }
+  /** 还没有疑似重复的支出草稿：对上订阅记的那笔就标上。导入时、以及之后才对应上来源时都判断一次 */
+  private flagSubscriptionDuplicate(p: TxPayload, flags: DraftFlags) {
+    if (p.kind !== 'expense' || flags.suspectedDuplicateOf) return;
+    const x = this.findSubscriptionDuplicate(p);
+    if (x) Object.assign(flags, { suspectedDuplicateOf: x.id, duplicateOfSubscription: true });
+  }
+  /** 同一来源上与某期关联的订阅交易里，日期、金额对得上的一笔；有几笔时取日期最近的 */
+  private findSubscriptionDuplicate(p: TxPayload) {
+    if (!p.accountId) return undefined;
+    const cands = this.db.select({ tx: transactions }).from(transactions)
+      .innerJoin(subscriptionPeriods, and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.matchedTxId, transactions.id)))
+      .where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.kind, 'expense'), eq(transactions.accountId, p.accountId),
+        inArray(transactions.source, SUBSCRIPTION_TX_SOURCES), gte(transactions.date, addDays(p.date, -SUB_DUP_DAYS)), lte(transactions.date, addDays(p.date, SUB_DUP_DAYS)))).all().map((x) => x.tx);
+    return cands.filter((x) => isSuspectedSubscriptionDuplicate(p, x)).sort((a, b) => Math.abs(diffDays(a.date, p.date)) - Math.abs(diffDays(b.date, p.date)))[0];
   }
   private findRefundOriginal(p: Pick<TxPayload, 'platform' | 'platformTxId' | 'refundOfPlatformTxId'>) {
     if (!p.platform) return undefined;
@@ -1340,15 +1360,18 @@ export class LedgerService {
       const p = d.payload as unknown as DraftPayload;
       const refundTarget = (d.flags as DraftFlags).refundCandidate ? this.getTransaction((d.flags as DraftFlags).refundCandidate!) : undefined;
       const dup = (d.flags as DraftFlags).suspectedDuplicateOf ? this.getTransaction((d.flags as DraftFlags).suspectedDuplicateOf!) : undefined;
+      // 订阅那笔可能在草稿生成后被删或撤销：能不能替换、提示提不提替换，都按现在的情况
+      const canReplace = !!dup && !!this.periodOfSubscriptionTx(dup);
       return {
-        ...d, payload: p, flags: d.flags as DraftFlags, title: this.draftTitle(d, targets), sourceLabel: t.source[d.source], blockers: this.draftBlockers(d), attachments: files.get(d.id) ?? [],
+        ...d, payload: p, flags: d.flags as DraftFlags, title: this.draftTitle(d, targets), sourceLabel: t.source[d.source], attachments: files.get(d.id) ?? [],
+        blockers: this.draftBlockers({ ...d, flags: { ...(d.flags as DraftFlags), duplicateOfSubscription: canReplace } }),
         ...(d.batchId ? batchStats.get(d.batchId)! : { batchPending: 0, batchClean: 0 }),
         accountName: p.accountId ? (accs.get(p.accountId)?.name ?? null) : null,
         categoryLabel: p.categoryId ? this.categoryPath(p.categoryId, cats) : null,
         target: p.targetId && p.targetType !== 'subscription' ? (targets.get(p.targetId) ?? null) : null,
         targetSubscription: p.targetId && p.targetType === 'subscription' ? this.subTargetView(targetSubs.get(p.targetId)) : null,
         refundTarget: refundTarget ? { id: refundTarget.id, date: refundTarget.date, merchantName: refundTarget.merchantName, amount: refundTarget.amount } : null,
-        duplicateOf: dup ? { id: dup.id, date: dup.date, merchantName: dup.merchantName, amount: dup.amount, currency: dup.currency, source: dup.source, sourceLabel: t.source[dup.source] } : null,
+        duplicateOf: dup ? { id: dup.id, date: dup.date, merchantName: dup.merchantName, amount: dup.amount, currency: dup.currency, source: dup.source, sourceLabel: t.source[dup.source], canReplace } : null,
       };
     });
   }
@@ -1394,6 +1417,7 @@ export class LedgerService {
         if (p.payMethodRaw !== raw) continue;
         p.accountId = acc.id;
         delete f.unmappedPayMethod;
+        this.flagSubscriptionDuplicate(p, f);
         this.db.update(drafts).set({ payload: p as unknown as Record<string, unknown>, flags: f as Record<string, unknown> }).where(eq(drafts.id, d.id)).run();
         n++;
       }
@@ -1416,6 +1440,7 @@ export class LedgerService {
       const a = this.account(edits.accountId) ?? rule(t.rule.selectAccount, 'accountId');
       payload.accountId = a.id;
       delete flags.unmappedPayMethod;
+      this.flagSubscriptionDuplicate(payload, flags);
     }
     if (edits.categoryId !== undefined) {
       this.assertCategoryExists(edits.categoryId);
@@ -1554,11 +1579,12 @@ export class LedgerService {
       return { ok: true, message: t.result.discarded(this.draftTitle(d)) };
     });
   }
-  resolveDuplicate(id: string, decision: 'keep' | 'discard'): Result {
+  resolveDuplicate(id: string, decision: 'keep' | 'discard' | 'replace', edits: Parameters<LedgerService['applyDraftEdits']>[1] = {}): Result<{ id?: string }> {
     return this.atomic(() => {
       const d = this.pending(id);
       const f = d.flags as DraftFlags;
       if (!f.suspectedDuplicateOf) rule(t.rule.noDuplicate);
+      if (decision === 'replace') return this.replaceWithDraft(d, edits);
       if (decision === 'discard') {
         this.resolveDraft(d.id, 'discarded');
         return { ok: true, message: t.result.dupDiscarded(this.draftTitle(d)) };
@@ -1566,6 +1592,27 @@ export class LedgerService {
       this.db.update(drafts).set({ flags: { ...f, duplicateResolved: true } }).where(eq(drafts.id, d.id)).run();
       return { ok: true, message: t.result.dupKept(this.draftTitle(d)) };
     });
+  }
+  /** 订阅记的那笔（自动记账或标记已支付）所属的那一期；不是订阅交易或没有关联的期时为空 */
+  private periodOfSubscriptionTx(tx: { id: string; source: string }) {
+    if (!isSubscriptionTx(tx)) return undefined;
+    return this.db.select().from(subscriptionPeriods).where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), eq(subscriptionPeriods.matchedTxId, tx.id))).get();
+  }
+  /**
+   * 用导入的这条替换订阅记的那笔：确认草稿为交易，这一期改关联新交易（仍是已记账），再删掉原来那笔。
+   * 先改关联再删，删交易时就不会把这一期转为已跳过。草稿还有别的问题时拒绝，事务回滚
+   */
+  private replaceWithDraft(d: DraftRow, edits: Parameters<LedgerService['applyDraftEdits']>[1]): Result<{ id?: string }> {
+    const f = d.flags as DraftFlags;
+    const old = this.getTransaction(f.suspectedDuplicateOf!);
+    const period = old && this.periodOfSubscriptionTx(old);
+    if (!old || !period) return rule(t.rule.replaceOnlySubscriptionTx);
+    this.db.update(drafts).set({ flags: { ...f, duplicateResolved: true } }).where(eq(drafts.id, d.id)).run();
+    const res = this.confirmTxDraft({ ...d, flags: { ...f, duplicateResolved: true } }, edits);
+    if (!res.ok) return rule(res.message);
+    this.db.update(subscriptionPeriods).set({ matchedTxId: res.data!.id! }).where(eq(subscriptionPeriods.id, period.id)).run();
+    this.removeTx(old.id);
+    return { ok: true, message: t.result.dupReplaced(res.message), data: res.data };
   }
   /** 外部来源提交交易草稿（P3 的 AI 助手经这里进入草稿箱；P1 用于测试与内部） */
   submitTransactionDraft(source: 'ai' | 'manual', tx: Partial<TxPayload> & { kind: TxKind; amount: number; date: string }, idempotencyKey?: string): Result<{ id: string }> {

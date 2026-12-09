@@ -578,6 +578,64 @@ test('订阅列表与总览：已到期未付的期排最前，行内点「已�
   }
 });
 
+test('草稿箱：导入的支出与订阅自动记的那笔疑似重复，显示「用导入的这条替换」「两条都保留」「丢弃这条」；替换后草稿离开、那一期仍是已记账（桌面 1440 与手机 390）', async ({ page, browser }) => {
+  await login(page);
+  // 另开一个账号：草稿箱里只有这一条
+  const user = { username: 'replacedup', password: 'replacedup password 123' };
+  expect((await page.request.post('/api/admin/users', { data: { ...user, role: 'user' } })).ok()).toBe(true);
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const p = await ctx.newPage();
+    expect((await p.request.post('/api/auth/login', { data: user })).ok()).toBe(true);
+    expect((await p.request.post('/api/me/onboarded')).ok()).toBe(true);
+    const today = shanghaiToday();
+    const md = (iso: string) => `${Number(iso.slice(5, 7))}月${Number(iso.slice(8, 10))}日`;
+    const acc = await (await p.request.post('/api/accounts', { data: { name: '招行信用卡', type: 'credit', currency: 'CNY' } })).json();
+    const sub = await (await p.request.post('/api/subscriptions', { data: { name: 'iCloud', amount: 2100, currency: 'CNY', accountId: acc.data.id, startDate: today, cycle: { unit: 'month', every: 1 } } })).json();
+    expect((await p.request.post('/api/pay-methods', { data: { platform: 'alipay', raw: '花呗', accountId: acc.data.id } })).ok()).toBe(true);
+    const csv = iconv.encode([
+      '交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,',
+      `${today} 09:00:00,数码电器,Apple,x,iCloud 存储,支出,21.00,花呗,交易成功,2026120922001400988\t,T88\t,,`,
+    ].join('\r\n'), 'gb18030');
+    expect((await p.request.post('/api/imports', { multipart: { file: { name: '支付宝交易明细-订阅.csv', mimeType: 'text/csv', buffer: csv } } })).ok()).toBe(true);
+
+    await p.goto('/drafts');
+    const card = p.locator('main').locator('div.grid').filter({ hasText: '疑似重复：先选' }).first();
+    await expect(card.getByText(/订阅自动记账/)).toBeVisible();
+    const replace = card.getByRole('button', { name: '用导入的这条替换' });
+    const options = [replace, card.getByRole('button', { name: '两条都保留' }), card.getByRole('button', { name: '丢弃这条' })];
+    const inside = async () => {
+      const c = (await card.boundingBox())!;
+      for (const b of options) {
+        await expect(b).toBeVisible();
+        const r = (await b.boundingBox())!;
+        expect(r.x).toBeGreaterThanOrEqual(c.x - 0.5);
+        expect(r.x + r.width).toBeLessThanOrEqual(c.x + c.width + 0.5);
+        // 按钮文字一行放下，不折行
+        expect(await b.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      }
+    };
+    await inside();
+    await p.setViewportSize({ width: 390, height: 844 });
+    await inside();
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    // 未知商户先选分类，再替换：行内选的分类一并带上
+    await pick(card.getByRole('combobox', { name: '分类' }), '数码');
+    await replace.click();
+    await expect(p.getByText('已用导入的这条替换订阅记的那笔，已入账：Apple −¥21.00，已新建商户「Apple」')).toBeVisible();
+    await expect(p.getByText('疑似重复：先选')).toHaveCount(0);
+    const txs = (await (await p.request.get('/api/transactions')).json()).items as { source: string }[];
+    expect(txs.map((x) => x.source)).toEqual(['alipay']);
+
+    await p.goto(`/subscriptions/${sub.data.id}`);
+    const row = p.locator('li').filter({ has: p.getByText('应扣 ¥21.00') }).filter({ hasText: md(today) });
+    await expect(row.getByText('已记账', { exact: true })).toBeVisible();
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('桌面顶部胶囊：向下滚动后收缩，页面名出现在品牌旁；向上滚回恢复', async ({ page }) => {
   await login(page);
   await page.goto('/transactions');

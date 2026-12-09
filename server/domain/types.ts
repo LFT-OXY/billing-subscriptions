@@ -41,6 +41,8 @@ export interface PeriodStatusView {
 export interface DraftFlags {
   unmappedPayMethod?: string;
   suspectedDuplicateOf?: string;
+  /** 疑似重复指向的是订阅记的那笔（可以用导入的这条替换） */
+  duplicateOfSubscription?: boolean;
   duplicateResolved?: boolean;
   unknownMerchant?: string;
   refundCandidate?: string;

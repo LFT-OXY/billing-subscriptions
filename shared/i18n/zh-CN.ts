@@ -55,6 +55,7 @@ export const zhCN = {
   blocker: {
     unmappedPayMethod: (raw: string) => `付款方式「${raw}」还没对应到来源`,
     suspectedDuplicate: '疑似重复：先选「两条都保留」或「丢弃这条」',
+    suspectedSubscriptionDuplicate: '疑似重复：先选「用导入的这条替换」「两条都保留」或「丢弃这条」',
     unknownMerchant: '未知商户：先选一个分类',
     conflict: '原记录已变化：先按最新内容重新生成对比',
     needsManual: (status: string) => `需人工处理：交易状态「${status}」无法自动判断，先确认类型`,
@@ -76,6 +77,7 @@ export const zhCN = {
     draftNotFound: '草稿不存在',
     draftHandled: '这条草稿已经处理过了',
     noDuplicate: '这条草稿没有疑似重复',
+    replaceOnlySubscriptionTx: '只有与订阅记的那笔疑似重复时，才能用导入的这条替换',
     noCleanDrafts: '没有可以直接确认的草稿：剩下的每条都有问题要先处理',
     proposalTargetGone: '原记录已被删除，这条提议无法执行，只能丢弃',
     proposalTargetGoneRefresh: '原记录已被删除，只能丢弃这条提议',
@@ -229,6 +231,7 @@ export const zhCN = {
     discarded: (title: string) => `已丢弃：${title}`,
     dupDiscarded: (title: string) => `已丢弃重复的一条：${title}`,
     dupKept: (title: string) => `已标记两条都保留：${title}`,
+    dupReplaced: (confirmed: string) => `已用导入的这条替换订阅记的那笔，${confirmed}`,
     proposalRefreshed: '已按原记录的最新内容更新对比，请重新确认',
     proposalDeleted: (who: string, date: string) => `已按提议删除：${who} ${date}`,
     proposalModified: (who: string, date: string, v: number) => `已按提议修改：${who} ${date}（第 ${v} 版）`,

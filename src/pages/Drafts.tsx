@@ -316,6 +316,12 @@ function TxDraft({ d, accounts, cats, fly }: { d: Draft; accounts: Account[]; ca
   const confirmTx = () => confirm.mutate(undefined, { onError: (e) => { if (e instanceof ApiError && e.field === 'categoryId') setCategoryError(e.message); } });
   const discard = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/discard`));
   const dup = useLedgerAction((decision: 'keep' | 'discard') => api.post<Result>(`/api/drafts/${d.id}/duplicate`, { decision }));
+  // 用导入的这条替换订阅记的那笔：等于确认这条，行内改过的分类一并带上
+  const replace = useLedgerAction(() => api.post<Result>(`/api/drafts/${d.id}/duplicate`, { decision: 'replace', edits: categoryId !== (p.categoryId ?? '') ? { categoryId: categoryId || null } : {} }), {
+    fieldErrors: ['categoryId'],
+    onDone: (r) => { if (r.ok) fly.book(1, [d.id]); },
+  });
+  const replaceTx = () => replace.mutate(undefined, { onError: (e) => { if (e instanceof ApiError && e.field === 'categoryId') setCategoryError(e.message); } });
   const discardTx = (go: () => void) => { fly.drop([d.id]); go(); };
   const undrop = { onError: () => fly.undrop([d.id]) };
   const sign = p.kind === 'expense' ? -p.amount : p.amount;
@@ -352,6 +358,7 @@ function TxDraft({ d, accounts, cats, fly }: { d: Draft; accounts: Account[]; ca
       <div className="flex flex-wrap items-start gap-2 sm:flex-col sm:items-stretch">
         {unresolvedDup ? (
           <>
+            {d.duplicateOf?.canReplace && <Button variant="secondary" size="sm" className={TAP} disabled={replace.isPending || !!categoryError} onClick={replaceTx}>{dr.replaceWithThis}</Button>}
             <Button variant="secondary" size="sm" className={TAP} onClick={() => dup.mutate('keep')}>{dr.keepBoth}</Button>
             <Button variant="destructive" size="sm" className={TAP} onClick={() => discardTx(() => dup.mutate('discard', undrop))}>{dr.discardThis}</Button>
             <Button size="sm" className={TAP} disabled={confirm.isPending || !!categoryError} onClick={confirmTx}><Check aria-hidden />{dr.confirm}</Button>
