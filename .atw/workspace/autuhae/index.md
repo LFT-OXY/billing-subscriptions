@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 6
-- **Last Active**: 2026-12-08
+- **Total Sessions**: 7
+- **Last Active**: 2026-12-09
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~266 | Active |
+| `journal-1.md` | ~288 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 7 | 2026-12-09 | 订阅标记已支付：工单 04 导入疑似重复与整任务验收归档 | `9a2b2d9` | `feat/sub-mark-paid` |
 | 6 | 2026-12-08 | 界面动效：液态玻璃开场卡与六处页面动画 | `576ca5d`, `5cdb2f1`, `67310fb`, `58b9f63`, `bb3c07e`, `549ccf3`, `3958a86`, `1fe7821`, `f0d4d52`, `660b177`, `50a2b72`, `9e28ad0`, `f344c16`, `e592dfb`, `43e173a`, `7060b80`, `922bb00`, `cc504a1`, `6aa86f3`, `c279af8`, `95b84d4`, `d515954`, `a7144cf`, `7afa846`, `7dac915`, `fdba533`, `c54dfe5` | `main` |
 | 5 | 2026-12-08 | 流水派加订阅派：14 张工单逐张审查完成并验收归档 | `2bd957e`, `da384f4`, `5bb08f7`, `e0f9bb2`, `6134ebf`, `f379875`, `865cb7a`, `061ec2e`, `7900fd6`, `5dd3700`, `077c78e`, `ff4674d`, `ce07762`, `74077bc`, `67c62aa`, `c4e88fb`, `9a109c4`, `28399c0`, `49277e9`, `9cebc2b`, `652ae72`, `fd97f7a`, `0de7b5a`, `2f96386`, `a2a705e`, `1107b69`, `540834d`, `7b69f52` | `flow-and-subscriptions` |
 | 4 | 2026-12-07 | 账单订阅 P3：MCP 接入与 Telegram/Bark 通知（实现、补完与验收） | `431671f`, `2f6f49b`, `54b36b3`, `eb31caf`, `ae3936b`, `9de48ff`, `271fc0f`, `db983c1`, `23c68b4`, `bac7e3a`, `62a83b6`, `93b25d9`, `8344db6`, `72f13c9`, `a2a6230`, `8f47247`, `0a89488`, `8443a4c`, `2b4e9d8`, `5e7d4d8`, `dba81a8`, `1b4f2d0`, `de32600`, `f8ac419`, `d4d54ec`, `c35f290`, `e56e150`, `d17f67a`, `3209adf`, `5a5070b`, `80c4808` | `main` |
