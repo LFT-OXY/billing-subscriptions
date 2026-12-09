@@ -1,7 +1,7 @@
 // 账本服务：一个账本内的全部业务操作。领域规则来自 server/domain 的纯函数，这里负责持久化与编排。
 // 约定：每个修改操作都在一个 SQLite 事务里完成，并在结束前调用 settle()（生成扣费期、到期自动记账）。
 import { createHash, randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, like, lte, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { alias, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { addDays, dayOfMonth, diffDays, isIsoDate, isValidTimeZone, monthEnd, monthOf } from '../../shared/dates.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
@@ -2112,6 +2112,7 @@ export class LedgerService {
         note: t.markPaidNote, source: 'subscription-paid', originalAmount: foreign ? p.expected : null, originalCurrency: foreign ? p.currency : null,
       }).returning().get();
       this.db.update(subscriptionPeriods).set({ state: 'paid', matchedTxId: tx.id }).where(eq(subscriptionPeriods.id, p.id)).run();
+      this.readDueReminders(p.id);
       return { ok: true, message: t.result.markedPaid(s.name, t.date.md(p.due)) };
     });
   }
@@ -2122,8 +2123,10 @@ export class LedgerService {
       const tx = p.state === 'paid' && p.matchedTxId ? this.getTransaction(p.matchedTxId) : undefined;
       if (tx?.source !== 'subscription-paid') return rule(t.rule.onlyMarkedPaidUndo);
       const s = this.sub(p.subscriptionId)!;
-      this.db.update(subscriptionPeriods).set({ state: s.autoPost && p.due <= this.today ? 'skipped' : 'scheduled', matchedTxId: null }).where(eq(subscriptionPeriods.id, p.id)).run();
+      const state = s.autoPost && p.due <= this.today ? 'skipped' : 'scheduled';
+      this.db.update(subscriptionPeriods).set({ state, matchedTxId: null }).where(eq(subscriptionPeriods.id, p.id)).run();
       this.removeTx(tx.id);
+      if (state === 'scheduled') this.unreadTodayDueReminder(p.id);
       return { ok: true, message: t.result.unmarkedPaid(s.name, t.date.md(p.due)) };
     });
   }
@@ -2296,20 +2299,35 @@ export class LedgerService {
   private remind(kind: string, refKey: string, title: string, link: string | null, tone = 'neutral') {
     this.db.insert(reminders).values({ id: randomUUID(), userId: this.scope.userId, ledgerId: this.ledgerId, kind, refKey, title, link, tone }).onConflictDoNothing().run();
   }
-  /** 即将扣费按订阅的提前天数提醒（0 为扣费当天），试用结束前 7 天内提醒；同一期各提醒一次（refKey 去重）。
-   * 只看未记账、未跳过的期：打开自动记账的期在扣费当天已先由 settle 记账，那天改为「已自动记账」提醒 */
+  /** 某一期的扣费提醒还没读的都标为已读；except 是当天刚写入、要留着的那条。
+   * 升级前每期一次的旧提醒 refKey 是 due:<期 id>，之后每天一条是 due:<期 id>:<日期> */
+  private readDueReminders(periodId: string, except?: string) {
+    const key = `due:${periodId}`;
+    this.db.update(reminders).set({ readAt: nowIso() }).where(and(eq(reminders.userId, this.scope.userId), isNull(reminders.readAt),
+      or(eq(reminders.refKey, key), like(reminders.refKey, `${key}:%`)), except ? ne(reminders.refKey, except) : undefined)).run();
+  }
+  /** 撤销已支付后这一期回到待扣：当天那条扣费提醒恢复为未读（当天的键已存在，每日处理不会再写一条） */
+  private unreadTodayDueReminder(periodId: string) {
+    this.db.update(reminders).set({ readAt: null }).where(and(eq(reminders.userId, this.scope.userId), eq(reminders.refKey, `due:${periodId}:${this.today}`))).run();
+  }
+  /** 扣费提醒：没记账、没跳过的期从进入提醒范围（扣费日前 remindDays 天）起每天一条，过了扣费日照样每天一条，
+   * 同一期同一天只一条（refKey 带日期），写入当天这条时把这一期之前的扣费提醒标为已读。
+   * 打开自动记账的期在扣费当天已先由 settle 记账，那天改为「已自动记账」提醒。
+   * 试用结束前 7 天内提醒，每期一次 */
   generateReminders() {
-    const remindDays = new Map(this.db.select({ id: subscriptions.id, n: subscriptions.remindDays }).from(subscriptions).where(eq(subscriptions.ledgerId, this.ledgerId)).all().map((x) => [x.id, x.n]));
-    for (const v of this.upcoming(REMIND_DAYS_MAX)) {
-      const n = v.daysUntil;
-      if (n == null) continue;
-      // 折合人民币为 0 而原币金额不为 0，说明缺汇率：提醒里写原币金额
-      const money = v.expectedCNY || !v.expected ? formatMoney(v.expectedCNY) : formatMoney(v.expected, v.currency);
-      if (n <= (remindDays.get(v.subscriptionId) ?? 0)) {
-        const title = n === 0 ? t.reminder.dueToday(v.name, money) : n === 1 ? t.reminder.tomorrow(v.name, money) : t.reminder.dueSoon(v.name, n, money);
-        this.remind('due-tomorrow', `due:${v.id}`, title, `/subscriptions/${v.subscriptionId}`, 'accent');
+    // 已退订的订阅不再提醒：退订只删今天及以后的期，扣费日已过的未付期会留下
+    const rows = this.periodViews(and(eq(subscriptionPeriods.state, 'scheduled'), ne(subscriptions.status, 'cancelled'), lte(subscriptionPeriods.due, addDays(this.today, REMIND_DAYS_MAX))), 'asc');
+    for (const v of rows) {
+      const n = diffDays(v.due, this.today);
+      if (v.canMarkPaid) {
+        // 折合人民币为 0 而原币金额不为 0，说明缺汇率：提醒里写原币金额
+        const money = v.expectedCNY || !v.expected ? formatMoney(v.expectedCNY) : formatMoney(v.expected, v.currency);
+        const title = n < 0 ? t.reminder.overdue(v.name, -n, money) : n === 0 ? t.reminder.dueToday(v.name, money) : n === 1 ? t.reminder.tomorrow(v.name, money) : t.reminder.dueSoon(v.name, n, money);
+        const key = `due:${v.id}:${this.today}`;
+        this.remind('due-tomorrow', key, title, `/subscriptions/${v.subscriptionId}`, 'accent');
+        this.readDueReminders(v.id, key);
       }
-      if (v.endsTrial && n <= 7) this.remind('trial', `trial:${v.id}`, t.reminder.trial(v.name, t.date.md(v.due)), `/subscriptions/${v.subscriptionId}`, 'warning');
+      if (v.endsTrial && n >= 0 && n <= 7) this.remind('trial', `trial:${v.id}`, t.reminder.trial(v.name, t.date.md(v.due)), `/subscriptions/${v.subscriptionId}`, 'warning');
     }
   }
   runDaily() {

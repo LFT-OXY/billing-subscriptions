@@ -401,6 +401,7 @@ export const zhCN = {
     tomorrow: (name: string, money: string) => `${name} 明天扣费 ${money}`,
     dueSoon: (name: string, n: number, money: string) => `${name} ${n} 天后扣费 ${money}`,
     dueToday: (name: string, money: string) => `${name} 今天扣费 ${money}`,
+    overdue: (name: string, n: number, money: string) => `${name} 已过扣费日 ${n} 天，还没标记已支付 ${money}`,
     trial: (name: string, date: string) => `${name} 试用将于 ${date} 结束`,
     autoPosted: (name: string, date: string, money: string) => `${name} ${date} 已自动记账 ${money}`,
     fxFailed: '今天的汇率拉取失败，外币金额暂用最近一天的汇率',

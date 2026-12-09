@@ -611,7 +611,7 @@ describe('提醒中心', () => {
     expect(L.unreadReminders()).toBe(1);
   });
   const dueTitles = (L: LedgerService) => L.listReminders().filter((r) => r.kind === 'due-tomorrow').map((r) => r.title).sort();
-  it('即将扣费按每个订阅的提前天数提醒（默认 3 天，可超过 7 天）；关掉自动记账的订阅照常提醒，同一期只提醒一次', () => {
+  it('即将扣费按每个订阅的提前天数提醒（默认 3 天，可超过 7 天）；关掉自动记账的订阅照常提醒', () => {
     const env = createTestEnv('2026-12-01');
     const a = basicAccounts(env);
     const L = env.ledger;
@@ -626,7 +626,7 @@ describe('提醒中心', () => {
     expect(dueTitles(L)).toEqual(['iCloud 3 天后扣费 ¥21.00']);
     env.clock.set('2026-12-05');
     L.runDaily();
-    expect(dueTitles(L)).toEqual(['VPS 10 天后扣费 ¥300.00', 'iCloud 3 天后扣费 ¥21.00']);
+    expect(dueTitles(L)).toEqual(['VPS 10 天后扣费 ¥300.00', 'iCloud 3 天后扣费 ¥21.00', 'iCloud 明天扣费 ¥21.00']);
   });
   it('提前 0 天：扣费日前一天不提醒，扣费当天提醒「今天扣费」', () => {
     const env = createTestEnv('2026-12-05');

@@ -287,6 +287,23 @@ describe('推送投递', () => {
     await scheduler().tick();
     expect(bark.pushes.some((p) => p.body.title === '订阅即将扣费')).toBe(true);
   });
+  it('没标记已支付的期每天推一次扣费提醒，过了扣费日照推；同一天多跑几轮不重复推', async () => {
+    const u = await setupAdmin();
+    await u.put('/api/notify/bark', { deviceKey: KEY });
+    const ledger = db.select().from(ledgers).where(eq(ledgers.ownerUserId, u.id)).get()!;
+    const L = new LedgerService(db, { ledgerId: ledger.id, userId: u.id, today: () => '2026-12-05' });
+    const acc = L.addAccount({ name: '储蓄卡', type: 'debit', currency: 'CNY' }).data!.id;
+    L.addSubscription({ name: '视频会员', amount: 3000, currency: 'CNY', accountId: acc, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 }, autoPost: false });
+    const s = scheduler();
+    for (let i = 0; i < 3; i++) {
+      await s.tick();
+      await s.tick();
+      nowMs += 86_400_000;
+    }
+    expect(bark.pushes.filter((p) => p.body.title === '订阅即将扣费').map((p) => p.body.body)).toEqual([
+      '视频会员 明天扣费 ¥30.00', '视频会员 今天扣费 ¥30.00', '视频会员 已过扣费日 1 天，还没标记已支付 ¥30.00',
+    ]);
+  });
 });
 
 describe('失败重试与自动停用', () => {
