@@ -79,7 +79,8 @@ function UpcomingCard({ d, loading, onAdd }: { d?: O; loading: boolean; onAdd: (
           <div>
             <p className="text-[14px] text-text-2">{o.next30}</p>
             <Money value={d.upcomingTotal} rolling className="mt-1 block text-[clamp(28px,2.6vw,36px)] leading-tight font-bold" />
-            <p className="num mt-1 text-[14px] text-text-2">{o.countOf(d.upcoming.length)}</p>
+            {/* 与合计同口径：已到期未付的期列在钱包最前，但不算进「未来 30 天」的笔数 */}
+            <p className="num mt-1 text-[14px] text-text-2">{o.countOf(d.upcoming.filter((v) => v.due >= d.today).length)}</p>
             <p className="mt-3 text-[13px] text-text-2 max-md:hidden">{o.fxNote}</p>
           </div>
           <Link to="/subscriptions" className={buttonVariants({ variant: 'secondary', className: 'md:mt-5 md:w-full' })}>{o.allSubs}<ChevronRight aria-hidden /></Link>

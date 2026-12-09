@@ -535,7 +535,8 @@ describe('/mcp 协议与工具', () => {
     const { token } = await newToken(a);
 
     const r = await callTool(token, 'list_subscriptions');
-    expect(r.items.map((x: { name: string }) => x.name)).toEqual(['iCloud', 'Netflix', 'Spotify']);
+    // 与网页订阅列表同序：已到期未付的 Netflix（12-03）在前，其后按下次扣费日
+    expect(r.items.map((x: { name: string }) => x.name)).toEqual(['Netflix', 'Spotify', 'iCloud']);
     const byId = (id: string) => r.items.find((x: { id: string }) => x.id === id);
     expect(byId(icloud.id)).toMatchObject({ status: 'active', amount: '21.00', currency: 'CNY', accountName: '招行信用卡', autoPost: true, remindDays: 3 });
     expect(byId(netflix.id)).toMatchObject({ autoPost: false, remindDays: 5 });

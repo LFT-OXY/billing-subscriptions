@@ -339,13 +339,18 @@ describe('订阅提醒清单', () => {
     expect(costs.count).toBe(13);
     expect(costs.yearlyCNY).toBe(costs.monthlyCNY * 12);
   });
-  it('总览未来 30 天按扣费日排序（下一笔在最上面）并给出合计', () => {
+  it('总览未来 30 天按扣费日排序（下一笔在最上面）并给出合计；已到期未付的期排在它们前面、不算进合计', () => {
     const env = createSeedEnv();
     const up = env.ledger.upcoming(30);
-    expect(up.slice(0, 3).map((v) => [v.name, v.due])).toEqual([['iCloud+ 200GB', '2026-12-06'], ['腾讯视频 VIP', '2026-12-08'], ['ChatGPT Plus', '2026-12-09']]);
-    expect(up.every((v) => v.due >= '2026-12-05' && v.due <= '2027-01-04')).toBe(true);
-    expect(env.ledger.upcomingTotal(30)).toBe(up.reduce((n, v) => n + v.expectedCNY, 0));
-    expect(up.length).toBeGreaterThan(6);
+    const ahead = up.filter((v) => v.due >= '2026-12-05');
+    const expired = up.filter((v) => v.due < '2026-12-05');
+    expect(expired.length).toBeGreaterThan(0); // 种子里有扣费日已过还没处理的期，下面的「排在前面」才有意义
+    expect(up).toEqual([...expired, ...ahead]);
+    expect(expired.every((v) => v.status === 'expired')).toBe(true);
+    expect(ahead.slice(0, 3).map((v) => [v.name, v.due])).toEqual([['iCloud+ 200GB', '2026-12-06'], ['腾讯视频 VIP', '2026-12-08'], ['ChatGPT Plus', '2026-12-09']]);
+    expect(ahead.every((v) => v.due <= '2027-01-04')).toBe(true);
+    expect(env.ledger.upcomingTotal(30)).toBe(ahead.reduce((n, v) => n + v.expectedCNY, 0));
+    expect(ahead.length).toBeGreaterThan(6);
   });
   it('新建订阅默认到期自动记一笔、提前 3 天提醒；只接受保留字段，匹配关键词、容差、提前 / 延后 / 宽限天数被忽略', () => {
     const env = createTestEnv();

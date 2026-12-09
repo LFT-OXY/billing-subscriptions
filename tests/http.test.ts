@@ -268,6 +268,23 @@ describe('乐观并发', () => {
     expect((await admin.get('/api/transactions')).data.items).toEqual([]);
     expect(await periodOf('2026-12-05')).toMatchObject({ status: 'due', canMarkPaid: true });
   });
+  it('总览即将扣费：已到期未付的期排最前，合计只算今天及以后的期；订阅列表按下次扣费排序', async () => {
+    const admin = await setupAdmin();
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
+    const add = (name: string, startDate: string, amount: number) =>
+      admin.post('/api/subscriptions', { name, amount, currency: 'CNY', accountId: acc.id, startDate, cycle: { unit: 'month', every: 1 }, autoPost: false });
+    expect((await add('今天扣', '2026-12-05', 1500)).status).toBe(200);
+    expect((await add('已到期', '2026-12-01', 800)).status).toBe(200);
+    const overview = await admin.get('/api/overview');
+    expect(overview.status).toBe(200);
+    expect(overview.data.upcoming.slice(0, 2).map((v: { name: string; due: string; status: string }) => [v.name, v.due, v.status]))
+      .toEqual([['已到期', '2026-12-01', 'expired'], ['今天扣', '2026-12-05', 'due']]);
+    expect(overview.data.upcoming[0].canMarkPaid).toBe(true);
+    expect(overview.data.upcomingTotal).toBe(1500 + 800); // 12 月 5 日与 1 月 1 日两期；12 月 1 日已到期不算
+    const list = await admin.get('/api/subscriptions');
+    expect(list.status).toBe(200);
+    expect(list.data.items.map((x: { name: string; next: { due: string } | null }) => [x.name, x.next?.due])).toEqual([['已到期', '2026-12-01'], ['今天扣', '2026-12-05']]);
+  });
   it('订阅的动作接口用旧版本号返回 409，订阅不变', async () => {
     const admin = await setupAdmin();
     const sub = await newSub(admin);

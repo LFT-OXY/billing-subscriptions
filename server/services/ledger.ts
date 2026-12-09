@@ -2184,18 +2184,21 @@ export class LedgerService {
   }
   private periodViews(where: SQL | undefined, order: 'asc' | 'desc') {
     const rows = this.db.select({ p: subscriptionPeriods, s: subscriptions }).from(subscriptionPeriods).innerJoin(subscriptions, eq(subscriptions.id, subscriptionPeriods.subscriptionId))
-      .where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), where)).orderBy(order === 'asc' ? asc(subscriptionPeriods.due) : desc(subscriptionPeriods.due)).all();
+      .where(and(eq(subscriptionPeriods.ledgerId, this.ledgerId), where)).orderBy(order === 'asc' ? asc(subscriptionPeriods.due) : desc(subscriptionPeriods.due), asc(subscriptions.createdAt), sql`subscriptions.rowid`).all();
     const accs = this.accountMap();
     const txIds = rows.map(({ p }) => p.matchedTxId).filter((x): x is string => !!x);
     const markedPaidTx = new Set(txIds.length ? this.db.select({ id: transactions.id }).from(transactions)
       .where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.source, 'subscription-paid'), inArray(transactions.id, txIds))).all().map((x) => x.id) : []);
     return rows.map(({ p, s }) => this.periodView(p, s, accs, markedPaidTx));
   }
+  /** 总览「即将扣费」：未来 days 天内的待扣期，前面加上扣费日已过还没处理的期（已退订留下的不列）；按扣费日升序，已到期的自然在最前 */
   upcoming(days = 30) {
-    return this.periodViews(and(eq(subscriptionPeriods.state, 'scheduled'), gte(subscriptionPeriods.due, this.today), lte(subscriptionPeriods.due, addDays(this.today, days))), 'asc');
+    return this.periodViews(and(eq(subscriptionPeriods.state, 'scheduled'), lte(subscriptionPeriods.due, addDays(this.today, days)),
+      or(gte(subscriptionPeriods.due, this.today), ne(subscriptions.status, 'cancelled'))), 'asc');
   }
+  /** 「即将扣费」合计只算今天及以后的期 */
   upcomingTotal(days = 30) {
-    return this.upcoming(days).reduce((n, v) => n + v.expectedCNY, 0);
+    return this.upcoming(days).filter((v) => v.due >= this.today).reduce((n, v) => n + v.expectedCNY, 0);
   }
   recentChecks(days = 40) {
     return this.periodViews(and(ne(subscriptionPeriods.state, 'trial'), sql`${subscriptionPeriods.due} < ${this.today}`, gte(subscriptionPeriods.due, addDays(this.today, -days))), 'desc');
@@ -2207,14 +2210,17 @@ export class LedgerService {
   listSubscriptions(opts: { includeCancelled?: boolean } = {}) {
     const subs = this.db.select().from(subscriptions).where(and(eq(subscriptions.ledgerId, this.ledgerId), opts.includeCancelled ? undefined : ne(subscriptions.status, 'cancelled'))).orderBy(asc(subscriptions.createdAt), sql`rowid`).all();
     const accs = this.accountMap();
-    const nextRows = this.periodViews(and(eq(subscriptionPeriods.state, 'scheduled'), gte(subscriptionPeriods.due, this.today)), 'asc');
-    return subs.map((s) => {
+    // 下次扣费 = 最早一个待扣期，扣费日已过还没处理的也算（已退订留下的不算，与不再提醒同口径）
+    const nextRows = this.periodViews(and(eq(subscriptionPeriods.state, 'scheduled'), or(gte(subscriptionPeriods.due, this.today), ne(subscriptions.status, 'cancelled'))), 'asc');
+    const items = subs.map((s) => {
       const monthly = Math.round(this.convertToCNY(s.amount, s.currency, this.today).value * perMonthFactor({ unit: s.cycleUnit, every: s.cycleEvery }));
       return {
         ...s, cycle: { unit: s.cycleUnit, every: s.cycleEvery }, accountName: accs.get(s.accountId)?.name ?? t.unmappedAccount, cycleLabel: t.cycleLabel(s.cycleEvery, s.cycleUnit),
         priceLabel: formatMoney(s.amount, s.currency), monthlyCNY: monthly, yearlyCNY: monthly * 12, next: nextRows.find((v) => v.subscriptionId === s.id) ?? null, statusLabel: t.subStatus[s.status],
       };
     });
+    // 按下次扣费日升序（已到期未付的扣费日在今天之前，自然排最前），没有下次扣费的在后；sort 稳定，同日与无下次扣费的保持创建顺序
+    return items.sort((x, y) => (x.next ? (y.next ? x.next.due.localeCompare(y.next.due) : -1) : y.next ? 1 : 0));
   }
   subscriptionCosts() {
     const list = this.listSubscriptions().filter((x) => x.status === 'active');

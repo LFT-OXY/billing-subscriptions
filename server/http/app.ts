@@ -294,7 +294,7 @@ export function createApp(deps: AppDeps) {
     const l = L(c);
     const upcoming = l.upcoming(30);
     return c.json({
-      today: l.today, upcoming, upcomingTotal: upcoming.reduce((n, v) => n + v.expectedCNY, 0), attention: l.attention(), recentChecks: l.recentChecks(40).slice(0, 8),
+      today: l.today, upcoming, upcomingTotal: upcoming.filter((v) => v.due >= l.today).reduce((n, v) => n + v.expectedCNY, 0), attention: l.attention(), recentChecks: l.recentChecks(40).slice(0, 8),
       drafts: { summary: l.draftSummary(), counts: l.draftCounts() }, month: l.monthSummary(),
       subscriptionCount: l.listSubscriptions().length, costs: l.subscriptionCosts(), unreadReminders: l.unreadReminders(), empty: l.isEmpty(),
     });

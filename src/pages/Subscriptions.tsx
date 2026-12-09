@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { ChevronRight, Plus, Repeat } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Card, EmptyState, ErrorState, Money, PageHeader, PeriodTag, SkeletonRows, StatusTag, SubIcon, mdw } from '@/components/common';
+import { MarkPaidButton } from '@/components/MarkPaid';
 import { SubscriptionFormDialog } from '@/pages/SubscriptionForm';
 import { formatMoney, t } from '@/lib/i18n';
 import { useSubscriptions } from '@/lib/queries';
@@ -41,7 +42,7 @@ export function Subscriptions() {
               <h2 className="mb-2 px-1 text-[15px] font-semibold text-text-2">{label}</h2>
               <Card className="px-5 py-1">
                 {/* 桌面各行共用一套列宽（子网格），来源、下次扣费、金额各列上下对齐 */}
-                <ul className="md:grid md:grid-cols-[auto_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto_auto] md:gap-x-4">{list.map((x) => <SubRow key={x.id} x={x} />)}</ul>
+                <ul className="md:grid md:grid-cols-[auto_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto_auto_auto] md:gap-x-4">{list.map((x) => <SubRow key={x.id} x={x} />)}</ul>
               </Card>
             </section>
           ))}
@@ -56,12 +57,14 @@ export function Subscriptions() {
 }
 
 function SubRow({ x }: { x: Subscription }) {
+  // 整行可点进详情：名称链接用 ::after 铺满整行；行内「已支付」是链接的兄弟元素、浮在上层，点它不进详情页
+  const link = useRef<HTMLAnchorElement>(null);
   return (
-    <li className="border-t border-sep first:border-t-0 md:col-span-full md:grid md:grid-cols-subgrid">
-      <Link to={`/subscriptions/${x.id}`} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-4 gap-y-1 py-3.5 md:col-span-full md:grid-cols-subgrid">
+    <li className="relative border-t border-sep first:border-t-0 md:col-span-full md:grid md:grid-cols-subgrid">
+      <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-4 gap-y-1 py-3.5 md:col-span-full md:grid-cols-subgrid">
         <SubIcon name={x.name} icon={x.icon} size={40} />
         <span className="grid min-w-0">
-          <span className="truncate text-[16px] font-medium">{x.name}</span>
+          <Link ref={link} to={`/subscriptions/${x.id}`} className="truncate text-[16px] font-medium outline-none after:absolute after:inset-0 after:rounded-[14px] after:content-[''] focus-visible:after:ring-3 focus-visible:after:ring-ring/50">{x.name}</Link>
           <span className="num truncate text-[14px] text-text-2">{x.cycleLabel} · {x.priceLabel}</span>
         </span>
         <span className="hidden min-w-0 md:grid"><span className="text-[13px] text-text-2">{s.account}</span><span className="truncate text-[15px]">{x.accountName}</span></span>
@@ -72,8 +75,10 @@ function SubRow({ x }: { x: Subscription }) {
           <StatusTag tone="neutral" label={x.statusLabel} status={x.status} />
           {x.next && <PeriodTag v={x.next} />}
         </span>
+        {/* 手机上「已支付」换到第二行靠右，不压住名称和金额；桌面单独一列，没有按钮的行留空占位让各列对齐。标记成功后按钮消失，焦点移到本行链接 */}
+        {x.next?.canMarkPaid ? <MarkPaidButton v={x.next} onDone={() => link.current?.focus()} className="col-span-2 col-start-2 mt-1 justify-self-end md:col-span-1 md:col-start-auto md:mt-0" /> : <span className="hidden md:block" />}
         <ChevronRight className="hidden size-4 text-text-2 md:block" aria-hidden />
-      </Link>
+      </div>
     </li>
   );
 }

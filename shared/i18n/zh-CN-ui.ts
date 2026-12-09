@@ -31,7 +31,7 @@ export const ui = {
     skip: '以后再说',
   },
   overview: {
-    title: '总览', upcoming: '即将扣费', next30: '未来 30 天', countOf: (n: number) => `共 ${n} 笔`, fxNote: '外币按扣费日汇率折合人民币', allSubs: '全部订阅',
+    title: '总览', upcoming: '即将扣费', next30: '未来 30 天', countOf: (n: number) => `共 ${n} 笔`, walletCardAria: (name: string, date: string, status: string) => `${name}，${date}，${status}`, fxNote: '外币按扣费日汇率折合人民币', allSubs: '全部订阅',
     attention: '需要处理', attentionEmpty: '没有快要结束试用的订阅', recent: '最近到期', recentEmpty: '最近还没有到期的扣费',
     drafts: '草稿箱', pending: '条待确认', bySource: '来源', needFirst: '需要先处理', goConfirm: '去确认', importBill: '导入账单', draftsEmpty: '草稿箱是空的，导入的账单会先放在这里',
     month: '本月支出', monthNote: (m: number) => `${m} 月 · 已扣除退款`, ofSubs: '其中订阅', refund: '退款冲减', income: '本月收入', fxFallback: '部分外币用了替代日期汇率',

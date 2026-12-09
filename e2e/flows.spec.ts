@@ -495,6 +495,89 @@ test('订阅提醒清单：打开自动记账的到期自动记一笔；关掉�
   expect(await toasts.count()).toBe(1);
 });
 
+test('订阅列表与总览：已到期未付的期排最前，行内点「已支付」直接记账、不进详情页（桌面 1440 与手机 390）', async ({ page, browser }) => {
+  await login(page);
+  // 另开一个账号，只放这几个订阅，顺序不受前面用例的数据影响
+  const user = { username: 'paidinline', password: 'paidinline password 123' };
+  expect((await page.request.post('/api/admin/users', { data: { ...user, role: 'user' } })).ok()).toBe(true);
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const p = await ctx.newPage();
+    expect((await p.request.post('/api/auth/login', { data: user })).ok()).toBe(true);
+    expect((await p.request.post('/api/me/onboarded')).ok()).toBe(true);
+    const today = shanghaiToday();
+    const shift = (n: number) => { const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+    const md = (iso: string) => `${Number(iso.slice(5, 7))}月${Number(iso.slice(8, 10))}日`;
+    const acc = await (await p.request.post('/api/accounts', { data: { name: '储蓄卡', type: 'debit', currency: 'CNY' } })).json();
+    // 先建下个月扣费的，再建三个已到期的（关掉自动记账）：列表与总览都应按扣费日排，而不是按创建顺序
+    for (const [name, start] of [['下月才扣的会员', shift(20)], ['过期会员丙', shift(-1)], ['过期会员乙', shift(-2)], ['过期会员甲', shift(-3)]] as const) {
+      expect((await p.request.post('/api/subscriptions', { data: { name, amount: 1800, currency: 'CNY', accountId: acc.data.id, startDate: start, cycle: { unit: 'month', every: 1 }, autoPost: false } })).ok()).toBe(true);
+    }
+    const markPaid = (name: string, days: number) => p.getByRole('button', { name: `标记 ${name} ${md(shift(days))} 这一期已支付` });
+    const noOverlap = async (row: Locator, btn: Locator, others: Locator[]) => {
+      const r = (await row.boundingBox())!;
+      const b = (await btn.boundingBox())!;
+      expect(b.x).toBeGreaterThanOrEqual(r.x - 0.5);
+      expect(b.x + b.width).toBeLessThanOrEqual(r.x + r.width + 0.5);
+      expect(b.y + b.height).toBeLessThanOrEqual(r.y + r.height + 0.5);
+      for (const other of others) {
+        const o = (await other.boundingBox())!;
+        expect(b.x < o.x + o.width && o.x < b.x + b.width && b.y < o.y + o.height && o.y < b.y + b.height).toBe(false);
+      }
+    };
+
+    // 总览：钱包最上面一张是最早的已到期期，带「已到期」与「已支付」，只有这一张带按钮
+    await p.goto('/');
+    const wallet = p.locator('[data-wallet]');
+    const top = wallet.locator(':scope > div').first();
+    await expect(top.getByRole('button').first()).toHaveAccessibleName(new RegExp(`^过期会员甲，${md(shift(-3))}`));
+    await expect(top.getByText('已到期', { exact: true })).toBeVisible();
+    await expect(markPaid('过期会员甲', -3)).toBeVisible();
+    await expect(wallet.getByRole('button', { name: /已支付$/ })).toHaveCount(1);
+    await markPaid('过期会员甲', -3).click();
+    await expect(p.getByText(`已标记 过期会员甲 ${md(shift(-3))} 这一期已支付`)).toBeVisible();
+    await expect(p).toHaveURL(/\/$/);
+    await expect(top.getByRole('button').first()).toHaveAccessibleName(new RegExp(`^过期会员乙，${md(shift(-2))}`));
+    // 手机 390：最上面一张的「已支付」完整在卡片内，不压住名称和金额
+    await p.setViewportSize({ width: 390, height: 844 });
+    await expect(markPaid('过期会员乙', -2)).toBeVisible();
+    await noOverlap(top, markPaid('过期会员乙', -2), [top.getByText('过期会员乙'), top.getByText('¥18.00')]);
+    await p.setViewportSize({ width: 1440, height: 900 });
+
+    // 订阅列表：已到期未付的排在组首（到期越早越前），下月才扣的在后；点「已支付」留在列表、该行更新
+    await p.goto('/subscriptions');
+    const rows = p.locator('main li');
+    await expect(rows.first()).toContainText('过期会员乙');
+    await expect(rows.nth(1)).toContainText('过期会员丙');
+    await expect(rows.nth(2)).toContainText('下月才扣的会员');
+    await expect(rows.nth(3)).toContainText('过期会员甲'); // 已标记，下次扣费是下个月那期
+    await expect(rows.first().getByText('已到期', { exact: true })).toBeVisible();
+    await markPaid('过期会员乙', -2).click();
+    await expect(p.getByText(`已标记 过期会员乙 ${md(shift(-2))} 这一期已支付`)).toBeVisible();
+    await expect(p).toHaveURL(/\/subscriptions$/);
+    await expect(markPaid('过期会员乙', -2)).toHaveCount(0);
+    await expect(rows.first()).toContainText('过期会员丙');
+    // 焦点落回这一行的链接，不丢到页面开头
+    await expect(p.getByRole('link', { name: '过期会员乙' })).toBeFocused();
+    // 点行的其余位置（铺满整行的链接接住点击）仍进详情页
+    await rows.first().click({ position: { x: 600, y: 20 } });
+    await expect(p).toHaveURL(/\/subscriptions\/[^/]+$/);
+    await p.goBack();
+
+    // 手机 390：「已支付」完整可见、在本行内，不压住名称、金额和标签
+    await p.setViewportSize({ width: 390, height: 844 });
+    const first = rows.first();
+    await expect(first).toContainText('过期会员丙');
+    await noOverlap(first, markPaid('过期会员丙', -1), [first.getByText('过期会员丙', { exact: true }), first.getByText(/ · ¥18\.00/), first.getByText('已到期', { exact: true })]);
+    await markPaid('过期会员丙', -1).click();
+    await expect(p.getByText(`已标记 过期会员丙 ${md(shift(-1))} 这一期已支付`)).toBeVisible();
+    await expect(p).toHaveURL(/\/subscriptions$/);
+    await expect(p.getByRole('button', { name: /已支付$/ })).toHaveCount(0);
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('桌面顶部胶囊：向下滚动后收缩，页面名出现在品牌旁；向上滚回恢复', async ({ page }) => {
   await login(page);
   await page.goto('/transactions');
