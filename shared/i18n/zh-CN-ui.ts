@@ -90,6 +90,13 @@ export const ui = {
       selected: (m: string, total: string) => `${m}计划 ${total}`,
     },
     sources: { label: (name: string) => `${name} 付款来源`, bound: (n: number) => `绑定 ${n} 个订阅`, monthly: '该渠道月均', share: (p: string) => `占当前月均 ${p}`, tail: (l: string) => `尾号 ${l}` },
+
+    // 预览抽屉：点任一视图里的订阅滑出，摘要、近期期次与快捷操作；完整内容在详情页
+    preview: {
+      title: '订阅预览', next: '下次扣费', source: '扣费来源', monthly: '折算月均', yearly: '折算年化',
+      recent: '近期期次', recentMore: (n: number) => `共 ${n} 期`, noPeriods: '还没有生成扣费期',
+      full: '查看完整详情', failed: '订阅详情没有加载出来',
+    },
   },
   subDetail: {
     back: '订阅', next: '下次扣费', avg: '月均 / 年均', since: '开始于', daysLeft: (n: number) => `${n} 天后`, noNext: '没有待扣的期',

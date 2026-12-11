@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router';
 import { BarChart3, CalendarDays, ChevronDown, CreditCard, LayoutGrid, List, Plus, Repeat, Search, ShieldCheck, Wallet, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,8 @@ import { Card, EmptyState, ErrorState, Money, PageHeader, PeriodTag, Segmented, 
 import { FilterPanel, FilterTags, groupSources, SourcePicker, ToggleChips } from '@/components/filters';
 import { MarkPaidToggle } from '@/components/MarkPaid';
 import { SubscriptionFormDialog } from '@/pages/SubscriptionForm';
-import { BentoView, CalendarView, SourceView } from '@/pages/SubscriptionViews';
+import { BentoView, CalendarView, SourceView, SubLink, type OpenPreview } from '@/pages/SubscriptionViews';
+import { SubscriptionPreview } from '@/pages/SubscriptionPreview';
 import { formatMoney, t } from '@/lib/i18n';
 import { useAccounts, useCategories, useMe, useSubscriptions } from '@/lib/queries';
 import {
@@ -57,6 +58,10 @@ export function Subscriptions() {
   const subtitle = !q.data ? ' ' : filtered ? s.summaryFiltered(matched.length, formatMoney(overview.monthlyCNY)) : s.summary(live.length, nextDue && md(nextDue));
   const addButton = <Button onClick={() => setAdd(true)}><Plus aria-hidden />{s.add}</Button>;
   const view = state.view;
+  // 预览抽屉：选中的订阅写在网址 sub（刷新后仍打开同一个）；关闭时焦点回到被点的链接，它被重新渲染过就按 id 再找
+  const trigger = useRef<HTMLElement | null>(null);
+  const openPreview: OpenPreview = (id, el) => { trigger.current = el; update({ ...state, selected: id }); };
+  const returnFocus = () => (trigger.current?.isConnected ? trigger.current : document.querySelector<HTMLElement>(`[data-sub-link="${CSS.escape(state.selected)}"]`));
   return (
     <>
       <PageHeader title={s.title} subtitle={subtitle} actions={addButton} />
@@ -68,16 +73,18 @@ export function Subscriptions() {
           <FilterBar state={state} update={update} items={items} accounts={accounts.data?.items ?? []} view={view}
             onView={(v) => { rememberView(v); update({ ...state, view: v }); }} />
           {matched.length ? (
-            view === 'bento' ? <BentoView items={matched} today={today} />
-            : view === 'calendar' ? <CalendarView items={matched} today={today} month={state.month} onMonth={(m) => update({ ...state, month: m })} />
-            : view === 'source' ? <SourceView items={matched} today={today} accounts={accounts.data?.items ?? []} />
-            : <SubList items={matched} state={state} today={today} accounts={accounts.data?.items ?? []} catList={catList} />
+            view === 'bento' ? <BentoView items={matched} today={today} onOpen={openPreview} />
+            : view === 'calendar' ? <CalendarView items={matched} today={today} month={state.month} onMonth={(m) => update({ ...state, month: m })} onOpen={openPreview} />
+            : view === 'source' ? <SourceView items={matched} today={today} accounts={accounts.data?.items ?? []} onOpen={openPreview} />
+            : <SubList items={matched} state={state} today={today} accounts={accounts.data?.items ?? []} catList={catList} onOpen={openPreview} />
           )
             : filtered ? <Card><EmptyState icon={Search} title={f.noMatchTitle} lead={f.noMatchLead} action={<Button onClick={() => update(clearSubFilters(state))}>{f.clearAll}</Button>} /></Card>
             : <Card><EmptyState icon={Repeat} title={s.emptyTitle} lead={s.emptyLead} action={addButton} /></Card>}
         </>
       )}
       <SubscriptionFormDialog open={add} onOpenChange={setAdd} />
+      <SubscriptionPreview id={state.selected} today={today} accounts={accounts.data?.items ?? []} returnFocus={returnFocus}
+        onClose={() => update({ ...state, selected: '' })} />
     </>
   );
 }
@@ -259,7 +266,7 @@ const COLS = 'md:grid-cols-[auto_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1.1fr)_m
 const SUB = 'md:col-span-full md:grid md:grid-cols-subgrid';
 
 /** 精炼列表：按所选方式分组，组头显示条数与组内月均并可折叠 */
-function SubList({ items, state, today, accounts, catList }: { items: Subscription[]; state: SubViewState; today: string; accounts: Account[]; catList: Parameters<typeof groupSubscriptions>[2] }) {
+function SubList({ items, state, today, accounts, catList, onOpen }: { items: Subscription[]; state: SubViewState; today: string; accounts: Account[]; catList: Parameters<typeof groupSubscriptions>[2]; onOpen: OpenPreview }) {
   const l = s.list;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const groups = groupSubscriptions(items, state.group, catList);
@@ -285,7 +292,7 @@ function SubList({ items, state, today, accounts, catList }: { items: Subscripti
           const key = `${state.group}:${g.key}`;
           const open = !collapsed.has(key);
           return <Group key={key} label={g.label} count={g.items.length} monthly={g.monthlyCNY} open={open} onToggle={() => toggle(key)}>
-            {g.items.map((x) => <SubRow key={x.id} x={x} today={today} account={accountMap.get(x.accountId)} />)}
+            {g.items.map((x) => <SubRow key={x.id} x={x} today={today} account={accountMap.get(x.accountId)} onOpen={onOpen} />)}
           </Group>;
         })}
       </div>
@@ -313,7 +320,7 @@ function Group({ label, count, monthly, open, onToggle, children }: { label: str
   );
 }
 
-function SubRow({ x, today, account }: { x: Subscription; today: string; account?: Account }) {
+function SubRow({ x, today, account, onOpen }: { x: Subscription; today: string; account?: Account; onOpen: OpenPreview }) {
   const progress = today ? cycleProgress(x, today) : null;
   const hint = dueHint(x, today);
   const bar = x.next?.tone === 'warning' ? 'bg-warn' : x.status === 'active' ? 'bg-accent-c' : 'bg-text-2/45';
@@ -323,12 +330,12 @@ function SubRow({ x, today, account }: { x: Subscription; today: string; account
     </span>
   );
   return (
-    // 整行可点进详情：名称链接用 ::after 铺满整行；行内「已支付 / 撤销」是链接的兄弟元素、浮在上层，点它不进详情页
+    // 整行可点开预览：名称链接用 ::after 铺满整行；行内「已支付 / 撤销」是链接的兄弟元素、浮在上层，点它不打开预览
     <li className={cn('relative border-t border-sep', SUB)}>
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 py-3.5 md:col-span-full md:grid-cols-subgrid">
         <SubIcon name={x.name} icon={x.icon} categoryName={x.categoryName} size={40} />
         <span className="grid min-w-0">
-          <Link to={`/subscriptions/${x.id}`} className="truncate text-[16px] font-medium outline-none after:absolute after:inset-0 after:rounded-[14px] after:content-[''] focus-visible:after:ring-3 focus-visible:after:ring-ring/50">{x.name}</Link>
+          <SubLink id={x.id} name={x.name} onOpen={onOpen} className="truncate text-[16px] font-medium outline-none after:absolute after:inset-0 after:rounded-[14px] after:content-[''] focus-visible:after:ring-3 focus-visible:after:ring-ring/50" />
           <span className="num truncate text-[14px] text-text-2">{x.cycleLabel} · {x.priceLabel}</span>
         </span>
         <span className="hidden min-w-0 lg:block"><span className="inline-flex max-w-full rounded-full bg-fill px-2.5 py-0.5 text-[13px] font-medium"><span className="truncate">{x.categoryName || s.uncategorized}</span></span></span>

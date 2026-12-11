@@ -14,14 +14,31 @@ const s = t.ui.subs;
 const pct = (n: number) => `${n.toFixed(1)}%`;
 
 /** 一个标签：扣费中且有下一期时显示这一期的状态，其余显示订阅本身的状态 */
-function SubTag({ x }: { x: Subscription }) {
+export function SubTag({ x }: { x: Subscription }) {
   return x.status === 'active' && x.next ? <PeriodTag v={x.next} /> : <StatusTag tone="neutral" label={x.statusLabel} status={x.status} />;
 }
-// 名称链接用 ::after 铺满所在的卡片或行（容器 relative）；行内按钮是兄弟元素、浮在上层，点它不进详情页
+// 名称链接用 ::after 铺满所在的卡片或行（容器 relative）；行内按钮是兄弟元素、浮在上层，点它不打开预览
 const stretched = "outline-none after:absolute after:inset-0 after:rounded-[inherit] after:content-[''] focus-visible:after:ring-3 focus-visible:after:ring-ring/50";
 
+/** 打开预览抽屉：订阅 id 与被点的链接（关闭后焦点回到它） */
+export type OpenPreview = (id: string, trigger: HTMLElement) => void;
+/**
+ * 订阅名称链接：普通点击打开预览抽屉；地址仍指向完整详情页，按住 ⌘ / Ctrl / Shift 或中键时照浏览器默认在新标签或新窗口打开。
+ * data-sub-link 让抽屉关闭时在触发项被重新渲染后仍找得到它
+ */
+export function SubLink({ id, name, onOpen, className }: { id: string; name: string; onOpen: OpenPreview; className?: string }) {
+  return (
+    <Link to={`/subscriptions/${id}`} data-sub-link={id} aria-haspopup="dialog" className={className}
+      onClick={(e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        onOpen(id, e.currentTarget);
+      }}>{name}</Link>
+  );
+}
+
 /** 成本 Bento 墙：按月均权重排，前两张有支出的大卡跨两列 */
-export function BentoView({ items, today }: { items: Subscription[]; today: string }) {
+export function BentoView({ items, today, onOpen }: { items: Subscription[]; today: string; onOpen: OpenPreview }) {
   const b = s.bento;
   return (
     <ul className="grid grid-flow-dense grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label={s.filter.views.bento}>
@@ -36,7 +53,7 @@ export function BentoView({ items, today }: { items: Subscription[]; today: stri
               <SubTag x={x} />
             </div>
             <div className="relative mt-4 grid min-w-0">
-              <Link to={`/subscriptions/${x.id}`} className={cn('truncate font-semibold', big ? 'text-[19px]' : 'text-[16px]', stretched)}>{x.name}</Link>
+              <SubLink id={x.id} name={x.name} onOpen={onOpen} className={cn('truncate font-semibold', big ? 'text-[19px]' : 'text-[16px]', stretched)} />
               <span className="truncate text-[13px] text-text-2">{x.categoryName || s.uncategorized} · {x.cycleLabel}</span>
             </div>
             <p className="relative mt-auto flex items-baseline gap-1 pt-5">
@@ -65,7 +82,7 @@ export function BentoView({ items, today }: { items: Subscription[]; today: stri
 }
 
 /** 续费日历 & 年付节奏：月份在网址里（state.month），选中的日期只在本页 */
-export function CalendarView({ items, today, month, onMonth }: { items: Subscription[]; today: string; month: string; onMonth: (m: string) => void }) {
+export function CalendarView({ items, today, month, onMonth, onOpen }: { items: Subscription[]; today: string; month: string; onMonth: (m: string) => void; onOpen: OpenPreview }) {
   const c = s.calendar;
   const days = useMemo(() => new Map(forecastMonth(items, month).map((d) => [d.date, d])), [items, month]);
   const year = month.slice(0, 4);
@@ -157,7 +174,7 @@ export function CalendarView({ items, today, month, onMonth }: { items: Subscrip
                   <li key={x.id} className="relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-[14px] border-t border-sep py-3 first:border-t-0">
                     <SubIcon name={x.name} icon={x.icon} categoryName={x.categoryName} size={40} />
                     <span className="grid min-w-0">
-                      <Link to={`/subscriptions/${x.id}`} className={cn('truncate text-[16px] font-medium', stretched)}>{x.name}</Link>
+                      <SubLink id={x.id} name={x.name} onOpen={onOpen} className={cn('truncate text-[16px] font-medium', stretched)} />
                       <span className="truncate text-[13px] text-text-2">{x.accountName} · {x.cycleLabel}{trial ? ` · ${c.trial}` : ''}</span>
                     </span>
                     <span className="flex flex-col items-end gap-1.5">
@@ -218,7 +235,7 @@ export function CalendarView({ items, today, month, onMonth }: { items: Subscrip
 
 const SOURCE_ICONS = { cash: Wallet, debit: Landmark, credit: CreditCard, credit_line: CreditCard, platform: Wallet };
 /** 付款来源泳道：每个来源一块，顶部迷你卡面头，下面列出绑定的订阅（组内顺序跟随排序） */
-export function SourceView({ items, today, accounts }: { items: Subscription[]; today: string; accounts: Account[] }) {
+export function SourceView({ items, today, accounts, onOpen }: { items: Subscription[]; today: string; accounts: Account[]; onOpen: OpenPreview }) {
   const src = s.sources;
   const accountMap = new Map(accounts.map((a) => [a.id, a]));
   return (
@@ -256,7 +273,7 @@ export function SourceView({ items, today, accounts }: { items: Subscription[]; 
                 <li key={sub.id} className="relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-[14px] border-t border-sep py-3 first:border-t-0">
                   <SubIcon name={sub.name} icon={sub.icon} categoryName={sub.categoryName} size={40} />
                   <span className="grid min-w-0">
-                    <Link to={`/subscriptions/${sub.id}`} className={cn('truncate text-[16px] font-medium', stretched)}>{sub.name}</Link>
+                    <SubLink id={sub.id} name={sub.name} onOpen={onOpen} className={cn('truncate text-[16px] font-medium', stretched)} />
                     <span className="num truncate text-[13px] text-text-2">{sub.priceLabel}{sub.next ? ` · ${md(sub.next.due)} ${dueHint(sub, today)}` : ''}</span>
                   </span>
                   <span className="flex flex-col items-end gap-1.5">

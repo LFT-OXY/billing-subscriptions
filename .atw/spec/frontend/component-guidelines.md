@@ -9,6 +9,7 @@
 | 状态（扣费期、订阅、批次） | `StatusTag` / `PeriodTag`：图标 + 文字 + 对应 `*-soft` 底色；状态不只靠颜色 |
 | 金额 | `Money`（tabular-nums；`rolling` 只用于值真实变化时的滚动） |
 | 占比、排行类横向条形（统计页月度明细、分类占比） | `RankBars`（`src/components/RankBars.tsx`）；行结构特殊、不能套 RankBars 的排行（订阅成本：图标 + 两行文字 + 勾选框，名称不截断）只复用单根条 `RankBar` 与 `rankBarWidths` 比例尺，不自己写条形 class。RankBars：单一系列只用 `bg-chart-expense`，子项 55% 透明度；金额列用 `Money`；非零值的条最短 `min-w-5`（20px，12px 在手机上看着像圆点，工单 02 审查），零值不画条；名称默认 15px 中粗，明细类密排用 `labelSize="sm"`（14px 常规，照统计页基线）；不显示百分比时窄屏名称、条、金额保持同一行；百分比大于 0 不到 0.1% 写「<0.1%」；有子项的行展开后可用 `allLink` 给「查看全部」链接（统计页跳整个大类），交易页无法单独筛选的行（「未分类」「（未细分）」）不做成链接 |
+| 订阅页里打开订阅 | `SubLink`（`src/pages/SubscriptionViews.tsx:29`）：点开预览抽屉 `SubscriptionPreview`，地址仍指向详情页；不要再写直达详情页的 `<Link>`。抽屉与详情页的状态操作共用 `SubStatusActions`（`src/pages/SubscriptionDetail.tsx:109`），单个状态标签共用 `SubTag`（`src/pages/SubscriptionViews.tsx:17`） |
 | 订阅图标 | `SubIcon`（接近品牌的底色 + 首字，不用 logo；`layoutId` 用于钱包卡片 → 详情的共享元素） |
 | 取数区域的四种状态 | `SkeletonRows`（加载）、`EmptyState`（一句说明 + 一个操作）、`ErrorState`（原因 + 重试，始终传 `error` 显示原因）、正常。一个卡片里有几个各自取数的小区块时，每个区块各管自己的四种状态，不要把兄弟区块包在某一个请求的 `q.data &&` 里——一个请求失败不能连带挡住不依赖它的区块（工单 16，设置页汇率：`src/pages/Settings.tsx:179`、`:234`，e2e `e2e/flows.spec.ts` 拦截 `/api/fx` 与 `/api/fx/month` 的两条用例）。同一页可能出现多个 `ErrorState` 时传 `title` 写明是哪一块失败、`retryLabel` 给重试按钮读屏名，弹窗里可传 `className="py-5"` 收紧留白（`src/components/common.tsx:100`）。提交依赖某个预览/计数请求时（如拆出别名勾选迁移），该请求成功前主按钮禁用、回车同一判断，失败提示只在用户选了依赖它的选项时显示，句中的数字按加载中 / 失败 / 成功三态给不同文案，不留「…」（工单 17，`src/pages/Catalog.tsx:447`、`:470`，e2e `e2e/flows.spec.ts:719`） |
 | 表单字段 | `Field`（label、必填标记、`error` 显示在字段下方、`hint`）；控件见下一节「控件必须用组件库」 |
@@ -41,7 +42,7 @@
 
 ## Convention: 订阅图标选择器
 
-订阅表单的「图标」区块用 `SubscriptionIconPicker` + `useSubIconState(edit?.icon)`（`src/components/SubscriptionIconPicker.tsx:23`）。三种来源（预设 / 上传 / 链接）各存自己的输入，**当前来源决定预览与要保存的 `icon`**；链接不合法时 `icon` 退回 `''` 并给出 `urlError`，提交前拦下。旧键 `home` / `insurance` 不进网格，选中时高亮对应的 `semantic:*`；库里无法解析的旧值原样留在预设状态里，不动图标只改别的字段时照原值提交。上传走 `useLedgerAction(…, { silent: true, fieldErrors: ['file'] })`，超限在本机先挡，类型只由服务端按内容判断；报错放在上传面板内（`--warn` 橙色），成功只经 `role="status"` 读屏播报。手机上网格每项与模式按钮点击区 ≥ 44×44（`Segmented` 传 `max-md:[&>button]:min-h-11`），由 `.atw/tasks/12-11-sub-filter-views-icons/capture-02.mjs` 测量；正式 e2e 由工单 05 补。
+订阅表单的「图标」区块用 `SubscriptionIconPicker` + `useSubIconState(edit?.icon)`（`src/components/SubscriptionIconPicker.tsx:23`）。三种来源（预设 / 上传 / 链接）各存自己的输入，**当前来源决定预览与要保存的 `icon`**；链接不合法时 `icon` 退回 `''` 并给出 `urlError`，提交前拦下。旧键 `home` / `insurance` 不进网格，选中时高亮对应的 `semantic:*`；库里无法解析的旧值原样留在预设状态里，不动图标只改别的字段时照原值提交。上传走 `useLedgerAction(…, { silent: true, fieldErrors: ['file'] })`，超限在本机先挡，类型只由服务端按内容判断；报错放在上传面板内（`--warn` 橙色），成功只经 `role="status"` 读屏播报。手机上网格每项与模式按钮点击区 ≥ 44×44（`Segmented` 传 `max-md:[&>button]:min-h-11`），由 `.atw/tasks/12-11-sub-filter-views-icons/capture-02.mjs` 测量；预设 / 上传 / 链接三种来源保存后在列表渲染由 e2e `e2e/flows.spec.ts:595` 覆盖（工单 05）。
 
 ## Convention: 动效
 

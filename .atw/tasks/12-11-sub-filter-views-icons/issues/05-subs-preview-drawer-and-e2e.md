@@ -4,7 +4,7 @@
 
 **Blocked by:** 02, 04
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 - [ ] 4 种视图的订阅项点击都打开同一个预览抽屉，打开时按需拉取订阅详情（含近期期次）；抽屉有加载态与错误态（带重试）。
 - [ ] 抽屉使用 `.glass.glass-pop`，桌面右侧滑出、手机底部滑出；Esc、点遮罩、关闭按钮都能关闭，关闭后焦点回到触发项；「减少动态效果」下改为淡入淡出。
@@ -18,3 +18,11 @@
 - [ ] UI: 订阅页 · 精炼列表 / 打开预览抽屉 / 1440×900 浅色 — 右侧毛玻璃抽屉展示摘要、近期期次与快捷操作 — against `订阅页 · 精炼列表`, with a comparison image
 - [ ] UI: 订阅页 · 手机端 / 打开预览抽屉 / 390×844 浅色 — 底部抽屉不遮挡主要操作、可滚动、无横向溢出 — against `订阅页 · 手机端`, with a comparison image
 - [ ] UI: 4 种视图 + 深色 Bento / 默认数据 / 1440×900 — 收口后与各自基线一致 — against `订阅页 · 精炼列表`、`订阅页 · 成本 Bento 墙`、`订阅页 · 续费日历 & 年付节奏`、`订阅页 · 付款来源泳道`、`订阅页 · 成本 Bento 墙（深色）`, with a comparison image
+
+## Comments
+
+- 2026-12-11 实施（AI）：全量测试命令与结果。
+  - `pnpm build && pnpm test:all`：构建（含 `tsc -b` 类型检查）通过；Vitest 35 个文件 707 条通过；Playwright 44 条通过（`/tmp/billing-05-final-tests.log`）。
+  - lint：项目没有配置 lint 工具（`package.json` 没有 lint 脚本，也没有 eslint / biome 配置），本次没有 lint 可跑。
+  - 交互取证 `node .atw/tasks/12-11-sub-filter-views-icons/capture-05.mjs` 连跑 3 次：24/24、24/24、24/24。
+  - URL 规则选「恢复」：选中的订阅写在网址 `sub`，刷新与从详情页返回都恢复同一订阅的抽屉。详见 `implementation-05.md`。

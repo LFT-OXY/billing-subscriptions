@@ -11,8 +11,10 @@ export type CycleFilter = 'day' | 'week' | 'month' | 'quarter' | 'year';
 export interface SubViewState {
   search: string; smart: SmartView; categories: string[]; sources: string[]; cycles: CycleFilter[]; currencies: string[];
   includeCancelled: boolean; sort: SubSort; group: SubGroup; view: 'list' | 'bento' | 'calendar' | 'source'; month: string;
+  /** 预览抽屉里打开的订阅 id（网址 sub），空串为未打开；是浏览状态，不算筛选 */
+  selected: string;
 }
-export const defaultSubView = (month: string): SubViewState => ({ search: '', smart: 'all', categories: [], sources: [], cycles: [], currencies: [], includeCancelled: false, sort: 'next', group: 'status', view: 'list', month });
+export const defaultSubView = (month: string): SubViewState => ({ search: '', smart: 'all', categories: [], sources: [], cycles: [], currencies: [], includeCancelled: false, sort: 'next', group: 'status', view: 'list', month, selected: '' });
 export interface SubOverview { count: number; monthlyCNY: number; yearlyCNY: number; percentOfAll: number | null; categories: { key: string; name: string; monthlyCNY: number; percent: number }[] }
 export interface SubViewGroup { key: string; label: string; items: Subscription[]; monthlyCNY: number }
 export interface BentoItem { subscription: Subscription; columns: 1 | 2; percent: number }
@@ -152,6 +154,8 @@ export const SORTS = ['next', 'monthly', 'yearly', 'name'] as const;
 export const GROUPS = ['status', 'category', 'source', 'cycle'] as const;
 export const VIEWS = ['list', 'bento', 'calendar', 'source'] as const;
 export const CYCLES = ['day', 'week', 'month', 'quarter', 'year'] as const;
+// 订阅 id 是 UUID：只放行字母、数字、下划线和连字符，免得网址里的 ../ 或 ? 拼进 /api/subscriptions/<id>
+const SUB_ID = /^[\w-]+$/;
 const enumValue = <T extends string>(value: string | null, values: readonly T[], fallback: T): T => values.find(v => v === value) ?? fallback;
 /** storedView：本机记住的视图，只在网址没有 view 参数时使用 */
 export function readSubView(params: URLSearchParams, month: string, storedView?: string | null): SubViewState {
@@ -161,12 +165,13 @@ export function readSubView(params: URLSearchParams, month: string, storedView?:
     cycles: getAll(params, 'cycle').filter((v): v is CycleFilter => CYCLES.some(c => c === v)), currencies: getAll(params, 'currency'),
     includeCancelled: params.get('cancelled') === '1', sort: enumValue(params.get('sort'), SORTS, 'next'), group: enumValue(params.get('group'), GROUPS, 'status'),
     view: enumValue(params.get('view') ?? storedView ?? null, VIEWS, 'list'), month: calendar && /^\d{4}-\d{2}$/.test(calendar) && isIsoDate(`${calendar}-01`) ? calendar : month,
+    selected: SUB_ID.test(params.get('sub') ?? '') ? params.get('sub')! : '',
   };
 }
 export function writeSubView(state: SubViewState, defaultMonth: string): URLSearchParams {
   const p = new URLSearchParams();
   const defaults = defaultSubView(defaultMonth);
-  for (const [field, key] of [['search', 'q'], ['smart', 'smart'], ['sort', 'sort'], ['group', 'group'], ['view', 'view'], ['month', 'month']] as const) {
+  for (const [field, key] of [['search', 'q'], ['smart', 'smart'], ['sort', 'sort'], ['group', 'group'], ['view', 'view'], ['month', 'month'], ['selected', 'sub']] as const) {
     if (state[field] !== defaults[field]) p.set(key, state[field]);
   }
   for (const [field, key] of [['categories', 'categoryId'], ['sources', 'accountId'], ['cycles', 'cycle'], ['currencies', 'currency']] as const) setAll(p, key, state[field]);
@@ -193,14 +198,22 @@ export function removeSubFilter(state: SubViewState, tag: SubFilterTag): SubView
   const field = tag.field;
   return { ...state, [field]: (state[field] as string[]).filter(v => v !== tag.value) };
 }
-/** 全部清除：去掉搜索、视角与弹层条件；排序、分组、视图与日历月份是浏览方式，不算筛选 */
+/** 全部清除：去掉搜索、视角与弹层条件；排序、分组、视图、日历月份与预览中的订阅是浏览方式，不算筛选 */
 export function clearSubFilters(state: SubViewState): SubViewState {
-  const { sort, group, view, month } = state;
-  return { ...defaultSubView(month), sort, group, view };
+  const { sort, group, view, month, selected } = state;
+  return { ...defaultSubView(month), sort, group, view, selected };
 }
 /** 「更多筛选」按钮上的数量：弹层里每个已选值算一个，包含已取消算一个 */
 export function moreFilterCount(state: SubViewState): number {
   return MULTI_FIELDS.reduce((n, f) => n + state[f].length, 0) + (state.includeCancelled ? 1 : 0);
+}
+/** 预览抽屉的近期期次：periods 按扣费日从新到旧 */
+export function recentPeriods<P extends { due: string }>(periods: readonly P[], today: string, count = 5): P[] {
+  const firstPast = periods.findIndex(p => p.due <= today);
+  const upcoming = firstPast === -1 ? periods : periods.slice(0, firstPast);
+  const past = firstPast === -1 ? [] : periods.slice(firstPast);
+  // 提前生成的将来期只留最近的一期，其余位置给已到扣费日的期
+  return [...upcoming.slice(-1), ...past].slice(0, count);
 }
 /** 当前扣费周期已过去的百分比：上一个扣费日 → 下一期扣费日；扣费日已到为 100，第一期之前为 0，没有下一期为 null */
 export function cycleProgress(s: Subscription, today: string): number | null {

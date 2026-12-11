@@ -20,6 +20,13 @@ async function pick(trigger: Locator, name: string) {
 // 元素及其子孙上由脚本发起、还在播的动画（翻面、弹性落下这类）；不算 CSS 过渡，减少动效时它们缩成 1ms
 const scriptedAnimations = (el: Element) => el.getAnimations({ subtree: true }).filter((a) => !(a instanceof CSSTransition) && !(a instanceof CSSAnimation)).length;
 
+// 订阅页点订阅名打开预览抽屉，再经「查看完整详情」进详情页
+async function openSubDetail(page: Page, name: RegExp | string) {
+  await page.getByRole('link', { name }).click();
+  await page.getByRole('dialog').getByRole('link', { name: '查看完整详情' }).click();
+  await expect(page).toHaveURL(/\/subscriptions\/[^/?]+$/);
+}
+
 async function login(page: Page) {
   await page.goto('/login');
   await page.getByLabel('用户名').fill(ADMIN.username);
@@ -378,7 +385,7 @@ test('订阅提醒清单：打开自动记账的到期自动记一笔；关掉�
   await expect(page.getByText('已添加订阅：Netflix')).toBeVisible();
 
   // iCloud：过去那期已自动记一笔
-  await page.getByRole('link', { name: /iCloud\+ 200GB/ }).click();
+  await openSubDetail(page, /iCloud\+ 200GB/);
   const periods = page.locator('li').filter({ has: page.getByText('应扣 ¥21.00') });
   const pastRow = periods.filter({ hasText: md(shift(-10)) });
   await expect(pastRow.getByText('已记账', { exact: true })).toBeVisible();
@@ -434,7 +441,7 @@ test('订阅提醒清单：打开自动记账的到期自动记一笔；关掉�
 
   // Netflix：过了扣费日显示中性的「已到期」，没有记账
   await page.goto('/subscriptions');
-  await page.getByRole('link', { name: /Netflix/ }).click();
+  await openSubDetail(page, /Netflix/);
   const netflixPast = page.locator('li').filter({ hasText: md(shift(-3)) }).filter({ has: page.getByText('应扣 ¥68.00') });
   await expect(netflixPast.getByText('已到期', { exact: true })).toBeVisible();
   await expect(page.getByText('只提醒，付了以后点「已支付」记一笔')).toBeVisible();
@@ -485,7 +492,7 @@ test('订阅提醒清单：打开自动记账的到期自动记一笔；关掉�
   expect((await page.request.post(`/api/subscriptions/${netflixId}/status`, { data: { status: 'cancelled', version: netflix.version } })).ok()).toBe(true);
 
   await page.goto('/subscriptions');
-  await page.getByRole('link', { name: /iCloud\+ 200GB/ }).click();
+  await openSubDetail(page, /iCloud\+ 200GB/);
   // 退订后只弹一条提示，且带「恢复扣费」
   await page.getByRole('button', { name: '退订' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '退订' }).click();
@@ -495,7 +502,7 @@ test('订阅提醒清单：打开自动记账的到期自动记一笔；关掉�
   expect(await toasts.count()).toBe(1);
 });
 
-test('订阅列表与总览：已到期未付的期排最前，行内点「已支付」直接记账、不进详情页（桌面 1440 与手机 390）', async ({ page, browser }) => {
+test('订阅列表与总览：已到期未付的期排最前，行内点「已支付」直接记账、不打开预览（桌面 1440 与手机 390）', async ({ page, browser }) => {
   await login(page);
   // 另开一个账号，只放这几个订阅，顺序不受前面用例的数据影响
   const user = { username: 'paidinline', password: 'paidinline password 123' };
@@ -559,10 +566,16 @@ test('订阅列表与总览：已到期未付的期排最前，行内点「已�
     await expect(rows.first()).toContainText('过期会员丙');
     // 同一位置换成「撤销」这一期，焦点留在这个按钮上（行按新的扣费日换了位置也不丢）
     await expect(p.getByRole('button', { name: `撤销 过期会员乙 ${md(shift(-2))} 这一期的已支付` })).toBeFocused();
-    // 点行的其余位置（铺满整行的链接接住点击）仍进详情页
+    // 点行的其余位置（铺满整行的链接接住点击）打开预览抽屉，经「查看完整详情」进详情页；返回后抽屉仍开着，Esc 关掉
     await rows.first().click({ position: { x: 600, y: 20 } });
-    await expect(p).toHaveURL(/\/subscriptions\/[^/]+$/);
+    await expect(p).toHaveURL(/\/subscriptions\?sub=/);
+    await p.getByRole('dialog').getByRole('link', { name: '查看完整详情' }).click();
+    await expect(p).toHaveURL(/\/subscriptions\/[^/?]+$/);
     await p.goBack();
+    await expect(p.getByRole('dialog')).toBeVisible();
+    await p.keyboard.press('Escape');
+    await expect(p.getByRole('dialog')).toHaveCount(0);
+    await expect(p).toHaveURL(/\/subscriptions$/);
 
     // 手机 390：「已支付」完整可见、在本行内，不压住名称、金额和标签
     await p.setViewportSize({ width: 390, height: 844 });
@@ -579,6 +592,185 @@ test('订阅列表与总览：已到期未付的期排最前，行内点「已�
   }
 });
 
+test('订阅页改版：搜索与智能视角联动总览、更多筛选与可删标签、四种视图切换与记忆、各视图打开预览抽屉并进详情、抽屉内已支付与撤销、表单三种图标来源在列表渲染（桌面 1440 与手机 390）', async ({ page, browser }) => {
+  test.setTimeout(240_000);
+  await login(page);
+  // 另开一个账号，只放这几个订阅，金额与条数不受前面用例影响
+  const user = { username: 'subviews', password: 'subviews password 123' };
+  expect((await page.request.post('/api/admin/users', { data: { ...user, role: 'user' } })).ok()).toBe(true);
+  const today = shanghaiToday();
+  const shift = (n: number) => { const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const iconUrl = 'https://icon.example.test/subviews.png';
+  for (const [i, viewport] of [{ width: 1440, height: 900 }, { width: 390, height: 844 }].entries()) {
+    const mobile = viewport.width < 768;
+    const ctx = await browser.newContext({ viewport });
+    try {
+      const p = await ctx.newPage();
+      expect((await p.request.post('/api/auth/login', { data: user })).ok()).toBe(true);
+      expect((await p.request.post('/api/me/onboarded')).ok()).toBe(true);
+      await p.route(iconUrl, (route) => route.fulfill({ contentType: 'image/png', body: receiptPng(64, 64) }));
+      if (i === 0) {
+        const acc = async (name: string, type: string, last4?: string) => (await (await p.request.post('/api/accounts', { data: { name, type, currency: 'CNY', ...(last4 ? { last4 } : {}) } })).json()).data.id as string;
+        const card = await acc('招行信用卡', 'credit', '0123');
+        const bank = await acc('工行储蓄卡', 'debit');
+        // 房租下一期在半个月后；Spotify 3 天后扣（7 天内扣费只有它）；健身房月卡 2 天前到期未付（可标记已支付）；车险年付
+        for (const [name, amount, accountId, startDate, unit] of [['房租', 450000, bank, shift(-15), 'month'], ['Spotify 家庭', 1500, card, shift(3), 'month'], ['健身房月卡', 39900, bank, shift(-2), 'month'], ['车险', 380000, card, shift(-200), 'year']] as const) {
+          expect((await p.request.post('/api/subscriptions', { data: { name, amount, currency: 'CNY', accountId, startDate, cycle: { unit, every: 1 }, autoPost: false } })).ok()).toBe(true);
+        }
+      }
+      await p.goto('/subscriptions');
+      const main = p.locator('main');
+      const overview = p.locator('[aria-label="本月固定支出"]');
+      const names = () => main.locator('[data-sub-link]').allTextContents();
+      await expect(overview).toContainText('全部订阅');
+      // 第二轮多了第一轮在表单里新建的 3 条
+      const total = i === 0 ? 4 : 7;
+
+      // 搜索：列表只剩房租，总览改为筛选结果、月均 ¥4,500.00 并写出占全部月均；网址带 q
+      await p.getByRole('searchbox', { name: '搜索订阅' }).fill('房租');
+      await expect(p).toHaveURL(/[?&]q=/);
+      await expect.poll(names).toEqual(['房租']);
+      await expect(overview).toContainText('筛选结果');
+      await expect(overview).toContainText('¥4,500.00');
+      await expect(overview).toContainText('占全部月均');
+      await p.getByRole('button', { name: '清空搜索' }).click();
+      await expect(overview).toContainText('全部订阅');
+
+      // 智能视角「7 天内扣费」：只剩 Spotify，总览月均 ¥15.00
+      await p.getByRole('radiogroup', { name: '智能视角' }).getByRole('radio', { name: '7 天内扣费' }).click();
+      await expect(p).toHaveURL(/smart=due7d/);
+      await expect.poll(names).toEqual(['Spotify 家庭']);
+      await expect(overview).toContainText('¥15.00');
+      await p.getByRole('radiogroup', { name: '智能视角' }).getByRole('radio', { name: '全部' }).click();
+      await expect.poll(async () => (await names()).length).toBe(total);
+
+      // 更多筛选：选「年付」后只剩车险，按钮带数量；已选标签点 × 只去掉这一条
+      await p.getByRole('button', { name: '更多筛选' }).click();
+      await p.getByRole('group', { name: '周期' }).getByRole('button', { name: '年付' }).click();
+      if (mobile) await p.getByRole('dialog').getByRole('button', { name: '完成' }).click();
+      else await p.keyboard.press('Escape');
+      await expect(p).toHaveURL(/cycle=year/);
+      await expect(p.getByRole('button', { name: '更多筛选，已选 1 个条件' })).toBeVisible();
+      await expect.poll(names).toEqual(['车险']);
+      await p.getByRole('button', { name: '去掉条件：年付' }).click();
+      await expect(p).not.toHaveURL(/cycle=/);
+      await expect.poll(async () => (await names()).length).toBe(total);
+
+      // 四种视图：切到成本墙写进网址，刷新保持；不带 view 进来时用本机记住的视图
+      const views = p.getByRole('radiogroup', { name: '视图' });
+      await views.getByRole('radio', { name: '成本墙' }).click();
+      await expect(p).toHaveURL(/view=bento/);
+      await p.reload();
+      await expect(views.getByRole('radio', { name: '成本墙' })).toBeChecked();
+      await p.goto('/subscriptions');
+      await expect(views.getByRole('radio', { name: '成本墙' })).toBeChecked();
+
+      // 每种视图点订阅都打开同一个预览抽屉（网址带 sub），「查看完整详情」进详情页；返回后 Esc 关闭，焦点回到被点的链接
+      const drawer = p.getByRole('dialog');
+      for (const [view, name] of [['成本墙', '房租'], ['续费日历', 'Spotify 家庭'], ['付款来源', '车险'], ['精炼列表', '健身房月卡']] as const) {
+        await views.getByRole('radio', { name: view }).click();
+        if (view === '续费日历') {
+          // Spotify 3 天后扣费：选它所在那天（可能跨到下个月）
+          if (shift(3).slice(0, 7) !== today.slice(0, 7)) await p.getByRole('button', { name: '下个月' }).click();
+          await main.locator(`button[aria-label^="${Number(shift(3).slice(5, 7))}月${Number(shift(3).slice(8, 10))}日"]`).click();
+        }
+        const link = main.getByRole('link', { name, exact: true });
+        await link.click();
+        await expect(drawer.getByRole('heading', { name, exact: true })).toBeVisible();
+        await expect(p).toHaveURL(/[?&]sub=/);
+        await expect(drawer).toHaveClass(/glass-pop/);
+        await expect(drawer.getByText('近期期次', { exact: true })).toBeVisible();
+        // 等滑入落定：手机贴底，桌面靠右（宽 420px、离右边 12px）
+        if (mobile) await expect.poll(async () => { const b = (await drawer.boundingBox())!; return Math.round(b.y + b.height); }).toBe(viewport.height);
+        else await expect.poll(async () => { const b = (await drawer.boundingBox())!; return Math.round(b.x + b.width); }).toBe(viewport.width - 12);
+        await p.keyboard.press('Escape');
+        await expect(drawer).toHaveCount(0);
+        await expect(p).not.toHaveURL(/sub=/);
+        await expect(link).toBeFocused();
+        // 再打开，进完整详情页；返回后抽屉仍对应同一订阅（网址里的 sub）
+        await link.click();
+        await drawer.getByRole('link', { name: '查看完整详情' }).click();
+        await expect(p).toHaveURL(/\/subscriptions\/[^/?]+$/);
+        await expect(p.getByRole('heading', { name, level: 1 })).toBeVisible();
+        await p.goBack();
+        await expect(drawer.getByRole('heading', { name, exact: true })).toBeVisible();
+        await p.keyboard.press('Escape');
+        await expect(drawer).toHaveCount(0);
+      }
+
+      // 刷新后抽屉仍对应同一订阅；点抽屉外的遮罩关闭，焦点回到被点的链接
+      const gym = main.getByRole('link', { name: '健身房月卡', exact: true });
+      await gym.click();
+      await expect(drawer.getByRole('heading', { name: '健身房月卡', exact: true })).toBeVisible();
+      await p.reload();
+      await expect(drawer.getByRole('heading', { name: '健身房月卡', exact: true })).toBeVisible();
+      await p.keyboard.press('Escape');
+      await expect(drawer).toHaveCount(0);
+      await gym.click();
+      await expect(drawer.getByRole('heading', { name: '健身房月卡', exact: true })).toBeVisible();
+      if (mobile) await expect.poll(async () => { const b = (await drawer.boundingBox())!; return Math.round(b.y + b.height); }).toBe(viewport.height);
+      else await expect.poll(async () => { const b = (await drawer.boundingBox())!; return Math.round(b.x + b.width); }).toBe(viewport.width - 12);
+      await p.mouse.click(20, mobile ? 40 : 450);
+      await expect(drawer).toHaveCount(0);
+      await expect(gym).toBeFocused();
+
+      // 抽屉内标记已支付：同一位置换成「撤销」、焦点在上面，期次与列表同步；撤销后回到「已支付」
+      await main.getByRole('link', { name: '健身房月卡', exact: true }).click();
+      const mark = drawer.getByRole('button', { name: /^标记 健身房月卡 .+ 这一期已支付$/ });
+      await mark.click();
+      const undo = drawer.getByRole('button', { name: /^撤销 健身房月卡 .+ 这一期的已支付$/ });
+      await expect(undo).toBeFocused();
+      await expect(drawer.getByText('已记账', { exact: true })).toBeVisible();
+      await expect(main.locator('button[aria-label^="标记 健身房月卡"]')).toHaveCount(0);
+      await undo.click();
+      await expect(mark).toBeVisible();
+      await expect(main.locator('button[aria-label^="标记 健身房月卡"]')).toHaveCount(1);
+      await drawer.getByRole('button', { name: '关闭' }).click();
+      await expect(drawer).toHaveCount(0);
+
+      if (i === 0) {
+        // 表单三种图标来源：预设、上传图片、图片链接，保存后在列表里渲染
+        const add = async (name: string, choose: (picker: Locator) => Promise<void>) => {
+          await p.getByRole('button', { name: '添加订阅' }).first().click();
+          const form = p.getByRole('dialog', { name: '添加订阅' });
+          await form.getByLabel('名称').fill(name);
+          await form.getByLabel('金额').fill('10');
+          // 首次扣费在 40 天后：不进「7 天内扣费」，第二轮的视角断言不受影响
+          await form.getByLabel('首次扣费日').fill(shift(40));
+          await choose(form.locator('[data-sub-icon-picker]'));
+          await form.getByRole('button', { name: '保存' }).click();
+          await expect(form).toHaveCount(0);
+        };
+        await add('预设图标会员', async (picker) => {
+          await picker.getByRole('radio', { name: 'Netflix' }).click();
+          await expect(picker.getByRole('radio', { name: 'Netflix' })).toBeChecked();
+        });
+        await add('上传图标会员', async (picker) => {
+          await picker.getByRole('radio', { name: '上传图片' }).click();
+          await picker.locator('[data-icon-file]').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: receiptPng(96, 96) });
+          await expect(picker.getByText('已上传的图片')).toBeVisible();
+        });
+        await add('链接图标会员', async (picker) => {
+          await picker.getByRole('radio', { name: '图片链接' }).click();
+          await picker.getByLabel('图片链接').fill(iconUrl);
+        });
+      }
+      // 列表里：预设是矢量图标，上传与链接是图片（上传走本站接口，链接是填写的地址）
+      await views.getByRole('radio', { name: '精炼列表' }).click();
+      const row = (name: string) => main.getByRole('listitem').filter({ has: p.locator(`[data-sub-link]:text-is("${name}")`) });
+      await expect(row('预设图标会员').locator('img')).toHaveCount(0);
+      await expect(row('预设图标会员').locator('span[aria-hidden] > svg').first()).toBeVisible();
+      await expect(row('上传图标会员').locator('img')).toHaveAttribute('src', /\/api\/subscription-icons\//);
+      await expect(row('链接图标会员').locator('img')).toHaveAttribute('src', iconUrl);
+      for (const name of ['上传图标会员', '链接图标会员']) {
+        await expect.poll(() => row(name).locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+      }
+      if (mobile) expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    } finally {
+      await ctx.close();
+    }
+  }
+});
 test('草稿箱：导入的支出与订阅自动记的那笔疑似重复，显示「用导入的这条替换」「两条都保留」「丢弃这条」；替换后草稿离开、那一期仍是已记账（桌面 1440 与手机 390）', async ({ page, browser }) => {
   await login(page);
   // 另开一个账号：草稿箱里只有这一条

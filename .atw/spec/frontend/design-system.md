@@ -175,6 +175,8 @@ Questions to answer:
     - 全年节奏条：单一系列 `--chart-expense`，柱宽 `min(28px, 70%)`、顶端 4px 圆角，选中月整列 `--fill` 圆角底且柱子不透明，其余 55%（年付高峰也是 55%，靠柱顶 `Sparkles` + 「年付」13px `--accent-text` 标出）；月份标签 13px。
     - 来源泳道：卡面头 `--source-face` 实底白字，名称 17px、月均 24px、其余 13px，数量胶囊 `--source-face-chip` 底；右下角一圈 `--source-face-arc` 弧形。桌面两列、手机单列。
 
+  - **工单 05 预览抽屉取值**（`src/pages/SubscriptionPreview.tsx`）：`.glass.glass-pop` 面板；桌面贴右浮起（宽 420px，上、下、右各留 12px，圆角 22px），手机贴底升起（最高 88dvh，顶部圆角 22px）；Animate UI 按 `data-side`（`right` / `bottom`）滑入，减少动效时只淡入。头部 56px 图标 + 19px 半粗名称（对话框标题字号）+ 14px 分类 · 周期 · 价格，下面一枚状态标签；摘要两列四项（标签与次行 14px `--text-2`、值 16px 半粗）；近期期次行最小高 48px。毛玻璃底比卡片略灰，**抽屉里的次要文字一律 14px**（13px 的 `--text-2` 在浅色玻璃上实测 4.31–4.50:1）。底部操作区固定不随内容滚：一行 sm 按钮（已支付 / 撤销、编辑、不续费或恢复扣费、退订，红色只给退订），下面一行通栏次按钮「查看完整详情」；手机上 sm 按钮用伪元素把点击区扩到 46px，「查看完整详情」高 44px。抽屉里再开编辑表单或退订确认时（Base UI 不给嵌套弹窗画遮罩），抽屉按 `data-nested-dialog-open` 自己压一层 `bg-black/25`（深色 `/50`）。
+
 ---
 
 ## Icons and Imagery

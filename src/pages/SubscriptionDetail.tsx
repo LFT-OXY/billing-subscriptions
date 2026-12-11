@@ -10,7 +10,7 @@ import { formatMoney, t } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
 import { EASE_IN_CSS, EASE_OUT_CSS, EASE_SPRING_CSS, onceInView, reduced } from '@/lib/motion';
 import { useLedgerAction, useSubscription } from '@/lib/queries';
-import type { PeriodView } from '@/lib/types';
+import type { PeriodView, Subscription } from '@/lib/types';
 
 // 取自 design-system.md「页面反馈动效 → 订阅期次」（毫秒）；ROW_ENTER_MS 按「依次入场」单个元素 400ms，PULSE_AFTER 取自原型 app.js
 const ROW_ENTER_MS = 400, ROW_STAGGER_MS = 90, PULSE_MS = 900, PULSE_AFTER = 280;
@@ -21,12 +21,7 @@ export function SubscriptionDetail() {
   const { id = '' } = useParams();
   const q = useSubscription(id);
   const [edit, setEdit] = useState(false);
-  const [confirmCancel, setConfirmCancel] = useState(false);
   const act = useLedgerAction((x: { url: string; body?: unknown }) => api.post<Result<{ version: number }>>(x.url, x.body ?? {}));
-  // 退订自己弹带「恢复扣费」的提示，不再弹服务器返回的那条
-  const cancelAct = useLedgerAction((x: { url: string; body?: unknown }) => api.post<Result<{ version: number }>>(x.url, x.body ?? {}), { silent: true });
-  const setStatus = (status: string, version: number, then?: (r: Result<{ version: number }>) => void) =>
-    (status === 'cancelled' ? cancelAct : act).mutate({ url: `/api/subscriptions/${id}/status`, body: { status, version } }, { onSuccess: (r) => then?.(r as Result<{ version: number }>) });
 
   const listRef = useRef<HTMLUListElement>(null);
   usePeriodsEnter(listRef, !!q.data);
@@ -59,8 +54,7 @@ export function SubscriptionDetail() {
         {x.status === 'no-renew' && x.endsOn && <p className="mt-4 rounded-inner bg-fill px-3 py-2 text-[14px] text-text-2">{d.endsOn(md(x.endsOn))}</p>}
         <div className="mt-5 flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => setEdit(true)}><Pencil aria-hidden />{d.edit}</Button>
-          {x.status === 'active' ? <Button variant="secondary" onClick={() => setStatus('no-renew', x.version)}><Pause aria-hidden />{d.noRenew}</Button> : <Button variant="secondary" onClick={() => setStatus('active', x.version)}><Play aria-hidden />{d.resume}</Button>}
-          {x.status !== 'cancelled' && <Button variant="destructive" onClick={() => setConfirmCancel(true)}><Ban aria-hidden />{d.cancel}</Button>}
+          <SubStatusActions x={x} />
         </div>
         <Attachments items={x.attachments} className="mt-5 border-t border-sep pt-5" />
       </Card>
@@ -107,9 +101,25 @@ export function SubscriptionDetail() {
         </Card>
       </div>
       <SubscriptionFormDialog open={edit} onOpenChange={setEdit} edit={x} />
+    </div>
+  );
+}
+
+/** 切换状态：扣费中可设为不续费，其余可恢复扣费；没退订的可退订（危险操作，二次确认，成功后提示里可一键恢复）。详情页与预览抽屉共用 */
+export function SubStatusActions({ x, size }: { x: Pick<Subscription, 'id' | 'name' | 'status' | 'version'>; size?: 'sm' }) {
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const act = useLedgerAction((v: { status: string; version: number }) => api.post<Result<{ version: number }>>(`/api/subscriptions/${x.id}/status`, v));
+  // 退订自己弹带「恢复扣费」的提示，不再弹服务器返回的那条
+  const cancelAct = useLedgerAction((v: { status: string; version: number }) => api.post<Result<{ version: number }>>(`/api/subscriptions/${x.id}/status`, v), { silent: true });
+  const setStatus = (status: string, version: number, then?: (r: Result<{ version: number }>) => void) =>
+    (status === 'cancelled' ? cancelAct : act).mutate({ status, version }, { onSuccess: (r) => then?.(r as Result<{ version: number }>) });
+  return (
+    <>
+      {x.status === 'active' ? <Button size={size} variant="secondary" onClick={() => setStatus('no-renew', x.version)}><Pause aria-hidden />{d.noRenew}</Button> : <Button size={size} variant="secondary" onClick={() => setStatus('active', x.version)}><Play aria-hidden />{d.resume}</Button>}
+      {x.status !== 'cancelled' && <Button size={size} variant="destructive" onClick={() => setConfirmCancel(true)}><Ban aria-hidden />{d.cancel}</Button>}
       <ConfirmDialog open={confirmCancel} onOpenChange={setConfirmCancel} title={d.cancelTitle} body={d.cancelBody} confirmLabel={d.cancel}
         onConfirm={() => setStatus('cancelled', x.version, (r) => { setConfirmCancel(false); toast(`${x.name}：${t.result.statusSet.cancelled}`, 'success', { label: d.resume, run: () => setStatus('active', r.data!.version) }); })} />
-    </div>
+    </>
   );
 }
 

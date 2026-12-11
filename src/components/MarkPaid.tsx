@@ -6,7 +6,7 @@ import { md } from '@/components/common';
 import { api, type Result } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { useLedgerAction } from '@/lib/queries';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import type { PeriodView } from '@/lib/types';
 
 /** 总览钱包卡上的行内「已支付」：浮在整张卡的按钮之上（relative z-10），点了只记账、不进详情页 */
@@ -24,9 +24,10 @@ type Period = Pick<PeriodView, 'id' | 'name' | 'due' | 'canMarkPaid'>;
  * 订阅列表行的「已支付 / 撤销」：同一个按钮位置。标记成功后换成「撤销」这一期，撤销成功后回到当前可标记的期；
  * 浮在整行链接之上，点了不进详情页。没有可标记的期时 placeholder 占位让各列对齐。
  * 请求成功后先等列表数据刷新到位（整行可能按新的扣费日换位置，DOM 移动会丢焦点），再切换按钮并把焦点放回按钮上。
- * 撤销后这一期可能变成已跳过（开了自动记账、已过扣费日），所以撤销后不等它回来，直接按刷新后的数据显示
+ * 撤销后这一期可能变成已跳过（开了自动记账、已过扣费日），所以撤销后不等它回来，直接按刷新后的数据显示。
+ * refresh 是 v 所来自的查询：要等它刷新完再切换，否则它先回来时下一期已换走、按钮会被卸载一瞬，焦点被弹窗收走（预览抽屉传订阅详情的键）
  */
-export function MarkPaidToggle({ v, className, placeholder }: { v: Period | null; className?: string; placeholder?: string }) {
+export function MarkPaidToggle({ v, className, placeholder, refresh = ['ledger', 'subs'] }: { v: Period | null; className?: string; placeholder?: string; refresh?: QueryKey }) {
   const qc = useQueryClient();
   const [paid, setPaid] = useState<Period | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -44,7 +45,7 @@ export function MarkPaidToggle({ v, className, placeholder }: { v: Period | null
   const run = () => !act.isPending && act.mutate({ id: target.id, undo }, {
     onSuccess: async (r) => {
       if (r && r.ok === false) return;
-      await qc.invalidateQueries({ queryKey: ['ledger', 'subs'] });
+      await qc.invalidateQueries({ queryKey: refresh });
       refocus.current = true;
       setPaid(undo ? null : target);
     },

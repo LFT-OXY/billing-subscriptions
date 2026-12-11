@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Category, Subscription } from '@/lib/types';
-import { annualPeaks, bentoSubscriptions, calendarCells, clearSubFilters, cycleProgress, defaultSubView, filterSubscriptions, forecastMonth, forecastYear, groupSubscriptions, hasSubFilters, moreFilterCount, readSubView, removeSubFilter, sortSubscriptions, subFilterTags, sourceLanes, subscriptionOverview, writeSubView } from '@/lib/subscription-view';
+import { annualPeaks, bentoSubscriptions, calendarCells, clearSubFilters, cycleProgress, recentPeriods, defaultSubView, filterSubscriptions, forecastMonth, forecastYear, groupSubscriptions, hasSubFilters, moreFilterCount, readSubView, removeSubFilter, sortSubscriptions, subFilterTags, sourceLanes, subscriptionOverview, writeSubView } from '@/lib/subscription-view';
 
 const today = '2026-12-28';
 const state = (x: Partial<ReturnType<typeof defaultSubView>> = {}) => ({ ...defaultSubView('2026-12'), ...x });
@@ -124,6 +124,37 @@ describe('URL 状态', () => {
     expect(writeSubView(state(), '2026-12').toString()).toBe('');
     expect(readSubView(new URLSearchParams('smart=oops&sort=bad&view=bogus&group=bad&month=2026-13&cycle=bad&cycle=month&categoryId=&currency=USD'), '2026-12')).toEqual(state({ cycles: ['month'], currencies: ['USD'] }));
     expect(readSubView(new URLSearchParams('view=bento'), '2026-12').view).toBe('bento');
+  });
+});
+
+describe('预览抽屉的选中订阅', () => {
+  it('选中的订阅写进网址 sub 并能读回，未选中时不写', () => {
+    expect(writeSubView(state({ selected: 'sub-1' }), '2026-12').toString()).toBe('sub=sub-1');
+    expect(readSubView(new URLSearchParams('sub=sub-1&view=bento'), '2026-12')).toEqual(state({ selected: 'sub-1', view: 'bento' }));
+    expect(readSubView(new URLSearchParams(''), '2026-12').selected).toBe('');
+  });
+  it('网址里不像订阅 id 的 sub（路径、查询串、空白）按未选中处理', () => {
+    for (const bad of ['../accounts', 'a/b', 'x?cancelled=1', 'a b', '%2e%2e']) expect(readSubView(new URLSearchParams({ sub: bad }), '2026-12').selected).toBe('');
+    expect(readSubView(new URLSearchParams({ sub: '3f2b8c1e-9a4d-4c2e-8f1a-0b6d5e7c9a12' }), '2026-12').selected).toBe('3f2b8c1e-9a4d-4c2e-8f1a-0b6d5e7c9a12');
+  });
+  it('选中订阅不算筛选：没有标签、不点亮筛选，「全部清除」后仍保留', () => {
+    const open = state({ selected: 'sub-1', search: '云' });
+    expect(hasSubFilters(state({ selected: 'sub-1' }))).toBe(false);
+    expect(subFilterTags(state({ selected: 'sub-1' }))).toEqual([]);
+    expect(clearSubFilters(open)).toEqual(state({ selected: 'sub-1' }));
+  });
+});
+
+describe('预览抽屉的近期期次', () => {
+  // 接口按扣费日从新到旧给出全部期（含提前生成的将来期）
+  const periods = ['2027-03-09', '2027-02-09', '2027-01-09', '2026-12-28', '2026-12-09', '2026-11-09', '2026-10-09', '2026-09-09', '2026-08-09'].map(d => due(d));
+  it('最近的一期将来扣费在最前，其后是最近几期已到扣费日的，共 5 期，从新到旧', () => {
+    expect(recentPeriods(periods, today).map(p => p.due)).toEqual(['2027-01-09', '2026-12-28', '2026-12-09', '2026-11-09', '2026-10-09']);
+  });
+  it('今天扣费的算已到期；没有将来的期时全是已过的；没有已过的期时只有最近一期将来的', () => {
+    expect(recentPeriods(periods.slice(3), '2026-12-28').map(p => p.due)).toEqual(['2026-12-28', '2026-12-09', '2026-11-09', '2026-10-09', '2026-09-09']);
+    expect(recentPeriods(periods.slice(0, 3), today).map(p => p.due)).toEqual(['2027-01-09']);
+    expect(recentPeriods([], today)).toEqual([]);
   });
 });
 
