@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { GLASS_TINTS } from '../../shared/settings.ts';
+import { SUBSCRIPTION_ICON_TYPES } from '../../shared/subscription-icons.ts';
 
 // 约定：金额为整数最小单位；日期 'YYYY-MM-DD'；时间戳 ISO 字符串；JSON 列存文本。
 // 每张账本数据表都带 ledger_id（目前每个用户一个账本，以后可扩展共享账本而不迁移）。
@@ -308,6 +309,19 @@ export const attachments = sqliteTable('attachments', {
   index('attachments_sub').on(t.subscriptionId),
   uniqueIndex('attachments_ledger_idem').on(t.ledgerId, t.idempotencyKey),
 ]);
+
+/**
+ * 订阅上传的图标图片：内容以 BLOB 存库，按账本隔离；订阅的 icon 列以 `upload:<id>` 指向它。
+ * 新建订阅时先上传再保存，所以不挂订阅外键；账本删除时级联删除。
+ */
+export const subscriptionIcons = sqliteTable('subscription_icons', {
+  id: id(),
+  ledgerId: ledgerId(),
+  mimeType: text('mime_type', { enum: SUBSCRIPTION_ICON_TYPES }).notNull(),
+  size: integer('size').notNull(),
+  content: blob('content', { mode: 'buffer' }).notNull(),
+  createdAt: createdAt(),
+});
 
 export const subscriptionPeriods = sqliteTable('subscription_periods', {
   id: id(),

@@ -6,12 +6,13 @@ import { alias, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { addDays, dayOfMonth, diffDays, isIsoDate, isValidTimeZone, monthEnd, monthOf } from '../../shared/dates.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
 import { SUB_DEFAULTS } from '../../shared/subscription.ts';
+import { parseSubscriptionIcon, SUBSCRIPTION_ICON_MAX_BYTES, SUBSCRIPTION_ICON_TYPES, type SubscriptionIconType } from '../../shared/subscription-icons.ts';
 import { isGlassTint, type GlassTint } from '../../shared/settings.ts';
 import { CURRENCIES, CURRENCY_CODES, convertFromBase, convertToBase, formatMoney, isCurrency, toMajor, type Currency } from '../../shared/money.ts';
 import type { DB } from '../db/index.ts';
 import {
   accounts, aiCatalogOps, attachments, categories, categoryRules, drafts, fxOverrides, fxRates, importBatches, ledgers, merchantAliases, merchantMerges, merchants, payMethodMaps,
-  reminders, subscriptionPeriods, subscriptions, transactions, userSettings, isTheme, type AttachmentType, type MergeSnapshot, type Theme,
+  reminders, subscriptionIcons, subscriptionPeriods, subscriptions, transactions, userSettings, isTheme, type AttachmentType, type MergeSnapshot, type Theme,
 } from '../db/schema.ts';
 import { classifyRow } from '../domain/classify.ts';
 import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cycle.ts';
@@ -1631,6 +1632,7 @@ export class LedgerService {
   }
   submitSubscriptionDraft(source: 'ai' | 'manual', sub: SubscriptionInput, idempotencyKey?: string): Result<{ id: string }> {
     this.assertCategoryExists(sub.categoryId);
+    if (sub.icon !== undefined) this.assertIcon(sub.icon);
     const row = this.db.insert(drafts).values({ id: randomUUID(), ledgerId: this.ledgerId, kind: 'subscription', source, batchId: null, status: 'pending', flags: {}, payload: sub as unknown as Record<string, unknown>, idempotencyKey: idempotencyKey ?? null }).returning().get();
     return { ok: true, message: t.result.done, data: { id: row.id } };
   }
@@ -1889,6 +1891,22 @@ export class LedgerService {
   getAttachment(id: string) {
     return this.db.select().from(attachments).where(and(eq(attachments.id, id), eq(attachments.ledgerId, this.ledgerId))).get();
   }
+  /** 上传订阅图标：类型按文件内容判断（只收 PNG、JPEG、WebP），单张不超过 512 KB；返回写进订阅 icon 的 `upload:<id>` */
+  uploadSubscriptionIcon(content: Uint8Array): Result<{ icon: string }> {
+    if (content.length > SUBSCRIPTION_ICON_MAX_BYTES) throw new RuleError(t.rule.iconTooLarge, 'file', 413);
+    const mimeType = sniffAttachmentType(content);
+    if (!mimeType || !(SUBSCRIPTION_ICON_TYPES as readonly string[]).includes(mimeType)) rule(t.rule.iconType, 'file');
+    const row = this.db.insert(subscriptionIcons).values({ id: randomUUID(), ledgerId: this.ledgerId, mimeType: mimeType as SubscriptionIconType, size: content.length, content: Buffer.from(content) }).returning({ id: subscriptionIcons.id }).get();
+    return { ok: true, message: t.result.done, data: { icon: `upload:${row.id}` } };
+  }
+  getSubscriptionIcon(id: string) {
+    return this.db.select().from(subscriptionIcons).where(and(eq(subscriptionIcons.id, id), eq(subscriptionIcons.ledgerId, this.ledgerId))).get();
+  }
+  /** 订阅 icon 值：编码合法，上传的图片还要属于本账本 */
+  private assertIcon(icon: unknown) {
+    const v = typeof icon === 'string' ? parseSubscriptionIcon(icon) : null;
+    if (!v || (v.kind === 'upload' && !this.getSubscriptionIcon(v.id))) rule(t.rule.iconInvalid, 'icon');
+  }
 
   /** AI 提议修改交易或订阅：只进草稿箱，遵守幂等键、来源说明、令牌名称快照与批次；确认走 P1 的提议确认 */
   proposeAiModify(meta: AiSubmitMeta, x: AiProposal): Result<AiSubmitResult> {
@@ -2044,6 +2062,8 @@ export class LedgerService {
   }
   private validateSub(x: Partial<SubscriptionInput>, partial: boolean, current?: SubRow) {
     if (x.categoryId !== undefined && x.categoryId !== current?.categoryId) this.assertCategoryFor(x.categoryId, 'subscription');
+    // 与分类相同：编辑时图标没变不校验（不让历史数据卡住只改别的字段的保存）
+    if (x.icon !== undefined && x.icon !== current?.icon) this.assertIcon(x.icon);
     const need = (k: keyof SubscriptionInput) => !partial || x[k] !== undefined;
     if (need('name') && !x.name?.trim()) rule(t.rule.nameRequired, 'name');
     if (need('amount') && !(Number.isInteger(x.amount) && x.amount! > 0)) rule(t.rule.amountPositive, 'amount');
@@ -2405,7 +2425,7 @@ export class LedgerService {
 
   // ───────────────────────── 导出与恢复 ─────────────────────────
   private static readonly EXPORT_TABLES = {
-    accounts, categories, merchants, merchantAliases, categoryRules, payMethodMaps, importBatches, transactions, drafts, subscriptions, subscriptionPeriods, fxOverrides,
+    accounts, categories, merchants, merchantAliases, categoryRules, payMethodMaps, importBatches, transactions, drafts, subscriptionIcons, subscriptions, subscriptionPeriods, fxOverrides,
     // 附件放最后：恢复时按这个顺序写入，它引用的草稿、交易、订阅已经在库里
     attachments,
   } as const;
@@ -2413,7 +2433,7 @@ export class LedgerService {
     const data: Record<string, Record<string, unknown>[]> = {};
     for (const [name, table] of Object.entries(LedgerService.EXPORT_TABLES)) {
       data[name] = (this.db.select().from(table).where(eq(table.ledgerId, this.ledgerId)).orderBy(sql`rowid`).all() as Record<string, unknown>[])
-        .map(({ ledgerId: _l, ...rest }) => (name === 'attachments' ? { ...rest, content: (rest.content as Buffer).toString('base64') } : rest));
+        .map(({ ledgerId: _l, ...rest }) => (name === 'attachments' || name === 'subscriptionIcons' ? { ...rest, content: (rest.content as Buffer).toString('base64') } : rest));
     }
     const settings = this.db.select().from(userSettings).where(eq(userSettings.userId, this.scope.userId)).get();
     const { userId: _u, ...s } = settings ?? { userId: '' };
@@ -2441,11 +2461,21 @@ export class LedgerService {
         if (typeof v !== 'string') return rule(t.rule.restoreInvalid);
         return map.get(v) ?? (required ? rule(t.rule.restoreInvalid) : null);
       };
+      // 订阅 icon 里的 `upload:<id>` 指向文件里的图标；对不上（旧备份没带图标）就恢复为自动匹配
+      // 编码不合法的值（不安全协议等）同样恢复为自动匹配，不让恢复成为绕过 icon 校验的入口
+      const rewriteIcon = (v: unknown): unknown => {
+        if (typeof v !== 'string') return v;
+        const parsed = parseSubscriptionIcon(v);
+        if (!parsed) return '';
+        if (parsed.kind !== 'upload') return v;
+        const id = map.get(parsed.id);
+        return id ? `upload:${id}` : '';
+      };
       const rewriteJson = (v: unknown): unknown => {
         if (Array.isArray(v)) return v.map(rewriteJson);
         if (!v || typeof v !== 'object') return v;
         // raw 是账单原始行，原样保留
-        return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'raw' ? x : isRefKey(k) ? ref(x, false) : rewriteJson(x)]));
+        return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'raw' ? x : k === 'icon' ? rewriteIcon(x) : isRefKey(k) ? ref(x, false) : rewriteJson(x)]));
       };
       for (const [name, table] of Object.entries(LedgerService.EXPORT_TABLES)) {
         if (d.data[name] !== undefined && !Array.isArray(d.data[name])) rule(t.rule.restoreInvalid);
@@ -2459,12 +2489,19 @@ export class LedgerService {
             const v = r[k];
             if (!restoreValueOk(k, col, v)) rule(t.rule.restoreInvalid);
             if (v === undefined) continue;
-            row[k] = col.dataType === 'json' && (k === 'flags' || k === 'payload') ? rewriteJson(v) : isRefKey(k) ? ref(v, col.notNull) : col.columnType === 'SQLiteBlobBuffer' ? Buffer.from(v as string, 'base64') : v;
+            row[k] = col.dataType === 'json' && (k === 'flags' || k === 'payload') ? rewriteJson(v) : isRefKey(k) ? ref(v, col.notNull) : col.columnType === 'SQLiteBlobBuffer' ? Buffer.from(v as string, 'base64')
+              : name === 'subscriptions' && k === 'icon' ? rewriteIcon(v) : v;
           }
           if (name === 'attachments') {
             // 内容要真是声明的类型，且挂在文件里的某条草稿、交易或订阅上；大小按实际内容算
             const content = row.content as Buffer;
             if (sniffAttachmentType(content) !== row.mimeType || !(row.draftId || row.transactionId || row.subscriptionId)) rule(t.rule.restoreInvalid);
+            row.size = content.length;
+          }
+          if (name === 'subscriptionIcons') {
+            // 与上传同样的限制：内容真是声明的图片类型、不超过上限；大小按实际内容算
+            const content = row.content as Buffer;
+            if (sniffAttachmentType(content) !== row.mimeType || content.length > SUBSCRIPTION_ICON_MAX_BYTES) rule(t.rule.restoreInvalid);
             row.size = content.length;
           }
           if (name === 'importBatches') row.filePath = null;

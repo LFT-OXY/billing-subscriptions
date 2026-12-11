@@ -190,6 +190,10 @@ export const zhCN = {
     attachmentBadBase64: 'dataBase64 要是文件内容的 base64 编码',
     attachmentFileName: (n: number) => `fileName 必填，最多 ${n} 个字符`,
     attachmentNotFound: '附件不存在',
+    iconType: '图标只支持 PNG、JPEG、WebP 图片（按文件内容判断，不看扩展名）',
+    iconTooLarge: '图标图片太大：最多 512 KB',
+    iconInvalid: '图标无效：请选预设图标、上传本账本的图片，或填写 https:// 图片链接（最长 512 个字符）',
+    iconNotFound: '图标不存在',
   },
 
   result: {

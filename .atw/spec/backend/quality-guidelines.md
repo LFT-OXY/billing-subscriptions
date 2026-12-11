@@ -68,6 +68,10 @@
 | 不写空 catch | script | `floor_guard.py`（评审时） | 评审发现（P1） | — |
 | 日志不记录密码、令牌与账本内容 | Docs only | `logging-guidelines.md` | PRD「接口与安全」 | — |
 | 订阅「到期自动记一笔」「提前几天提醒」没填时的默认值只在 `shared/subscription.ts` 的 `SUB_DEFAULTS` 定义，服务端新建订阅、草稿箱显示、订阅表单初始值都从它取（数据库表结构的 `.default` 是存量兜底，另存） | architecture（唯一来源模块） | `shared/subscription.ts`；引用 `server/services/ledger.ts:2006`、`src/pages/Drafts.tsx:267`、`src/pages/SubscriptionForm.tsx:43` | 12-07-flow-and-subscriptions 工单 12 | — |
+| 订阅 `icon` 编码只有一处解析：`parseSubscriptionIcon`（空 / 预设键 / `upload:<id>` / `url:https://…`，整值 ≤ 512 字符，其余为 null），前端渲染（`resolveSubscriptionIcon`）、表单提示与服务端校验都调它，不另写正则；上传类型与上限也只在 `SUBSCRIPTION_ICON_TYPES` / `SUBSCRIPTION_ICON_MAX_BYTES` | architecture（唯一来源模块）+ test | `shared/subscription-icons.ts:36`、`:39`、`:47`；`tests/subscription-icon.test.ts:143`–`:183` | 12-11-sub-filter-views-icons 工单 02 | — |
+| 写订阅 `icon` 的入口都经 `assertIcon`（编码合法，`upload:<id>` 须属本账本，否则 422 `field=icon`）：新建 / 修改走 `validateSub`（编辑时值没变不校验，同分类）、`submitSubscriptionDraft` 入口；MCP 没有 `icon` 参数（未知参数拒收），提议修改只收 `SUB_PICK_KEYS`（不含 `icon`）；恢复时不合法的值改为 `''`、`upload:<旧 id>` 改写为新 id 或 `''` | test | `server/services/ledger.ts:1906`（`assertIcon`）、`:2066`、`:1635`、`:2466`（`rewriteIcon`）；`tests/subscription-icon.test.ts:153`、`:166`、`:195`、`:231`、`tests/mcp.test.ts:708` | 12-11-sub-filter-views-icons 工单 02 及其审查 | — |
+| 订阅图标上传 / 读取：`POST /api/subscription-icons`（multipart `file`）按文件内容只收 PNG / JPEG / WebP（SVG、PDF、伪装扩展名 422 `field=file`），> 512 KB 413；`GET /api/subscription-icons/:id` 只读本账本（否则 404），带 `nosniff` 与 `Cache-Control: private, max-age=604800, immutable`（全局中间件只在路由没设缓存头时写 `no-store`） | test | `server/http/app.ts:86`、`:104`、`:459`、`:464`；`tests/subscription-icon.test.ts:90`–`:141` | 12-11-sub-filter-views-icons 工单 02 | — |
+| 上传的图标不挂订阅外键、没有数量上限，换图或改回预设后旧图留在库里（孤儿）；导出全部带上，大量图标可能让导出文件超过恢复上限（`restoreMax` 只按附件推算） | 未实现 | `server/db/schema.ts`（`subscriptionIcons`）、`server/http/app.ts`（`restoreMax`） | 12-11-sub-filter-views-icons 工单 02 审查（已知缺口，待后续任务） | — |
 
 ## 新增拒绝条件
 

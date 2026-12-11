@@ -38,6 +38,10 @@
 
 接口返回 `{ error: { message, field } }` 时，页面把 `field` 映射到对应 `Field` 的 `error`；没有 field 的错误走轻提示。行内编辑（如分类与商户页的改名、加别名）同样适用：拒绝原因显示在输入框下方并标无效，不能只弹轻提示（工单 06 审查）。错误已显示在字段旁时不再弹轻提示：调用 `useLedgerAction` 时传 `fieldErrors`（`src/lib/queries.ts:50`）——`true` 屏蔽所有带 field 的轻提示，只用在表单把每个可能的字段都映射了的地方（改名、加别名、拆分、新建规则）；表单只映射了部分字段时传字段名列表（如交易编辑、记一笔、订阅表单、草稿行的「确认入账」与「用导入的这条替换」都传 `['categoryId']` 并把分类错误显示在分类下拉下方），没映射的字段错误照常弹，不能整体打开把它们吞掉（工单 12）。字段有服务端报错时，弹窗主按钮禁用，用户改了该字段后清掉报错、按钮恢复（工单 12，`e2e/flows.spec.ts:961`）。两列表单网格加 `items-start`，一侧报错只让自己那格变高，不把另一侧输入框推下。下拉的选中值不在选项里（分类已删除或迁移、收支类型对不上）时，`categoryItems(cats, { selected })` 给出禁用占位「请选择分类」，`Select` 收起时不显示旧名字（`src/components/common.tsx:145`）。输入框报错态边框用 `--warn`（`src/components/ui/input.tsx`，CLI 生成文件，`shadcn add --overwrite` 后要重新套）。字段名与接口一致（`amount`、`toAccountId`、`toAmount`、`cycleEvery`…）。
 
+## Convention: 订阅图标选择器
+
+订阅表单的「图标」区块用 `SubscriptionIconPicker` + `useSubIconState(edit?.icon)`（`src/components/SubscriptionIconPicker.tsx:23`）。三种来源（预设 / 上传 / 链接）各存自己的输入，**当前来源决定预览与要保存的 `icon`**；链接不合法时 `icon` 退回 `''` 并给出 `urlError`，提交前拦下。旧键 `home` / `insurance` 不进网格，选中时高亮对应的 `semantic:*`；库里无法解析的旧值原样留在预设状态里，不动图标只改别的字段时照原值提交。上传走 `useLedgerAction(…, { silent: true, fieldErrors: ['file'] })`，超限在本机先挡，类型只由服务端按内容判断；报错放在上传面板内（`--warn` 橙色），成功只经 `role="status"` 读屏播报。手机上网格每项与模式按钮点击区 ≥ 44×44（`Segmented` 传 `max-md:[&>button]:min-h-11`），由 `.atw/tasks/12-11-sub-filter-views-icons/capture-02.mjs` 测量；正式 e2e 由工单 05 补。
+
 ## Convention: 动效
 
 - 时长 160 / 240 / 320ms，曲线 `--ease-out`；只改 transform / opacity；不阻塞点击。

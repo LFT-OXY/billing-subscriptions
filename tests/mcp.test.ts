@@ -705,6 +705,16 @@ describe('AI 提交草稿', () => {
     expect((await callTool(bobToken, 'submit_transaction_drafts', { ...args, items: [item(bobAcc.id)] })).draftIds).toHaveLength(1);
   });
 
+  it('订阅图标不能经 MCP 写入：提交订阅草稿带 icon 被拒，提议修改订阅只改 icon 视为没有要改的内容（工单 12-11 #02）', async () => {
+    const { a, card, token } = await setup();
+    const sub = { idempotencyKey: 'icon-key-001', sourceNote: '邮件', name: 'Netflix', amount: 68, accountId: card.id, cycleUnit: 'month', startDate: '2026-12-10' };
+    expect(await callToolError(token, 'submit_subscription_draft', { ...sub, icon: 'javascript:alert(1)' })).toContain('icon');
+    expect(await pending(a)).toEqual([]);
+    const subId = (await a.post('/api/subscriptions', { name: 'Netflix', amount: 6800, currency: 'CNY', accountId: card.id, cycle: { unit: 'month', every: 1 }, startDate: '2026-12-10', icon: 'netflix' })).data.data.id;
+    expect(await callToolError(token, 'propose_modify', { idempotencyKey: 'icon-key-002', sourceNote: '邮件', targetType: 'subscription', targetId: subId, changes: { icon: 'url:http://example.com/a.png' } })).toContain('changes');
+    expect((await a.get(`/api/subscriptions/${subId}`)).data.icon).toBe('netflix');
+  });
+
   it('来源说明必填且不超过 200 字符', async () => {
     const { a, card, token } = await setup();
     const base = { idempotencyKey: KEY, items: [item(card.id)] };

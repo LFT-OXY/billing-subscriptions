@@ -31,6 +31,48 @@
 
 > **注意**：`ai_catalog_ops`（AI 经 MCP 直接改分类与商户的幂等记录，工单 12-07 #09）把第一次返回的对象（含分类、商户 id）存成 JSON，不随之后在网页上删除分类或商户同步改写：同键重试可能返回已删的 id，已知并接受——AI 拿这个 id 再调用会收到「分类不存在」「商户不存在」。该表不进导出，`restoreAll` 时清空（`tests/mcp.test.ts:1687`）。
 
+## Scenario: 订阅自定义图标（上传、读取、icon 字段）
+
+### 1. Scope / Trigger
+- 新表 `subscription_icons`（迁移 `0016_subscription_icons.sql`）、两条新接口、订阅 `icon` 字段新增校验、导出 / 恢复多一张表。12-11-sub-filter-views-icons 工单 02。
+
+### 2. Signatures
+- DB：`subscription_icons(id, ledger_id → ledgers ON DELETE CASCADE, mime_type ∈ SUBSCRIPTION_ICON_TYPES, size, content BLOB, created_at)`；新建订阅时先上传再保存，所以**不挂订阅外键**。
+- `LedgerService.uploadSubscriptionIcon(content: Uint8Array): Result<{ icon: 'upload:<id>' }>`、`getSubscriptionIcon(id)`（带账本条件）、`private assertIcon(icon)`。
+- HTTP：`POST /api/subscription-icons`（multipart `file`；不走 64 KB JSON 上限，路由自己 `bodyLimit` 512 KB + 16 KB）、`GET /api/subscription-icons/:id`。
+
+### 3. Contracts
+- 订阅 `icon` 取值：`''`（自动匹配）｜预设键（`SUBSCRIPTION_ICON_KEYS`）｜`upload:<本账本图标 id>`｜`url:https://…`（整值 ≤ 512 字符、无账号密码）。解析只用 `parseSubscriptionIcon`（`shared/subscription-icons.ts:47`）。
+- 上传成功：`{ ok: true, message, data: { icon: 'upload:<id>' } }`；读取：原始字节，`Content-Type` 为存的类型，`Cache-Control: private, max-age=604800, immutable`。
+- 导出：`data.subscriptionIcons[]`，`content` 为 base64；恢复：id 重新生成，`subscriptions.icon` 与草稿负载里的 `icon` 经 `rewriteIcon` 改写（`upload:` 映射到新 id，对不上或编码不合法 → `''`）。
+
+### 4. Validation & Error Matrix
+| 条件 | 结果 |
+|---|---|
+| 上传 > 512 KB | 413 `{ message: 图标图片太大：最多 512 KB, field: file }` |
+| 内容不是 PNG / JPEG / WebP（SVG、PDF、可执行文件，不论扩展名与声明类型）、没选文件 | 422 `field=file` |
+| 读别的账本或不存在的图标 | 404 |
+| 订阅 `icon` 为 `javascript:` / `data:` / `http:` / 未知键 / 别的账本或不存在的 `upload:` / 超长 | 422 `field=icon` |
+| 恢复文件里图标内容与 `mime_type` 不符或超限 | 整份拒绝（`restoreInvalid`） |
+
+### 5. Good / Base / Bad Cases
+- Good：表单先 `POST /api/subscription-icons` 拿到 `upload:<id>`，再随订阅保存。
+- Base：编辑只改金额，`icon` 原值（哪怕是历史上的非法值）照原样提交，服务端视为没变不校验。
+- Bad：在别处另写 `icon.startsWith('url:')` 判断，或直接把用户给的 URL 存成 `icon`。
+
+### 6. Tests Required
+- `tests/subscription-icon.test.ts`：三种格式上传读回（类型、`nosniff`、私有缓存头、字节一致）；512 KB 边界与 413；SVG / PDF / 伪装 png 422；未登录 401、跨账本 404；`icon` 放行与拒绝各分支（新建、修改）；草稿入口；导出恢复往返与恢复校验。
+- `tests/mcp.test.ts:708`：MCP 不能写 `icon`。
+
+### 7. Wrong vs Correct
+```ts
+// Wrong：只认前缀，http、带账号密码、超长、别的账本的上传都放过去了
+if (icon.startsWith('url:') || icon.startsWith('upload:')) return;
+// Correct：统一解析，上传再查本账本
+const v = parseSubscriptionIcon(icon);
+if (!v || (v.kind === 'upload' && !this.getSubscriptionIcon(v.id))) rule(t.rule.iconInvalid, 'icon');
+```
+
 ## Common Mistake: 在 `inArray` 批量查询时漏掉账本条件
 
 **症状**：按 id 批量取关联记录（退款原支出、提议目标）时能读到别的账本的行。

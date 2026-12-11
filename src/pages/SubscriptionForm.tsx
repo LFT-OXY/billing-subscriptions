@@ -12,6 +12,7 @@ import { CURRENCIES, CURRENCY_CODES, t, toMajor, toMinor, type Currency } from '
 import { useAccounts, useCategories, useLedgerAction, useMe } from '@/lib/queries';
 import type { Subscription } from '@/lib/types';
 import { SUB_DEFAULTS } from '@shared/subscription.ts';
+import { SubscriptionIconPicker, useSubIconState } from '@/components/SubscriptionIconPicker';
 
 const f = t.ui.subForm;
 type Unit = 'day' | 'week' | 'month' | 'year';
@@ -43,16 +44,20 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
   const [autoPost, setAutoPost] = useState<boolean>(edit?.autoPost ?? SUB_DEFAULTS.autoPost);
   const [remindDays, setRemindDays] = useState(String(edit?.remindDays ?? SUB_DEFAULTS.remindDays));
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const iconState = useSubIconState(edit?.icon);
+  const [iconUploading, setIconUploading] = useState(false);
   useEffect(() => {
     if (!accountId && accs[0]) setAccountId(accs[0].id);
   }, [accs, accountId]);
+  // 换了图标就清掉上次保存时服务端给的图标错误
+  useEffect(() => setErrors(({ icon: _, ...rest }) => rest), [iconState.icon]);
   const num = (s: string) => (s.trim() === '' ? NaN : Number(s));
   const body = () => ({
     name, amount: Number.isFinite(num(amount)) ? toMinor(num(amount), currency) : 0, currency, accountId, startDate, cycle: { unit, every: num(every) },
     categoryId: categoryId || null, trialEnd: trialEnd || null, trialAmount: trialEnd && trialAmount ? toMinor(num(trialAmount), currency) : 0,
-    autoPost, remindDays: num(remindDays),
+    autoPost, remindDays: num(remindDays), icon: iconState.icon,
   });
-  const save = useLedgerAction(() => (edit ? api.put<Result>(`/api/subscriptions/${edit.id}`, { changes: body(), version: edit.version }) : api.post<Result>('/api/subscriptions', body())), { fieldErrors: ['categoryId'], onDone: onDone });
+  const save = useLedgerAction(() => (edit ? api.put<Result>(`/api/subscriptions/${edit.id}`, { changes: body(), version: edit.version }) : api.post<Result>('/api/subscriptions', body())), { fieldErrors: ['categoryId', 'icon'], onDone: onDone });
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const local: Record<string, string> = {};
@@ -60,6 +65,7 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
     if (!(num(amount) > 0)) local.amount = t.rule.amountPositive;
     if (!(Number.isInteger(num(every)) && num(every) > 0)) local.cycleEvery = t.rule.cycleEveryPositive;
     if (!(Number.isInteger(num(remindDays)) && num(remindDays) >= 0 && num(remindDays) <= 90)) local.remindDays = t.rule.remindDaysInvalid(90);
+    if (iconState.mode === 'url' && iconState.urlError) local.icon = iconState.urlError;
     setErrors(local);
     if (Object.keys(local).length) return;
     save.mutate(undefined, { onError: (err) => err instanceof ApiError && err.field && setErrors({ [err.field]: err.message }) });
@@ -81,6 +87,11 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
       <Field label={f.name} required error={err('name')} htmlFor="sf-name">
         <Input id="sf-name" autoFocus placeholder={f.namePh} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => !name.trim() && setErrors((x) => ({ ...x, name: t.rule.nameRequired }))} aria-invalid={!!err('name')} />
       </Field>
+      <div className="grid gap-1.5" data-field="icon">
+        <span className="text-[14px] font-medium">{f.icon.label}</span>
+        <SubscriptionIconPicker state={iconState} name={name.trim() || f.icon.auto} categoryName={expenseCats.find((c) => c.id === categoryId)?.name}
+          error={iconState.mode === 'url' && iconState.urlError ? undefined : err('icon')} onUploading={setIconUploading} />
+      </div>
       <div className="grid grid-cols-[1fr_120px] items-start gap-3">
         <Field label={f.amount} required error={err('amount')} htmlFor="sf-amount">
           <Input id="sf-amount" inputMode="decimal" className="num" placeholder={CURRENCIES[currency].digits ? '0.00' : '0'} value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={!!err('amount')} />
@@ -133,7 +144,7 @@ function SubForm({ edit, onDone }: { edit?: Subscription; onDone: () => void }) 
       </div>
       <DialogFooter>
         <Button type="button" variant="secondary" onClick={onDone}>{t.ui.common.cancel}</Button>
-        <Button type="submit" disabled={save.isPending || !!err('categoryId')}>{save.isPending ? t.ui.common.saving : t.ui.common.save}</Button>
+        <Button type="submit" disabled={save.isPending || iconUploading || !!err('categoryId') || !!err('icon')}>{save.isPending ? t.ui.common.saving : t.ui.common.save}</Button>
       </DialogFooter>
     </form>
   );

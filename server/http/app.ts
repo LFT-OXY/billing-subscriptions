@@ -6,6 +6,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { eq } from 'drizzle-orm';
 import { todayIn } from '../../shared/dates.ts';
 import { zhCN as t } from '../../shared/i18n/zh-CN.ts';
+import { SUBSCRIPTION_ICON_MAX_BYTES } from '../../shared/subscription-icons.ts';
 import type { DB } from '../db/index.ts';
 import { users } from '../db/schema.ts';
 import { verifyPassword } from '../auth/password.ts';
@@ -81,7 +82,8 @@ export function createApp(deps: AppDeps) {
     c.header('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     if (isHttps(c)) c.header('Strict-Transport-Security', 'max-age=31536000');
     if (c.req.path.startsWith('/api/') || c.req.path === '/mcp') {
-      c.header('Cache-Control', 'no-store');
+      // 接口默认不缓存；订阅图标这类内容不变的资源由路由自己给缓存头
+      if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store');
       logger.info('http', { method: c.req.method, path: redactPath(c.req.path), status: c.res.status, ms: Date.now() - start });
     }
   });
@@ -97,9 +99,9 @@ export function createApp(deps: AppDeps) {
     await next();
   });
 
-  // JSON 接口在解析前限制请求体大小（未登录接口也一样）；导入与恢复走各自更大的上限
+  // JSON 接口在解析前限制请求体大小（未登录接口也一样）；导入、恢复与订阅图标上传走各自的上限
   const JSON_MAX_BYTES = 64 * 1024;
-  app.use('/api/*', except(['/api/imports', '/api/imports/preview', '/api/export/restore'],
+  app.use('/api/*', except(['/api/imports', '/api/imports/preview', '/api/export/restore', '/api/subscription-icons'],
     bodyLimit({ maxSize: JSON_MAX_BYTES, onError: (c) => c.json({ error: { message: msg.bodyTooLarge } }, 413) })));
 
   const body = async <T = Record<string, unknown>>(c: Context): Promise<T> => {
@@ -451,6 +453,20 @@ export function createApp(deps: AppDeps) {
     const s = String(b.status);
     if (!['active', 'no-renew', 'cancelled'].includes(s)) throw new RuleError(msg.badRequest, 'status');
     return c.json(L(c).setSubscriptionStatus(c.req.param('id'), s as 'active', b.version));
+  });
+  // 订阅图标：上传只收 PNG / JPEG / WebP（按内容判断），≤ 512 KB；读取只限本账本，内容按 id 不变，可私有缓存
+  const iconLimit = bodyLimit({ maxSize: SUBSCRIPTION_ICON_MAX_BYTES + 16 * 1024, onError: (c) => c.json({ error: { message: t.rule.iconTooLarge, field: 'file' } }, 413) });
+  authed.post('/subscription-icons', iconLimit, async (c) => {
+    const f = (await c.req.parseBody()).file;
+    if (!(f instanceof File)) throw new RuleError(t.rule.iconType, 'file');
+    return c.json(L(c).uploadSubscriptionIcon(new Uint8Array(await f.arrayBuffer())));
+  });
+  authed.get('/subscription-icons/:id', (c) => {
+    const icon = L(c).getSubscriptionIcon(c.req.param('id'));
+    if (!icon) return c.json({ error: { message: t.rule.iconNotFound } }, 404);
+    c.header('Content-Type', icon.mimeType);
+    c.header('Cache-Control', 'private, max-age=604800, immutable');
+    return c.body(new Uint8Array(icon.content));
   });
   authed.post('/periods/:id/skip', (c) => c.json(L(c).skipPeriod(c.req.param('id'))));
   authed.post('/periods/:id/unskip', (c) => c.json(L(c).unskipPeriod(c.req.param('id'))));

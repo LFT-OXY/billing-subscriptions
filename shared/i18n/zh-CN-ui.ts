@@ -59,6 +59,13 @@ export const ui = {
     titleAdd: '添加订阅', titleEdit: '编辑订阅', name: '名称', namePh: '例如：iCloud+ 200GB', amount: '金额', currency: '币种', every: '每', unit: '周期', account: '扣款来源', start: '首次扣费日',
     category: '分类', trialEnd: '试用结束日', trialAmount: '试用价格', trialHint: '试用期内按试用价算，结束日起按正价',
     autoPost: '到期自动记一笔', autoPostHint: '只提醒，付了以后点「已支付」记一笔', remind: '提前几天提醒', remindHint: '0 表示扣费当天提醒', noAccount: '先添加一个来源', selectAccount: '选择来源…', noCategory: '不选分类',
+    icon: {
+      label: '图标', modes: '图标来源', preset: '预设图标', upload: '上传图片', url: '图片链接',
+      auto: '自动匹配', autoHint: '按名称和分类自动挑选', brand: '品牌', semantic: '生活',
+      pick: '选择图片', replace: '换一张', uploading: '上传中…', uploadHint: 'PNG、JPEG、WebP，最多 512 KB', uploaded: '已上传的图片', noUpload: '还没有上传，先显示自动匹配的图标',
+      uploadDone: '图标图片已上传', urlPh: 'https://example.com/logo.png', urlHint: '图片打不开时显示自动匹配的图标', urlEmpty: '还没有填写链接，先显示自动匹配的图标',
+      httpsOnly: '只支持 https:// 开头的图片链接', urlInvalid: '链接格式不对，或超过 508 个字符',
+    },
   },
   drafts: {
     title: '草稿箱', lead: (n: number) => `${n} 条待确认 · 确认后才会入账`, confirmAll: (n: number) => `批量确认 ${n} 条没问题的`, importBill: '导入账单',

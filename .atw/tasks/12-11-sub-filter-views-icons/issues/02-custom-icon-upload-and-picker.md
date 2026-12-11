@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 **Status:** ready-for-agent
-**Impl:** ready
+**Impl:** done
 
 - [ ] 新增受会话保护的订阅图标上传接口：只接受 `image/png`、`image/jpeg`、`image/webp`，以文件魔数判定类型（伪造扩展名、SVG、可执行文件一律拒绝），单张 ≤ 512KB，超限返回 413；成功返回可写入订阅 `icon` 的 `upload:<id>` 标识。
 - [ ] 新增受会话保护的图标读取接口：只返回当前用户账本内的图标，其他账本/用户的 id 返回 404；响应带正确 `Content-Type`、`X-Content-Type-Options: nosniff` 与合理缓存头。

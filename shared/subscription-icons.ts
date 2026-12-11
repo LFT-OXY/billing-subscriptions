@@ -32,15 +32,39 @@ export function matchSubscriptionIcon(name: string, category = ''): string {
   const match = (text: string, group: SubscriptionIconPreset['group']) => SUBSCRIPTION_ICON_PRESETS.find(p => p.group === group && p.keywords.some(k => text.toLocaleLowerCase().includes(k)));
   return (match(name, 'brand') ?? match(name, 'semantic') ?? match(category, 'semantic'))?.key ?? 'semantic:badge';
 }
-export function resolveSubscriptionIcon(icon: string | undefined, name: string, category = ''): { key: string; image: string | null } {
-  const auto = matchSubscriptionIcon(name, category);
-  if (icon && SUBSCRIPTION_ICON_KEYS.includes(icon)) return { key: icon, image: null };
-  if (icon?.startsWith('upload:') && /^[a-zA-Z0-9_-]+$/.test(icon.slice(7))) return { key: auto, image: `/api/subscription-icons/${icon.slice(7)}` };
-  if (icon?.startsWith('url:https://') && icon.length <= 512) {
+/** 上传图标单张上限与订阅 icon 值的最大长度：前端提示与服务端校验共用 */
+export const SUBSCRIPTION_ICON_MAX_BYTES = 512 * 1024;
+export const SUBSCRIPTION_ICON_VALUE_MAX = 512;
+/** 上传图标只收这几种图片（服务端按文件内容判断，拒绝 SVG 等可执行内容）；数据库枚举、恢复校验与前端选择框共用 */
+export const SUBSCRIPTION_ICON_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+export type SubscriptionIconType = (typeof SUBSCRIPTION_ICON_TYPES)[number];
+export type SubscriptionIconValue =
+  | { kind: 'auto' } | { kind: 'preset'; key: string } | { kind: 'upload'; id: string } | { kind: 'url'; href: string };
+/**
+ * 按编码规则解析订阅 icon 值：空为自动匹配、预设键、`upload:<id>`、`url:https://...`；
+ * 其他一律不合法（null）。服务端据此校验（上传另查是否属于本账本），前端据此渲染与提示。
+ */
+export function parseSubscriptionIcon(icon: string | undefined | null): SubscriptionIconValue | null {
+  if (!icon) return { kind: 'auto' };
+  if (icon.length > SUBSCRIPTION_ICON_VALUE_MAX) return null;
+  if (SUBSCRIPTION_ICON_KEYS.includes(icon)) return { kind: 'preset', key: icon };
+  if (icon.startsWith('upload:')) return /^[A-Za-z0-9_-]+$/.test(icon.slice(7)) ? { kind: 'upload', id: icon.slice(7) } : null;
+  if (icon.startsWith('url:https://')) {
     try {
       const url = new URL(icon.slice(4));
-      if (url.protocol === 'https:' && url.hostname && !url.username && !url.password) return { key: auto, image: url.href };
-    } catch { return { key: auto, image: null }; }
+      if (url.protocol === 'https:' && url.hostname && !url.username && !url.password) return { kind: 'url', href: url.href };
+    } catch (e) {
+      // 只吞地址解析失败：按不合法处理
+      if (!(e instanceof TypeError)) throw e;
+    }
   }
+  return null;
+}
+export function resolveSubscriptionIcon(icon: string | undefined, name: string, category = ''): { key: string; image: string | null } {
+  const auto = matchSubscriptionIcon(name, category);
+  const v = parseSubscriptionIcon(icon);
+  if (v?.kind === 'preset') return { key: v.key, image: null };
+  if (v?.kind === 'upload') return { key: auto, image: `/api/subscription-icons/${v.id}` };
+  if (v?.kind === 'url') return { key: auto, image: v.href };
   return { key: auto, image: null };
 }
