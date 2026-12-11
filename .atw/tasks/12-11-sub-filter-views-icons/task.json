@@ -3,7 +3,7 @@
   "name": "sub-filter-views-icons",
   "title": "订阅页筛选、多形态视图与图标升级",
   "description": "为订阅页增加筛选与多形态视图切换，并优化订阅项图标表现",
-  "status": "accept",
+  "status": "implement",
   "dev_type": null,
   "scope": null,
   "package": null,
