@@ -12,6 +12,7 @@
 - `readSubView(URLSearchParams, defaultMonth, storedView?)`、`writeSubView(state, defaultMonth)`，多值参数复用 `getAll/setAll`。`storedView` 是本机记住的视图，只在网址没有 `view` 时使用；无效值回退 `list`（工单 03）。
 - 枚举取值与顺序 `SMART`、`SORTS`、`GROUPS`、`VIEWS`、`CYCLES` 从本模块导出，网址解析与界面选项共用，页面不另写一份（工单 03）。
 - 已选条件（工单 03）：`subFilterTags(state) -> { key, field, value }[]`（顺序：搜索（去首尾空格）、视角、分类、来源、周期、币种各值、包含已取消；默认状态为空）；`removeSubFilter(state, tag)` 只去掉该值；`clearSubFilters(state)` 清空全部筛选、保留 `sort/group/view/month`；`moreFilterCount(state)` = 弹层四个多选维度的值数 + 包含已取消（搜索与视角不算）。
+- 工单 04：`calendarCells('YYYY-MM') -> (string | null)[]` 周一开头、前后用 null 补齐整周（长度是 7 的倍数）；`annualPeaks(months: ForecastMonth[]) -> 'YYYY-MM'[]` 年付高峰 = 当月 `annualCNY > 0` 且 `totalCNY` 高于 12 个月的平均值（全年为 0 时没有）；`sourceLanes(items) -> { key, label, items, monthlyCNY, percent }[]` 复用 `groupSubscriptions(items, 'source')`，来源按月均降序（同额保持出现顺序），组内保持传入顺序（页面传排好序的结果），`percent` 占传入结果的非取消月均，全为取消时为 0；`dueHint(sub, today) -> string` 下次扣费相对天数（今天扣费 / N 天后 / 已过 N 天，无下一期或无 today 为空），列表、成本墙、来源泳道共用。
 - `cycleProgress(sub, today) -> number | null`（工单 03）：当前周期已过去的百分比，上一扣费日按 `nextDue` 从 `startDate` 推到 `next.due` 之前（月末锚定）；`next.due <= today` 为 100，第一期之前为 0，没有 `next` 为 null。
 - `url:https://…` 在浏览器中显示依赖生产 CSP 的 `img-src https:`；只放宽图片来源，`script-src 'self'` 等其他指令不变。`tests/http.test.ts` 与 `e2e/flows.spec.ts` 分别验证响应头和真实加载，不能只用开发服务器验证。
 - `resolveSubscriptionIcon(icon, name, category?) -> {key, image}`，`SUBSCRIPTION_ICON_PRESETS/KEYS` 为可枚举的唯一清单。
@@ -45,12 +46,23 @@
 ### 页面接线（工单 03，`src/pages/Subscriptions.tsx`）
 
 - 列表接口总是带已取消（`useSubscriptions(true)`），「包含已取消」在前端筛选；总览用 `subscriptionOverview(matched, 非取消全部, hasSubFilters(state), cats)`。
-- 视图偏好：`localStorage` 键 `bs.subView`，只在用户点分段控件时写；读写抛 `DOMException`（禁用或已满）按没有记录处理，其他异常照抛。当前只接入 `list`（`AVAILABLE_VIEWS`），网址或记录里的其他视图先按 `list` 处理且不写进网址，工单 04 接入后放开。
+- 视图偏好：`localStorage` 键 `bs.subView`，只在用户点分段控件时写；读写抛 `DOMException`（禁用或已满）按没有记录处理，其他异常照抛。四种视图在工单 04 全部接入，网址或记录里的值直接经 `readSubView` 取用（不认识的回退 `list`）。
 - 年付等远期订阅如果接口没有生成下一期（`next` 为 null），列表「下次扣费」显示「—」、没有进度条；这是接口只返回已生成期的现状，不在前端推算。
+
+### 页面接线（工单 04，`src/pages/SubscriptionViews.tsx`）
+
+- 三种视图都只拿 `matched`（筛选 + 排序后的结果），空结果走页面里与列表共用的无匹配空态（「清除筛选」），视图不变。
+- 排序下拉只在列表与来源泳道出现：成本墙按 `bentoSubscriptions` 的月均权重排、日历按日期排，排序值仍留在网址里，切回列表时照旧生效（实施时的判断，待用户确认）。分组只在列表。
+- 日历：月份就是 `state.month`（网址 `month`，等于本月时省略）；上月/下月用 `addMonths`，「今天」回到本月并选中今天。选中日期只在组件内：默认今天（在本月时），否则本月第一个有扣费的日子，再否则 1 日。格子与明细金额都是「完整扣费计划」，明细卡底部总是写一句口径说明（`t.ui.subs.calendar.planNote`）。手机格子合计用 `calendar.compact`（取整、不带 ¥、千/万），完整金额在按钮读屏名里。
+- 全年节奏：年份取 `state.month` 的年；点某月 `onMonth(该月)` 并清掉选中日期。选中月整列 `--fill` 底、柱子不透明，其余（含年付高峰）55%；高峰另加 `Sparkles` 图标 +「年付」文字。手机上 12 列放在横向滚动容器（`min-w-[600px]`，每列 ≥44px 宽），切换月份时只改容器 `scrollLeft` 把选中月滚到中间。
+- 成本墙：前两张有支出的大卡 `sm:col-span-2`（`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`，`grid-flow-dense`），卡片直接放在页面底上，不再套一层卡片；底栏固定 58px 高，让同排卡片的金额与进度条对齐。
+- 来源泳道：卡面头显示账户图标（按 `Account.type`）、名称、`尾号 xxxx`（无尾号时显示账户类型，不放占位）、绑定数、该渠道月均与占比；行内「已支付」用 `MarkPaidToggle`，不能标记时显示订阅状态标签。
+- 卡片、明细行、泳道行都用名称链接 `::after` 铺满进入 `/subscriptions/:id`（预览抽屉由工单 05 接）；按钮是兄弟元素浮在上层。
 
 ## 6. 测试
 
-- `tests/subscription-view.test.ts`：组合过滤、取消项、分组、权重、月底与跨年、试用换算、URL 往返，以及已到期 `next` 不遮住近期计划；工单 03 加视图本地偏好、已选条件标签（增删、全部清除、更多筛选数量）与周期进度（月末锚定、已到期、第一期、无下一期）。
+- `tests/subscription-view.test.ts`：组合过滤、取消项、分组、权重、月底与跨年、试用换算、URL 往返，以及已到期 `next` 不遮住近期计划；工单 03 加视图本地偏好、已选条件标签（增删、全部清除、更多筛选数量）与周期进度（月末锚定、已到期、第一期、无下一期）；工单 04 加月历格子（周一开头、1 日在周一/周日、闰年二月）、年付高峰（高于月平均且含年付、无年付或全年为 0 时为空）、来源泳道（分组、排序、取消项不计、全取消不除零）。
+- 任务取证脚本 `.atw/tasks/12-11-sub-filter-views-icons/capture-04.mjs`（不进 CI）：视图切换保留筛选与排序、成本墙大卡、日历跨年与网址、明细与卡内已支付/撤销焦点、来源尾号、三种空态、390 无溢出与点击区。
 - `tests/subscription-icons.test.ts`：键清单、编码与协议、自动匹配、渲染属性。
 - `tests/list-order.test.ts`：列表/详情/总览期/统计返回分类路径且不改写空 icon。
 - 真实浏览器图片失败检查在任务 `screenshots/` 的取证记录；静态渲染测试不冒充 `onError` 测试。

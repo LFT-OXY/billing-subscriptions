@@ -13,7 +13,7 @@
 | 取数区域的四种状态 | `SkeletonRows`（加载）、`EmptyState`（一句说明 + 一个操作）、`ErrorState`（原因 + 重试，始终传 `error` 显示原因）、正常。一个卡片里有几个各自取数的小区块时，每个区块各管自己的四种状态，不要把兄弟区块包在某一个请求的 `q.data &&` 里——一个请求失败不能连带挡住不依赖它的区块（工单 16，设置页汇率：`src/pages/Settings.tsx:179`、`:234`，e2e `e2e/flows.spec.ts` 拦截 `/api/fx` 与 `/api/fx/month` 的两条用例）。同一页可能出现多个 `ErrorState` 时传 `title` 写明是哪一块失败、`retryLabel` 给重试按钮读屏名，弹窗里可传 `className="py-5"` 收紧留白（`src/components/common.tsx:100`）。提交依赖某个预览/计数请求时（如拆出别名勾选迁移），该请求成功前主按钮禁用、回车同一判断，失败提示只在用户选了依赖它的选项时显示，句中的数字按加载中 / 失败 / 成功三态给不同文案，不留「…」（工单 17，`src/pages/Catalog.tsx:447`、`:470`，e2e `e2e/flows.spec.ts:719`） |
 | 表单字段 | `Field`（label、必填标记、`error` 显示在字段下方、`hint`）；控件见下一节「控件必须用组件库」 |
 | 危险操作二次确认 | `ConfirmDialog`（删除、退订、撤销导入、删除无引用分类、删除手动汇率）；删除在用分类用带「迁到」下拉与计数的迁移弹窗（`src/pages/Catalog.tsx`），确认按钮 `variant="destructive"` |
-| 分段切换 | `Segmented`；选项可带 `disabled: true`（还没接入的选项，如订阅页暂未接入的视图），禁用项 50% 透明度、不响应悬停 |
+| 分段切换 | `Segmented`；选项可带 `disabled: true`（还没接入的选项；订阅页四种视图已在 12-11 工单 04 全部接入，不再禁用），禁用项 50% 透明度、不响应悬停 |
 | 筛选里的单选或少量多选 | `ToggleChips`（`src/components/filters.tsx`，`multiple` 时多选） |
 | 已选条件 | `FilterTags` / `FilterTag`（可删标签 + 末尾「全部清除」） |
 | 收拢的「筛选」按钮与面板（交易页「筛选」、订阅页「更多筛选」） | `FilterPanel`（`src/components/filters.tsx:169`，传 `label`、`countLabel(n)`、`clearLabel`、`count`、`onClear`）：桌面 `Popover` 约 380px、手机底部 `Dialog`，有条件时变主按钮并带数量；跟随视口切换用同文件的 `useDesktop()`（`:158`）。不要在页面里再写一套弹层/抽屉切换 |

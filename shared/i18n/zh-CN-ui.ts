@@ -72,6 +72,24 @@ export const ui = {
       subtotal: '组内月均',
       dueToday: '今天扣费', dueIn: (n: number) => `${n} 天后`, overdue: (n: number) => `已过 ${n} 天`,
     },
+    bento: { perMonth: '/ 月', share: (p: string) => `占当前月均 ${p}`, noNext: '暂无下一期' },
+    calendar: {
+      label: '续费日历', month: (ym: string) => `${Number(ym.slice(5, 7))}月`, date: (iso: string) => `${Number(iso.slice(0, 4))}年${Number(iso.slice(5, 7))}月${Number(iso.slice(8, 10))}日`, prev: '上个月', next: '下个月', today: '今天', weekdays: ['一', '二', '三', '四', '五', '六', '日'],
+      count: (n: number) => `${n} 项有扣费计划`, todayMark: '今天',
+      dayAria: (date: string, n: number, total: string) => (n ? `${date}，${n} 笔计划扣费，合计 ${total}` : `${date}，没有扣费计划`),
+      detailLabel: '当日扣费计划', detailSub: (wd: string, n: number, total: string) => `${wd} · ${n} 笔计划扣费，合计 ${total}`, detailNone: (wd: string) => `${wd} · 当天没有扣费计划`,
+      emptyTitle: '这一天没有扣费', emptyLead: '选一个带订阅图标的日期，查看当天的扣费计划。',
+      planNote: '计划金额按完整扣费计划计算，包含已支付与已跳过的期。', trial: '试用价',
+      // 手机日历格子窄（13px 只放得下约 4 个字）：合计取整到元、不带 ¥，满一千用「千」、满一万用「万」；完整金额在格子的读屏名里
+      compact: (yuan: number) => (yuan >= 10000 ? `${(yuan / 10000).toFixed(1)}万` : yuan >= 1000 ? `${(yuan / 1000).toFixed(1)}千` : `${yuan}`),
+    },
+    rhythm: {
+      title: (y: string) => `${y} 全年扣费节奏`, total: '全年计划', peak: '年付',
+      legend: '标「年付」的月份含年付扣费，且计划合计高于全年月平均；点月份跳到该月月历。',
+      monthAria: (m: string, total: string, peak: boolean) => `跳到${m}，计划 ${total}${peak ? '，年付高峰' : ''}`,
+      selected: (m: string, total: string) => `${m}计划 ${total}`,
+    },
+    sources: { label: (name: string) => `${name} 付款来源`, bound: (n: number) => `绑定 ${n} 个订阅`, monthly: '该渠道月均', share: (p: string) => `占当前月均 ${p}`, tail: (l: string) => `尾号 ${l}` },
   },
   subDetail: {
     back: '订阅', next: '下次扣费', avg: '月均 / 年均', since: '开始于', daysLeft: (n: number) => `${n} 天后`, noNext: '没有待扣的期',

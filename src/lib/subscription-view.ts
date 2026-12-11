@@ -1,5 +1,5 @@
 import type { Subscription, Category } from './types';
-import { addDays, dayOfMonth, diffDays, isIsoDate, monthEnd } from '@shared/dates.ts';
+import { addDays, dayOfMonth, diffDays, isIsoDate, monthEnd, weekdayIndex } from '@shared/dates.ts';
 import { duesBetween, expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../../server/domain/cycle.ts';
 import { getAll, setAll } from './search-params';
 import { t } from './i18n';
@@ -119,6 +119,33 @@ export function forecastYear(items: readonly Subscription[], year: number): Fore
   });
 }
 
+/** 下次扣费的相对天数（今天扣费 / N 天后 / 已过 N 天）；没有下一期或还不知道今天为空 */
+export function dueHint(s: Subscription, today: string): string {
+  if (!s.next || !today) return '';
+  const days = diffDays(s.next.due, today);
+  return days === 0 ? t.ui.subs.list.dueToday : days > 0 ? t.ui.subs.list.dueIn(days) : t.ui.subs.list.overdue(-days);
+}
+/** 月历格子：周一开头，前后用 null 补齐整周 */
+export function calendarCells(month: string): (string | null)[] {
+  const first = `${month}-01`;
+  const cells: (string | null)[] = Array.from({ length: (weekdayIndex(first) + 6) % 7 }, () => null);
+  for (let d = first, end = monthEnd(month); d <= end; d = addDays(d, 1)) cells.push(d);
+  while (cells.length % 7) cells.push(null);
+  return cells;
+}
+/** 全年节奏里要高亮的月份（YYYY-MM）：当月有年付扣费，且当月计划合计高于全年月平均 */
+export function annualPeaks(months: readonly ForecastMonth[]): string[] {
+  const mean = months.reduce((sum, m) => sum + m.totalCNY, 0) / (months.length || 1);
+  return months.filter(m => m.annualCNY > 0 && m.totalCNY > mean).map(m => m.month);
+}
+export interface SourceLane { key: string; label: string; items: Subscription[]; monthlyCNY: number; percent: number }
+/** 付款来源泳道：按来源分组，来源按月均从高到低；占比是占当前结果月均（已取消不计） */
+export function sourceLanes(items: readonly Subscription[]): SourceLane[] {
+  const total = items.reduce((sum, s) => sum + monthly(s), 0);
+  return groupSubscriptions(items, 'source')
+    .map(g => ({ ...g, percent: percent(g.monthlyCNY, total) }))
+    .sort((a, b) => b.monthlyCNY - a.monthlyCNY);
+}
 // 各枚举的取值与顺序（网址解析与界面选项共用）
 export const SMART = ['all', 'due7d', 'payable', 'trial', 'annual', 'no-renew'] as const;
 export const SORTS = ['next', 'monthly', 'yearly', 'name'] as const;

@@ -10,20 +10,18 @@ import { Card, EmptyState, ErrorState, Money, PageHeader, PeriodTag, Segmented, 
 import { FilterPanel, FilterTags, groupSources, SourcePicker, ToggleChips } from '@/components/filters';
 import { MarkPaidToggle } from '@/components/MarkPaid';
 import { SubscriptionFormDialog } from '@/pages/SubscriptionForm';
+import { BentoView, CalendarView, SourceView } from '@/pages/SubscriptionViews';
 import { formatMoney, t } from '@/lib/i18n';
 import { useAccounts, useCategories, useMe, useSubscriptions } from '@/lib/queries';
 import {
-  clearSubFilters, CYCLES, cycleProgress, filterSubscriptions, GROUPS, groupSubscriptions, hasSubFilters, moreFilterCount, readSubView, removeSubFilter, SMART, SORTS, sortSubscriptions,
+  clearSubFilters, CYCLES, cycleProgress, dueHint, filterSubscriptions, GROUPS, groupSubscriptions, hasSubFilters, moreFilterCount, readSubView, removeSubFilter, SMART, SORTS, sortSubscriptions,
   subFilterTags, VIEWS, subscriptionCycle, subscriptionOverview, writeSubView, type CycleFilter, type SubOverview, type SubViewState,
 } from '@/lib/subscription-view';
 import type { Account, Subscription } from '@/lib/types';
-import { diffDays } from '@shared/dates.ts';
 
 const s = t.ui.subs;
 const f = s.filter;
 type View = SubViewState['view'];
-// 本工单只接入精炼列表；其余三种视图由后续工单接入，分段控件里先禁用
-const AVAILABLE_VIEWS: readonly View[] = ['list'];
 const VIEW_ICONS = { list: List, bento: LayoutGrid, calendar: CalendarDays, source: CreditCard };
 const STATUS_ORDER = ['active', 'no-renew', 'cancelled'];
 
@@ -47,11 +45,7 @@ export function Subscriptions() {
   const cats = useCategories();
   const accounts = useAccounts(true);
   const [add, setAdd] = useState(false);
-  // 记住的或网址里的视图还没接入时按精炼列表处理，之后改筛选也只把实际显示的视图写进网址
-  const state = useMemo(() => {
-    const read = readSubView(params, month, storedView());
-    return AVAILABLE_VIEWS.includes(read.view) ? read : { ...read, view: 'list' as const };
-  }, [params, month]);
+  const state = useMemo(() => readSubView(params, month, storedView()), [params, month]);
   const update = (next: SubViewState) => setParams(writeSubView(next, month), { replace: true });
   const catList = cats.data?.items ?? [];
   const items = q.data?.items ?? [];
@@ -73,7 +67,12 @@ export function Subscriptions() {
           <OverviewCard o={overview} filtered={filtered} liveCount={live.length} />
           <FilterBar state={state} update={update} items={items} accounts={accounts.data?.items ?? []} view={view}
             onView={(v) => { rememberView(v); update({ ...state, view: v }); }} />
-          {matched.length ? <SubList items={matched} state={state} today={today} accounts={accounts.data?.items ?? []} catList={catList} />
+          {matched.length ? (
+            view === 'bento' ? <BentoView items={matched} today={today} />
+            : view === 'calendar' ? <CalendarView items={matched} today={today} month={state.month} onMonth={(m) => update({ ...state, month: m })} />
+            : view === 'source' ? <SourceView items={matched} today={today} accounts={accounts.data?.items ?? []} />
+            : <SubList items={matched} state={state} today={today} accounts={accounts.data?.items ?? []} catList={catList} />
+          )
             : filtered ? <Card><EmptyState icon={Search} title={f.noMatchTitle} lead={f.noMatchLead} action={<Button onClick={() => update(clearSubFilters(state))}>{f.clearAll}</Button>} /></Card>
             : <Card><EmptyState icon={Repeat} title={s.emptyTitle} lead={s.emptyLead} action={addButton} /></Card>}
         </>
@@ -229,11 +228,14 @@ function FilterBar({ state, update, items, accounts, view, onView }: { state: Su
       <FilterTags tags={tags} onClearAll={() => update(clearSubFilters(state))} />
       <div className="grid gap-3 border-t border-sep pt-3 md:flex md:items-center">
         <div className="grid grid-cols-2 gap-3 md:flex">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="shrink-0 text-[14px] text-text-2 max-sm:hidden" aria-hidden>{f.sort}</span>
-            <Select aria-label={f.sort} className="min-w-0 md:w-[168px]" value={state.sort} onValueChange={(v) => update({ ...state, sort: v as SubViewState['sort'] })}
-              items={SORTS.map((v) => ({ value: v, label: f.sorts[v] }))} />
-          </div>
+          {/* 成本墙按月均权重排、日历按日期排，排序只作用于列表与来源泳道；切走再切回时排序仍在网址里 */}
+          {(view === 'list' || view === 'source') && (
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 text-[14px] text-text-2 max-sm:hidden" aria-hidden>{f.sort}</span>
+              <Select aria-label={f.sort} className="min-w-0 md:w-[168px]" value={state.sort} onValueChange={(v) => update({ ...state, sort: v as SubViewState['sort'] })}
+                items={SORTS.map((v) => ({ value: v, label: f.sorts[v] }))} />
+            </div>
+          )}
           {view === 'list' && (
             <div className="flex min-w-0 items-center gap-2">
               <span className="shrink-0 text-[14px] text-text-2 max-sm:hidden" aria-hidden>{f.group}</span>
@@ -245,7 +247,7 @@ function FilterBar({ state, update, items, accounts, view, onView }: { state: Su
         <Segmented label={f.view} value={view} onChange={onView} className="w-full md:ml-auto md:w-auto max-md:[&>button]:min-h-11"
           options={VIEWS.map((v) => {
             const Icon = VIEW_ICONS[v];
-            return { value: v, disabled: !AVAILABLE_VIEWS.includes(v), label: <span className="inline-flex items-center justify-center gap-1.5"><Icon className="size-4 max-sm:hidden" aria-hidden />{f.views[v]}</span> };
+            return { value: v, label: <span className="inline-flex items-center justify-center gap-1.5"><Icon className="size-4 max-sm:hidden" aria-hidden />{f.views[v]}</span> };
           })} />
       </div>
     </Card>
@@ -312,10 +314,8 @@ function Group({ label, count, monthly, open, onToggle, children }: { label: str
 }
 
 function SubRow({ x, today, account }: { x: Subscription; today: string; account?: Account }) {
-  const l = s.list;
   const progress = today ? cycleProgress(x, today) : null;
-  const days = x.next && today ? diffDays(x.next.due, today) : null;
-  const hint = days == null ? '' : days === 0 ? l.dueToday : days > 0 ? l.dueIn(days) : l.overdue(-days);
+  const hint = dueHint(x, today);
   const bar = x.next?.tone === 'warning' ? 'bg-warn' : x.status === 'active' ? 'bg-accent-c' : 'bg-text-2/45';
   const progressBar = progress != null && (
     <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-fill" aria-hidden>

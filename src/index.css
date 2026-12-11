@@ -31,6 +31,10 @@
   --accent-strong: #0071e3;
   --accent-text: #0062cc;
   --accent-soft: rgba(10, 132, 255, 0.12);
+  /* 订阅页付款来源泳道的卡面头（浅深相同）：整块系统蓝深一档，13px 白字 6.2:1；数量胶囊压暗一层，右下角白色弧形只做卡面质感 */
+  --source-face: #005bc4;
+  --source-face-chip: rgba(0, 0, 0, 0.2);
+  --source-face-arc: rgba(255, 255, 255, 0.1);
   --warn: #ff9f0a;
   --warn-text: #9a5600;
   --warn-soft: rgba(255, 159, 10, 0.16);
@@ -189,6 +193,9 @@ html.dark[data-glass-tint="warm"] { --g-tint: rgba(160, 148, 134, 0.24); }
   --color-accent-strong: var(--accent-strong);
   --color-accent-text: var(--accent-text);
   --color-accent-soft: var(--accent-soft);
+  --color-source-face: var(--source-face);
+  --color-source-face-chip: var(--source-face-chip);
+  --color-source-face-arc: var(--source-face-arc);
   --color-warn: var(--warn);
   --color-warn-text: var(--warn-text);
   --color-warn-soft: var(--warn-soft);

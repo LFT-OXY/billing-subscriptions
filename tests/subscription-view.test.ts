@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Category, Subscription } from '@/lib/types';
-import { bentoSubscriptions, clearSubFilters, cycleProgress, defaultSubView, filterSubscriptions, forecastMonth, forecastYear, groupSubscriptions, hasSubFilters, moreFilterCount, readSubView, removeSubFilter, sortSubscriptions, subFilterTags, subscriptionOverview, writeSubView } from '@/lib/subscription-view';
+import { annualPeaks, bentoSubscriptions, calendarCells, clearSubFilters, cycleProgress, defaultSubView, filterSubscriptions, forecastMonth, forecastYear, groupSubscriptions, hasSubFilters, moreFilterCount, readSubView, removeSubFilter, sortSubscriptions, subFilterTags, sourceLanes, subscriptionOverview, writeSubView } from '@/lib/subscription-view';
 
 const today = '2026-12-28';
 const state = (x: Partial<ReturnType<typeof defaultSubView>> = {}) => ({ ...defaultSubView('2026-12'), ...x });
@@ -179,5 +179,49 @@ describe('扣费周期进度', () => {
     expect(cycleProgress(monthly('2026-11-10', '2026-12-10'), '2026-12-20')).toBe(100);
     expect(cycleProgress(monthly('2027-01-05', '2027-01-05'), '2026-12-28')).toBe(0);
     expect(cycleProgress(sub('none'), '2026-12-28')).toBeNull();
+  });
+});
+
+describe('续费日历网格', () => {
+  it('周一开头：2026 年 12 月 1 日是周二，前面空 1 格，后面补齐到整周', () => {
+    const cells = calendarCells('2026-12');
+    expect(cells.slice(0, 2)).toEqual([null, '2026-12-01']);
+    expect(cells.length).toBe(35);
+    expect(cells[31]).toBe('2026-12-31');
+    expect(cells.slice(32)).toEqual([null, null, null]);
+  });
+  it('1 日是周一不留空；1 日是周日前面空 6 格；闰年二月 29 天', () => {
+    expect(calendarCells('2027-02')[0]).toBe('2027-02-01');
+    expect(calendarCells('2027-02').length).toBe(28);
+    expect(calendarCells('2026-03').indexOf('2026-03-01')).toBe(6);
+    expect(calendarCells('2028-02').filter(Boolean).length).toBe(29);
+  });
+});
+
+describe('全年节奏的年付高峰', () => {
+  const m = (month: string, totalCNY: number, annualCNY: number) => ({ month, totalCNY, annualCNY });
+  it('含年付扣费且当月合计高于全年月平均的月份才高亮', () => {
+    const months = [m('2026-01', 1000, 0), m('2026-02', 30000, 29000), m('2026-03', 1000, 0), m('2026-04', 1500, 500)];
+    expect(annualPeaks(months)).toEqual(['2026-02']);
+  });
+  it('没有年付扣费的月份再高也不算；全年都为 0 时没有高峰', () => {
+    expect(annualPeaks([m('2026-01', 90000, 0), m('2026-02', 1000, 0)])).toEqual([]);
+    expect(annualPeaks([m('2026-01', 0, 0), m('2026-02', 0, 0)])).toEqual([]);
+  });
+});
+
+describe('付款来源泳道', () => {
+  it('按来源分组、组内保持传入顺序，来源按月均从高到低；月均与占比不计已取消', () => {
+    const x = sub('x', { accountId: 'bank', accountName: 'Bank', monthlyCNY: 300 });
+    const lanes = sourceLanes([a, x, b, { ...cancelled, accountId: 'card' }]);
+    expect(lanes.map(l => [l.key, l.label, ids(l.items), l.monthlyCNY])).toEqual([
+      ['bank', 'Bank', ['x', 'annual'], 2700],
+      ['card', 'Visa', ['OpenAI', 'old'], 1200],
+    ]);
+    expect(lanes[0].percent).toBeCloseTo(69.23, 2);
+    expect(lanes[1].percent).toBeCloseTo(30.77, 2);
+  });
+  it('只有已取消订阅时占比为 0，不除零', () => {
+    expect(sourceLanes([cancelled]).map(l => [l.monthlyCNY, l.percent])).toEqual([[0, 0]]);
   });
 });

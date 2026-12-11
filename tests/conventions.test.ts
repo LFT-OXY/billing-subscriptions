@@ -161,3 +161,20 @@ describe('动效的曲线与时长不手写（design-system.md「动效令牌」
     expect(readFileSync(path.join(root, 'src/lib/fly.ts'), 'utf8')).not.toMatch(/^\s*export\s*(\{|\*)/m);
   });
 });
+
+describe('颜色、背景、尺寸不做过渡（quality-guidelines.md 规则表「过渡与动画只改 transform / opacity」）', () => {
+  // 存量写法按文件记数：数量只许减少不许增加；新文件一处都不许有。改掉存量后把这里的数字同步调小
+  const BASELINE: Record<string, number> = {
+    'src/components/RankBars.tsx': 1, 'src/components/Shell.tsx': 3, 'src/components/common.tsx': 1, 'src/components/filters.tsx': 1,
+    'src/components/ui/button.tsx': 1, 'src/components/ui/checkbox.tsx': 1, 'src/components/ui/input.tsx': 1, 'src/components/ui/radio-group.tsx': 1,
+    'src/pages/Import.tsx': 1, 'src/pages/Reports.tsx': 1, 'src/pages/Settings.tsx': 1,
+  };
+  it('Tailwind 的 transition-colors 与含颜色、背景、尺寸属性的 transition-[…] 不新增', () => {
+    const bad = /transition-colors|transition-\[[^\]]*(color|background|padding|width|height)[^\]]*\]/g;
+    const over = files(path.join(root, 'src'), /\.tsx?$/).flatMap((f) => {
+      const n = (stripComments(readFileSync(f, 'utf8')).match(bad) ?? []).length;
+      return n > (BASELINE[rel(f)] ?? 0) ? [`${rel(f)}：${n} 处（允许 ${BASELINE[rel(f)] ?? 0}）`] : [];
+    });
+    expect(over).toEqual([]);
+  });
+});
