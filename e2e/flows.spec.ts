@@ -27,6 +27,49 @@ async function openSubDetail(page: Page, name: RegExp | string) {
   await expect(page).toHaveURL(/\/subscriptions\/[^/?]+$/);
 }
 
+// 订阅页总览卡三列说明文字的词（换行只许落在词与词之间），按文案手工切分
+const OVERVIEW_HINT_WORDS: Record<string, string[]> = {
+  全部订阅折算月均: ['全部', '订阅', '折算', '月均'],
+  '按 12 个月累计': ['按', ' ', '12', ' ', '个月', '累计'],
+  不含已取消: ['不含', '已', '取消'],
+  当前筛选范围内的月均: ['当前', '筛选', '范围内的', '月均'],
+  符合当前筛选条件: ['符合', '当前', '筛选', '条件'],
+};
+
+// 手机总览卡：三列排在一行，每列说明不小于 13px、只在词与词之间换行，卡片不横向溢出
+async function expectOverviewHintsWhole(overview: Locator) {
+  const cols = await overview.locator('dl > div').evaluateAll((divs) => divs.map((div) => {
+    const hint = div.querySelector('dd:last-of-type')!;
+    // 逐字取矩形顶边：比前一个字低就是换到了下一行，记下这个字在整段里的位置
+    const breaks: number[] = [];
+    let index = 0;
+    let lastTop: number | null = null;
+    const walker = document.createTreeWalker(hint, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      for (let k = 0; k < node.data.length; k++, index++) {
+        if (node.data[k] === ' ') continue;
+        const range = document.createRange();
+        range.setStart(node, k);
+        range.setEnd(node, k + 1);
+        const top = range.getClientRects()[0]!.top;
+        if (lastTop !== null && top > lastTop + 2) breaks.push(index);
+        lastTop = top;
+      }
+    }
+    return { text: hint.textContent!, breaks, fontSize: parseFloat(getComputedStyle(hint).fontSize), top: Math.round(div.getBoundingClientRect().top) };
+  }));
+  expect(cols).toHaveLength(3);
+  expect(new Set(cols.map((c) => c.top)).size, '三列排在一行').toBe(1);
+  for (const col of cols) {
+    const words = OVERVIEW_HINT_WORDS[col.text];
+    expect(words, `未登记切词的说明：${col.text}`).toBeDefined();
+    const bounds = new Set(words!.map((_, n) => words!.slice(0, n).join('').length));
+    expect(col.fontSize, col.text).toBeGreaterThanOrEqual(13);
+    expect(col.breaks.filter((b) => !bounds.has(b)), `「${col.text}」在词中间断行`).toEqual([]);
+  }
+  expect(await overview.evaluate((el) => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth), '无横向溢出').toBe(true);
+}
+
 async function login(page: Page) {
   await page.goto('/login');
   await page.getByLabel('用户名').fill(ADMIN.username);
@@ -623,6 +666,7 @@ test('订阅页改版：搜索与智能视角联动总览、更多筛选与可�
       const overview = p.locator('[aria-label="本月固定支出"]');
       const names = () => main.locator('[data-sub-link]').allTextContents();
       await expect(overview).toContainText('全部订阅');
+      if (mobile) await expectOverviewHintsWhole(overview);
       // 第二轮多了第一轮在表单里新建的 3 条
       const total = i === 0 ? 4 : 7;
 
@@ -633,6 +677,7 @@ test('订阅页改版：搜索与智能视角联动总览、更多筛选与可�
       await expect(overview).toContainText('筛选结果');
       await expect(overview).toContainText('¥4,500.00');
       await expect(overview).toContainText('占全部月均');
+      if (mobile) await expectOverviewHintsWhole(overview);
       await p.getByRole('button', { name: '清空搜索' }).click();
       await expect(overview).toContainText('全部订阅');
 

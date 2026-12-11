@@ -49,7 +49,8 @@ export const ui = {
     overview: {
       title: '本月固定支出', scopeAll: '全部订阅', scopeFiltered: '筛选结果', scopeNone: '筛选无结果',
       monthly: '月均', yearly: '年化', countAll: '生效', countFiltered: '匹配', countUnit: '项',
-      monthlyHintAll: '全部订阅折算月均', monthlyHintFiltered: '当前筛选范围内的月均', yearlyHint: '按 12 个月累计', countHintAll: '不含已取消', countHintFiltered: '符合当前筛选条件',
+      // 说明按词块给出：手机上列窄，只在块与块之间换行，不把「取消」「月均」这类词拆开
+      monthlyHintAll: ['全部订阅', '折算月均'], monthlyHintFiltered: ['当前筛选', '范围内的', '月均'], yearlyHint: ['按 12 个月', '累计'], countHintAll: ['不含', '已取消'], countHintFiltered: ['符合', '当前筛选', '条件'],
       structure: '成本结构', categories: (n: number) => `${n} 个分类`, noCost: '暂无支出', legend: (name: string, pct: string) => `${name} ${pct}`, moreCategories: (n: number) => `另有 ${n} 类`,
       noteAll: (n: number) => `全部 ${n} 项 · 以人民币折算，年化为未来 12 个月预估。`,
       shareLabel: '占全部月均', noteFiltered: (n: number) => `（全部 ${n} 项生效订阅）；已取消的订阅只供查看，不计入支出。`, noteNone: '当前筛选没有匹配项，调整条件后会同步重算。',

@@ -117,7 +117,7 @@ function OverviewCard({ o, filtered, liveCount }: { o: SubOverview; filtered: bo
             <div key={st.label} className={cn('min-w-0 border-sep pr-2 sm:pr-3', i > 0 && 'border-l pl-2.5 sm:pl-5')}>
               <dt className="flex items-center gap-1.5 text-[13px] font-medium text-text-2 sm:text-[14px]"><st.icon className="size-4 max-sm:hidden" aria-hidden />{st.label}</dt>
               <dd className="mt-1.5 truncate text-[17px] leading-tight font-bold sm:text-[clamp(26px,2.2vw,32px)]">{st.value}</dd>
-              <dd className="mt-1 text-[13px] text-text-2">{st.hint}</dd>
+              <dd className="mt-1 text-[13px] text-text-2">{st.hint.map((w) => <span key={w} className="whitespace-nowrap">{w}</span>)}</dd>
             </div>
           ))}
         </dl>

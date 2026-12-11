@@ -116,7 +116,7 @@ try {
     await main.getByText('ChatGPT Plus').first().waitFor();
     await settle();
     assert.equal(await main.getByText('腾讯视频').count(), 0, '已取消默认隐藏');
-    assert.ok(await main.getByText('全部订阅', { exact: true }).isVisible(), '总览标为全部订阅');
+    assert.ok(await main.getByText('全部订阅', { exact: true }).first().isVisible(), '总览标为全部订阅');
     await page.screenshot({ path: path.join(OUT, `03-subs-list-default-light-${vp}.png`) });
     await page.screenshot({ path: path.join(OUT, `03-subs-list-default-light-${vp}-full.png`), fullPage: true });
     await snapshot(page, `03-list-${vp}-snap`);
