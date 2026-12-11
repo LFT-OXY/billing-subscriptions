@@ -475,7 +475,7 @@ function CostRow({ x, sort, max, included, onToggle }: { x: SubscriptionCost; so
         </label>
       )}
       <Link to={`/subscriptions/${x.id}`} className="grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 rounded-[12px] px-1.5 py-2 outline-offset-2 transition-colors duration-150 hover:bg-fill focus-visible:outline-2">
-        <SubIcon name={x.name} icon={x.icon} className={cn('transition-opacity duration-150', dim && 'opacity-55')} />
+        <SubIcon name={x.name} icon={x.icon} categoryName={x.categoryName} className={cn('transition-opacity duration-150', dim && 'opacity-55')} />
         <span className="min-w-0">
           {/* 名称不截断：放不下时状态标签换到下一行 */}
           <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">

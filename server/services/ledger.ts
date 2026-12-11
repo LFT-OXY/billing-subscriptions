@@ -2221,11 +2221,11 @@ export class LedgerService {
     return fxMissing;
   }
 
-  private periodView(p: PeriodRow, s: SubRow, accs: Map<string, AccountRow>, markedPaidTx: Set<string>) {
+  private periodView(p: PeriodRow, s: SubRow, accs: Map<string, AccountRow>, markedPaidTx: Set<string>, categoryName: string) {
     const exp = this.convertToCNY(p.expected, p.currency, p.due);
     const st = periodStatus(p, this.subRule(s), this.today);
     return {
-      ...p, ...st, subscriptionId: s.id, name: s.name, icon: s.icon, accountName: accs.get(s.accountId)?.name ?? t.unmappedAccount, expectedCNY: exp.value, fxFallback: exp.fallback,
+      ...p, ...st, subscriptionId: s.id, name: s.name, icon: s.icon, categoryName, accountName: accs.get(s.accountId)?.name ?? t.unmappedAccount, expectedCNY: exp.value, fxFallback: exp.fallback,
       dateLabel: t.date.md(p.due), canMarkPaid: canMarkPaid(p, s.remindDays, this.today), canUndoPaid: p.state === 'paid' && !!p.matchedTxId && markedPaidTx.has(p.matchedTxId),
     };
   }
@@ -2236,7 +2236,8 @@ export class LedgerService {
     const txIds = rows.map(({ p }) => p.matchedTxId).filter((x): x is string => !!x);
     const markedPaidTx = new Set(txIds.length ? this.db.select({ id: transactions.id }).from(transactions)
       .where(and(eq(transactions.ledgerId, this.ledgerId), eq(transactions.source, 'subscription-paid'), inArray(transactions.id, txIds))).all().map((x) => x.id) : []);
-    return rows.map(({ p, s }) => this.periodView(p, s, accs, markedPaidTx));
+    const cats = this.categoryMap();
+    return rows.map(({ p, s }) => this.periodView(p, s, accs, markedPaidTx, this.categoryPath(s.categoryId, cats)));
   }
   /** 总览「即将扣费」：未来 days 天内的待扣期，前面加上扣费日已过还没处理的期（已退订留下的不列）；按扣费日升序，已到期的自然在最前 */
   upcoming(days = 30) {
@@ -2259,10 +2260,12 @@ export class LedgerService {
     const accs = this.accountMap();
     // 下次扣费 = 最早一个待扣期，扣费日已过还没处理的也算（已退订留下的不算，与不再提醒同口径）
     const nextRows = this.periodViews(and(eq(subscriptionPeriods.state, 'scheduled'), or(gte(subscriptionPeriods.due, this.today), ne(subscriptions.status, 'cancelled'))), 'asc');
+    const cats = this.categoryMap();
     const items = subs.map((s) => {
       const monthly = Math.round(this.convertToCNY(s.amount, s.currency, this.today).value * perMonthFactor({ unit: s.cycleUnit, every: s.cycleEvery }));
+      const categoryName = this.categoryPath(s.categoryId, cats);
       return {
-        ...s, cycle: { unit: s.cycleUnit, every: s.cycleEvery }, accountName: accs.get(s.accountId)?.name ?? t.unmappedAccount, cycleLabel: t.cycleLabel(s.cycleEvery, s.cycleUnit),
+        ...s, cycle: { unit: s.cycleUnit, every: s.cycleEvery }, accountName: accs.get(s.accountId)?.name ?? t.unmappedAccount, categoryName, cycleLabel: t.cycleLabel(s.cycleEvery, s.cycleUnit),
         priceLabel: formatMoney(s.amount, s.currency), monthlyCNY: monthly, yearlyCNY: monthly * 12, next: nextRows.find((v) => v.subscriptionId === s.id) ?? null, statusLabel: t.subStatus[s.status],
       };
     });
@@ -2281,8 +2284,9 @@ export class LedgerService {
     for (const cur of new Set(subs.map((s) => s.currency))) {
       if (cur !== 'CNY') rates[cur] = rateFor(this.db, this.ledgerId, cur, this.today);
     }
+    const cats = this.categoryMap();
     const input = subs.map((s) => ({
-      id: s.id, name: s.name, icon: s.icon, amount: s.amount, currency: s.currency, cycle: { unit: s.cycleUnit, every: s.cycleEvery }, startDate: s.startDate, status: s.status, trialEnd: s.trialEnd, endsOn: s.endsOn,
+      id: s.id, name: s.name, icon: s.icon, categoryName: this.categoryPath(s.categoryId, cats), amount: s.amount, currency: s.currency, cycle: { unit: s.cycleUnit, every: s.cycleEvery }, startDate: s.startDate, status: s.status, trialEnd: s.trialEnd, endsOn: s.endsOn,
     }));
     return { asOf: this.today, ...subscriptionCosts(input, rates, this.today) };
   }

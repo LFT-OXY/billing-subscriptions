@@ -1,0 +1,29 @@
+{
+  "id": "sub-filter-views-icons",
+  "name": "sub-filter-views-icons",
+  "title": "订阅页筛选、多形态视图与图标升级",
+  "description": "为订阅页增加筛选与多形态视图切换，并优化订阅项图标表现",
+  "status": "implement",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "autuhae",
+  "assignee": "autuhae",
+  "createdAt": "2026-12-11",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "implementation_base_sha": "a550720061e899f57d0553d2cb579e50455d0dd8",
+    "whole_task_base_sha": "a550720061e899f57d0553d2cb579e50455d0dd8"
+  }
+}

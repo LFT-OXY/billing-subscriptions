@@ -383,7 +383,7 @@ function SubDraft({ d, fly }: { d: Draft; fly: Fly }) {
       <div className="min-w-0">
         <Head d={{ ...d, payload: { ...p, date: '' } }} />
         <div className="flex items-center gap-3">
-          <SubIcon name={p.name ?? ''} size={36} />
+          <SubIcon name={p.name ?? ''} categoryName={d.categoryLabel} size={36} />
           <div className="min-w-0">
             <p className="text-[13px] font-medium text-accent-text">{dr.subDraft}</p>
             <p className="truncate text-[17px] font-semibold">{p.name}</p>

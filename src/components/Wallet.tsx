@@ -53,7 +53,7 @@ export function Wallet({ items }: { items: PeriodView[] }) {
               onClick={() => navigate(`/subscriptions/${v.subscriptionId}`)}
               className="absolute inset-0 rounded-2xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             />
-            <SubIcon className="pointer-events-none" name={v.name} icon={v.icon} size={top ? 46 : 34} layoutId={top ? `sub-icon-${v.subscriptionId}` : undefined} />
+            <SubIcon className="pointer-events-none" name={v.name} icon={v.icon} categoryName={v.categoryName} size={top ? 46 : 34} layoutId={top ? `sub-icon-${v.subscriptionId}` : undefined} />
             <span className="pointer-events-none grid min-w-0 flex-1 gap-0.5">
               <span className={cn('truncate font-semibold', top ? 'text-[19px]' : 'text-[16px]')}>{v.name}</span>
               <span className="num truncate text-[14px] text-text-2">{mdw(v.due)}<span className="max-sm:hidden"> · {v.accountName}</span></span>

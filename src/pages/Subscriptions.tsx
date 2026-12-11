@@ -62,7 +62,7 @@ function SubRow({ x }: { x: Subscription }) {
   return (
     <li className="relative border-t border-sep first:border-t-0 md:col-span-full md:grid md:grid-cols-subgrid">
       <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-4 gap-y-1 py-3.5 md:col-span-full md:grid-cols-subgrid">
-        <SubIcon name={x.name} icon={x.icon} size={40} />
+        <SubIcon name={x.name} icon={x.icon} categoryName={x.categoryName} size={40} />
         <span className="grid min-w-0">
           <Link ref={link} to={`/subscriptions/${x.id}`} className="truncate text-[16px] font-medium outline-none after:absolute after:inset-0 after:rounded-[14px] after:content-[''] focus-visible:after:ring-3 focus-visible:after:ring-ring/50">{x.name}</Link>
           <span className="num truncate text-[14px] text-text-2">{x.cycleLabel} · {x.priceLabel}</span>

@@ -1,0 +1,8 @@
+{"file": ".atw/spec/frontend/design-system.md", "reason": "视觉令牌、毛玻璃规则、订阅页多形态视图与精致新图标设计规范"}
+{"file": ".atw/spec/frontend/component-guidelines.md", "reason": "共用组件与交互控件约定"}
+{"file": ".atw/spec/frontend/quality-guidelines.md", "reason": "前端质量标准、无障碍与移动端点击区约定"}
+{"file": ".atw/spec/frontend/state-management.md", "reason": "React Query 失效与 URL 状态管理约定"}
+{"file": ".atw/spec/backend/database-guidelines.md", "reason": "订阅图标存储与数据库迁移规范"}
+{"file": ".atw/spec/backend/error-handling.md", "reason": "文件上传与字段校验错误返回规范"}
+{"file": ".atw/spec/backend/quality-guidelines.md", "reason": "后端接口权限隔离与安全质量规范"}
+{"file": ".atw/tasks/12-11-sub-filter-views-icons/ui-direction.md", "reason": "用户已点头的订阅页原型方向与 6 张视觉基线"}

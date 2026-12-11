@@ -14,14 +14,14 @@ export interface Account {
   last4: string | null; archived: boolean; typeLabel: string; version: number;
 }
 export interface PeriodView {
-  id: string; subscriptionId: string; name: string; icon: string; due: string; expected: number; currency: Currency; expectedCNY: number; fxFallback: boolean; accountName: string;
+  id: string; subscriptionId: string; name: string; icon: string; categoryName?: string; due: string; expected: number; currency: Currency; expectedCNY: number; fxFallback: boolean; accountName: string;
   state: 'scheduled' | 'paid' | 'skipped' | 'trial'; matchedTxId: string | null;
   status: 'trial' | 'skipped' | 'paid' | 'upcoming' | 'due' | 'expired'; label: string; tone: Tone; daysUntil?: number; endsTrial?: boolean;
   /** 已到期或进入提醒范围、还没记账的期可以标记已支付；canUndoPaid 为标记已支付记账的期 */
   canMarkPaid: boolean; canUndoPaid: boolean;
 }
 export interface Subscription {
-  id: string; name: string; icon: string; amount: number; currency: Currency; accountId: string; accountName: string; cycle: { unit: 'day' | 'week' | 'month' | 'year'; every: number };
+  id: string; name: string; icon: string; categoryName?: string; amount: number; currency: Currency; accountId: string; accountName: string; cycle: { unit: 'day' | 'week' | 'month' | 'year'; every: number };
   startDate: string; trialEnd: string | null; trialAmount: number; status: 'active' | 'no-renew' | 'cancelled'; endsOn: string | null; categoryId: string | null;
   autoPost: boolean; remindDays: number; note: string; version: number;
   cycleLabel: string; priceLabel: string; monthlyCNY: number; yearlyCNY: number; next: PeriodView | null; statusLabel: string;
@@ -76,7 +76,7 @@ export interface ShareNode { id: string | null; name: string; value: number }
 export interface CategoryShare { from: string; to: string; kind: 'expense' | 'income'; total: number; fxFallback: boolean; categories: (ShareNode & { children: ShareNode[] })[] }
 /** 统计页「订阅成本」的一行；monthlyCNY / yearlyCNY 为 null 表示缺少汇率、未计入合计 */
 export interface SubscriptionCost {
-  id: string; name: string; icon: string; amount: number; currency: Currency; cycle: Subscription['cycle']; startDate: string; status: Subscription['status'];
+  id: string; name: string; icon: string; categoryName?: string; amount: number; currency: Currency; cycle: Subscription['cycle']; startDate: string; status: Subscription['status'];
   trialEnd: string | null; endsOn: string | null; monthlyCNY: number | null; yearlyCNY: number | null; trial: boolean; fxDate: string | null; missingRate: boolean;
 }
 export interface SubscriptionCosts { asOf: string; items: SubscriptionCost[]; totals: { count: number; monthlyCNY: number; yearlyCNY: number } }

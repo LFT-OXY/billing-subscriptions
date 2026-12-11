@@ -1,0 +1,77 @@
+{
+  "workload": "12 subscriptions, 21 years history, 6 daily + 6 weekly, year 2027",
+  "runtime": "v24.15.0",
+  "failures": 0,
+  "runs": [
+    {
+      "month": {
+        "ms": 36.858791999999994,
+        "rows": 31,
+        "totalCNY": 21000
+      },
+      "year": {
+        "ms": 455.91100000000006,
+        "rows": 12,
+        "totalCNY": 250200
+      }
+    },
+    {
+      "month": {
+        "ms": 38.02150000000006,
+        "rows": 31,
+        "totalCNY": 21000
+      },
+      "year": {
+        "ms": 440.48350000000005,
+        "rows": 12,
+        "totalCNY": 250200
+      }
+    },
+    {
+      "month": {
+        "ms": 37.92325000000005,
+        "rows": 31,
+        "totalCNY": 21000
+      },
+      "year": {
+        "ms": 449.357708,
+        "rows": 12,
+        "totalCNY": 250200
+      }
+    },
+    {
+      "month": {
+        "ms": 37.711250000000064,
+        "rows": 31,
+        "totalCNY": 21000
+      },
+      "year": {
+        "ms": 443.877833,
+        "rows": 12,
+        "totalCNY": 250200
+      }
+    },
+    {
+      "month": {
+        "ms": 37.31220799999983,
+        "rows": 31,
+        "totalCNY": 21000
+      },
+      "year": {
+        "ms": 446.48941600000035,
+        "rows": 12,
+        "totalCNY": 250200
+      }
+    }
+  ],
+  "month": {
+    "medianMS": 37.711250000000064,
+    "minMS": 36.858791999999994,
+    "maxMS": 38.02150000000006
+  },
+  "year": {
+    "medianMS": 446.48941600000035,
+    "minMS": 440.48350000000005,
+    "maxMS": 455.91100000000006
+  }
+}

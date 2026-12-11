@@ -7,6 +7,7 @@ export interface CostSub {
   id: string;
   name: string;
   icon: string;
+  categoryName?: string;
   /** 订阅金额（转正价），原币最小单位 */
   amount: number;
   currency: Currency;

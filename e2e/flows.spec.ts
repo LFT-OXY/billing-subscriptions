@@ -2550,3 +2550,26 @@ test('草稿箱：确认成功后行飞进页头「已入账 N 条」计数，�
   expect(await chips()).toBe(0);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 });
+
+test('订阅图标：生产 CSP 允许 HTTPS 图片，失败后回退矢量图', async ({ page }) => {
+  await login(page);
+  const accounts = await (await page.request.get('/api/accounts')).json();
+  const accountId = accounts.items[0].id;
+  const valid = 'https://icon.example.test/valid.png';
+  const broken = 'https://icon.example.test/broken.png';
+  await page.route(valid, route => route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6ZtEAAAAASUVORK5CYII=', 'base64') }));
+  await page.route(broken, route => route.abort());
+  for (const [name, url] of [['外链图标有效', valid], ['ChatGPT 外链失效', broken]]) {
+    expect((await page.request.post('/api/subscriptions', { data: { name, icon: `url:${url}`, amount: 100, currency: 'CNY', accountId, startDate: shanghaiToday(), cycle: { unit: 'month', every: 1 }, autoPost: false } })).ok()).toBe(true);
+  }
+  await page.goto('/subscriptions');
+  const good = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: '外链图标有效', exact: true }) });
+  await good.scrollIntoViewIfNeeded();
+  await expect(good.locator('img')).toBeVisible();
+  await expect.poll(() => good.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0 && getComputedStyle(image).opacity === '1')).toBe(true);
+  await expect(good.locator('img')).toHaveAttribute('referrerpolicy', 'no-referrer');
+  const failed = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'ChatGPT 外链失效', exact: true }) });
+  await failed.scrollIntoViewIfNeeded();
+  await expect(failed.locator('img')).toHaveCount(0);
+  await expect(failed.locator('span[aria-hidden] > svg')).toBeVisible();
+});

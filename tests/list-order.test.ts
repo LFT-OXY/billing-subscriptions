@@ -22,6 +22,18 @@ function setup() {
   return { env, L, a, b, c, d, e, g, h };
 }
 
+describe('订阅图标的分类匹配数据', () => {
+  it('列表、详情、总览期与统计均提供分类路径，原始空图标仍保留自动模式', () => {
+    const { L, b } = setup();
+    const categoryId = L.addCategory({ name: '健身', kind: 'expense' }).data!.id;
+    L.updateSubscription(b.id, { categoryId }, b.version);
+    expect(L.listSubscriptions().find(x => x.id === b.id)).toMatchObject({ categoryName: '健身', icon: '' });
+    expect(L.subscriptionDetail(b.id)).toMatchObject({ categoryName: '健身', icon: '' });
+    expect(L.upcoming().find(x => x.subscriptionId === b.id)).toMatchObject({ categoryName: '健身', icon: '' });
+    expect(L.subscriptionCostReport().items.find(x => x.id === b.id)).toMatchObject({ categoryName: '健身', icon: '' });
+  });
+});
+
 describe('订阅列表的下次扣费与顺序', () => {
   it('下次扣费是最早一个待扣期，扣费日已过的也算，并带可标记已支付', () => {
     const { L, b } = setup();

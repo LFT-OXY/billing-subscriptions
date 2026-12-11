@@ -136,6 +136,8 @@ describe('部署与账号', () => {
   it('响应带 CSP 等安全头', async () => {
     const r = await new Client().get('/api/setup');
     expect(r.headers.get('content-security-policy')).toMatch(/default-src 'self'/);
+    expect(r.headers.get('content-security-policy')).toMatch(/img-src 'self' data: https:/);
+    expect(r.headers.get('content-security-policy')).toMatch(/script-src 'self';/);
     expect(r.headers.get('x-frame-options')).toBe('DENY');
   });
   it('会话 Cookie 为 HttpOnly、SameSite；经 HTTPS 反向代理时带 Secure', async () => {

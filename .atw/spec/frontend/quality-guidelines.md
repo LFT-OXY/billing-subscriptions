@@ -4,6 +4,8 @@
 
 | Rule | Enforced by | Where | Source | Expires |
 |------|-------------|-------|--------|---------|
+| 订阅计划筛选与月历复用周期规则；分类自动匹配须传分类路径；空图标不改写成手选键 | test | `tests/subscription-view.test.ts`、`tests/subscription-icons.test.ts`、`tests/list-order.test.ts`；契约 `subscription-view.md` | 12-11 工单 01 与审查修复 | — |
+| HTTPS 图标除组件允许外，生产 CSP 的 img-src 必须允许 https:；其他来源策略不随之放宽 | test | `tests/http.test.ts` 安全头用例、`e2e/flows.spec.ts` 生产 CSP 图标用例；实现 `server/http/app.ts:81` | 12-11 工单 01，用户确认本票修复 CSP | — |
 | 界面文字全部来自消息目录（`shared/i18n/zh-CN*.ts`），组件里不写中文字面量 | test（盲区：只查 `[一-龥]`，全角标点如「：」漏网——「标签：值」用 `t.ui.controls.labelled(label, value)`，`shared/i18n/zh-CN-ui.ts:16`） | `tests/conventions.test.ts`「界面文字全部来自消息目录」 | PRD「界面与体验」、P1 评审 | — |
 | 红色（danger）只用于危险操作：页面只能经 `tone` 或 `variant="destructive"` 使用，颜色映射集中在 `common.tsx` / `ui/button.tsx` / `lib/toast.tsx` | test | `tests/conventions.test.ts`「红色只用于…」（盲区：允许列表里的文件自身不查） | design-system.md、P1 评审 | — |
 | 表单报错、失败提示用 warning（橙），不用 danger | test（部分） | 同上 | P1 评审 | — |

@@ -44,7 +44,7 @@ export function SubscriptionDetail() {
       {back}
       <Card className="mb-5">
         <div className="flex flex-wrap items-center gap-4">
-          <SubIcon name={x.name} icon={x.icon} size={60} layoutId={`sub-icon-${x.id}`} />
+          <SubIcon name={x.name} icon={x.icon} categoryName={x.categoryName} size={60} layoutId={`sub-icon-${x.id}`} />
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-[28px] leading-tight font-bold md:text-[30px]">{x.name}</h1>
             <p className="num text-[15px] text-text-2">{x.cycleLabel} · {x.priceLabel} · {x.accountName}</p>

@@ -41,6 +41,7 @@ export const ui = {
     prob: { suspectedDuplicate: '疑似重复', refund: '退款', unknownMerchant: '未知商户', unmapped: '付款方式未对应', proposals: '修改提议', conflicts: '修改冲突' } as Record<string, string>,
   },
   subs: {
+    uncategorized: '未分类', cycles: { day: '按天', week: '周付', month: '月付', quarter: '季付', year: '年付' },
     title: '订阅', countActive: (n: number) => `${n} 个扣费中`, add: '添加订阅', perMonth: '每月约', perYear: '每年约', active: '扣费中', noRenew: '不续费', cancelled: '已退订',
     account: '扣款来源', next: '下次扣费', monthly: (s: string) => `${s}/月`, yearly: (s: string) => `${s}/年`, emptyTitle: '还没有订阅', emptyLead: '把会员、云服务、服务器、房租和保险都加进来，到期前提醒你，也可以到期自动记一笔。',
     count: (n: number) => `${n} 个`, showCancelled: '显示已退订',

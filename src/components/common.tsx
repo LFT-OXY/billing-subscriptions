@@ -1,4 +1,7 @@
-import { useRef, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
+import { SUBSCRIPTION_ICON_PRESETS, resolveSubscriptionIcon } from '@shared/subscription-icons.ts';
+import { SubscriptionGlyph } from './SubscriptionGlyph';
+import type { Category } from '@/lib/types';
 import { AlertTriangle, Ban, Bell, Calendar, CheckCircle2, Clock, Info, Play, SkipForward, type LucideIcon } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
@@ -7,7 +10,7 @@ import { formatMoney, t, type Currency } from '@/lib/i18n';
 import { motion } from 'motion/react';
 import { DUR_L, EASE_OUT, useRolling } from '@/lib/motion';
 import { weekdayIndex } from '@shared/dates.ts';
-import type { Category, PeriodView, Tone } from '@/lib/types';
+import type { PeriodView, Tone } from '@/lib/types';
 import type { SelectItems } from '@/components/ui/select';
 
 export function PageHeader({ title, subtitle, actions, back }: { title: string; subtitle?: ReactNode; actions?: ReactNode; back?: ReactNode }) {
@@ -56,28 +59,24 @@ export function StatusTag({ tone, label, status, className }: { tone: Tone; labe
 }
 export const PeriodTag = ({ v, className }: { v: Pick<PeriodView, 'tone' | 'label' | 'status'>; className?: string }) => <StatusTag tone={v.tone} label={v.label} status={v.status} className={className} />;
 
-// 订阅图标：接近品牌的底色 + 首字（不用品牌 logo）
-const SICON: Record<string, [string, string]> = {
-  icloud: ['#3B8BEB', 'iC'], 'tencent-video': ['#2F7BF6', '腾'], openai: ['#0E8F70', 'G'], aliyun: ['#F26A0F', '阿'], 'netease-music': ['#D8232A', '网'], home: ['#5B6CF0', '租'],
-  nintendo: ['#D9143A', 'N'], insurance: ['#E8820C', '平'], notion: ['#37352F', 'N'], 'apple-music': ['#EE3F5A', '乐'], bilibili: ['#EE5C8F', 'B'], 'baidu-pan': ['#2468F2', '百'],
-  iqiyi: ['#13A538', '爱'], claude: ['#C2633F', 'C'],
-};
-const PALETTE = ['#5B6CF0', '#2F7BF6', '#0E8F70', '#C2633F', '#8E5BD9', '#D9497A', '#3A8F9E'];
-export function SubIcon({ name, icon, size = 36, className, layoutId }: { name: string; icon?: string; size?: number; className?: string; layoutId?: string }) {
-  let [bg, ch] = (icon && SICON[icon]) || ['', ''];
-  if (!bg) {
-    let h = 0;
-    for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-    bg = PALETTE[h % PALETTE.length];
-    ch = /^[A-Za-z]/.test(name) ? name[0].toUpperCase() : name[0] ?? '?';
-  }
-  // 带 layoutId 时作为共享元素：从总览钱包卡片平滑过渡到订阅详情
+export function SubIcon({ name, icon, categoryName, size = 36, className, layoutId }: { name: string; icon?: string; categoryName?: string | null; size?: number; className?: string; layoutId?: string }) {
+  const resolved = resolveSubscriptionIcon(icon, name, categoryName ?? '');
+  const preset = SUBSCRIPTION_ICON_PRESETS.find(p => p.key === resolved.key)!;
+  // 共享元素仍在同一个 motion.span 上，钱包卡片 → 详情的过渡不变。
   return (
-    <motion.span layoutId={layoutId} transition={{ duration: DUR_L / 1000, ease: EASE_OUT }} aria-hidden className={cn('inline-grid shrink-0 place-items-center font-semibold text-white', className)}
-      style={{ width: size, height: size, borderRadius: size * 0.28, background: bg, fontSize: size * (ch.length > 1 ? 0.38 : 0.44) }}>
-      {ch}
+    <motion.span layoutId={layoutId} transition={{ duration: DUR_L / 1000, ease: EASE_OUT }} aria-hidden className={cn('relative isolate inline-grid shrink-0 place-items-center overflow-hidden', className)}
+      style={{ width: size, height: size, borderRadius: size * 0.28, background: `linear-gradient(145deg, ${preset.colors[0]}, ${preset.colors[1]})`, boxShadow: '0 2px 5px rgb(0 0 0 / .12), inset 0 1px 0 rgb(255 255 255 / .5)' }}>
+      <SubscriptionGlyph preset={resolved.key} />
+      {resolved.image && <SubscriptionImage key={resolved.image} src={resolved.image} />}
+      <span className="pointer-events-none absolute inset-0 rounded-[inherit]" style={{ boxShadow: 'inset 0 1px 0 rgb(255 255 255 / .55), inset 0 0 0 1px rgb(255 255 255 / .16)' }} />
     </motion.span>
   );
+}
+function SubscriptionImage({ src }: { src: string }) {
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // 图片在加载成功前透明，失败时直接移除；底下始终有矢量图，不会闪现裂图。
+  return failed ? null : <img src={src} alt="" referrerPolicy="no-referrer" loading="lazy" className={cn('absolute inset-0 size-full object-cover', !loaded && 'opacity-0')} onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />;
 }
 
 /**

@@ -17,5 +17,5 @@
     "allowImportingTsExtensions": true
   },
   "include": ["server", "shared", "tests", "scripts", "vite.config.ts", "vitest.config.ts", "drizzle.config.ts"],
-  "exclude": ["tests/rank-bars.test.ts", "tests/fx-paste.test.ts", "tests/trend-scale.test.ts"] // 这几个测试导入 `@/` 前端代码，改由 tsconfig.app.json 做类型检查
+  "exclude": ["tests/rank-bars.test.ts", "tests/fx-paste.test.ts", "tests/trend-scale.test.ts", "tests/subscription-view.test.ts", "tests/subscription-icons.test.ts"] // 这几个测试导入 `@/` 前端代码，改由 tsconfig.app.json 做类型检查
 }

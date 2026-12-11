@@ -94,7 +94,7 @@ function PeriodRow({ v }: { v: PeriodView }) {
   return (
     <li className="border-t border-sep first:border-t-0">
       <Link to={`/subscriptions/${v.subscriptionId}`} className="flex items-center gap-3 py-3 hover:bg-transparent">
-        <SubIcon name={v.name} icon={v.icon} size={34} />
+        <SubIcon name={v.name} icon={v.icon} categoryName={v.categoryName} size={34} />
         <span className="grid min-w-0 flex-1">
           <span className="truncate text-[16px] font-medium">{v.name}</span>
           <span className="num truncate text-[14px] text-text-2">{mdw(v.due)} · {v.accountName}</span>
