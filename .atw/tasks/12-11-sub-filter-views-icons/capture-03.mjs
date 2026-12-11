@@ -210,11 +210,11 @@ try {
       assert.equal(await autoUndo.count(), 0, '撤销后这一期已跳过，按钮不应停在「撤销」');
       results.push('自动记账订阅撤销已支付后这一期转为已跳过：按钮不再停在「撤销」');
 
-      // 视图偏好：手动切到精炼列表会记下；其余三种视图本票禁用
+      // 视图偏好：手动切到精炼列表会记下；四种视图自工单 04 起全部启用（验收时更新这条过时断言）
       await page.getByRole('radio', { name: '精炼列表' }).click();
       assert.equal(await page.evaluate(() => localStorage.getItem('bs.subView')), 'list');
-      assert.equal(await page.getByRole('radio', { name: '成本墙' }).isDisabled(), true);
-      results.push('视图：手动切换写入本机偏好 bs.subView；成本墙、续费日历、付款来源暂禁用');
+      assert.equal(await page.getByRole('radio', { name: '成本墙' }).isDisabled(), false);
+      results.push('视图：手动切换写入本机偏好 bs.subView；四种视图都可选');
     }
 
     // 已支付 → 撤销：同一位置换成「撤销」、焦点不丢；撤销后回到「已支付」
