@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 7
-- **Last Active**: 2026-12-09
+- **Total Sessions**: 8
+- **Last Active**: 2026-12-11
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~288 | Active |
+| `journal-1.md` | ~313 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 8 | 2026-12-11 | 订阅页改版：工单 06 手机总览断字修复与验收归档 | `c4b2985`, `ecffb42`, `de78911`, `ec289c6` | `main` |
 | 7 | 2026-12-09 | 订阅标记已支付：工单 04 导入疑似重复与整任务验收归档 | `9a2b2d9` | `feat/sub-mark-paid` |
 | 6 | 2026-12-08 | 界面动效：液态玻璃开场卡与六处页面动画 | `576ca5d`, `5cdb2f1`, `67310fb`, `58b9f63`, `bb3c07e`, `549ccf3`, `3958a86`, `1fe7821`, `f0d4d52`, `660b177`, `50a2b72`, `9e28ad0`, `f344c16`, `e592dfb`, `43e173a`, `7060b80`, `922bb00`, `cc504a1`, `6aa86f3`, `c279af8`, `95b84d4`, `d515954`, `a7144cf`, `7afa846`, `7dac915`, `fdba533`, `c54dfe5` | `main` |
 | 5 | 2026-12-08 | 流水派加订阅派：14 张工单逐张审查完成并验收归档 | `2bd957e`, `da384f4`, `5bb08f7`, `e0f9bb2`, `6134ebf`, `f379875`, `865cb7a`, `061ec2e`, `7900fd6`, `5dd3700`, `077c78e`, `ff4674d`, `ce07762`, `74077bc`, `67c62aa`, `c4e88fb`, `9a109c4`, `28399c0`, `49277e9`, `9cebc2b`, `652ae72`, `fd97f7a`, `0de7b5a`, `2f96386`, `a2a705e`, `1107b69`, `540834d`, `7b69f52` | `flow-and-subscriptions` |

@@ -286,3 +286,28 @@ OpenDesign 原型定稿后，按 8 张工单逐张审查做完：液态玻璃卡
 ### Status
 
 [OK] **Completed**
+
+
+## Session 8: 订阅页改版：工单 06 手机总览断字修复与验收归档
+<!-- atw-session: v=2 fp=b1fd006fda597217 -->
+
+**Date**: 2026-12-11
+**Task**: 订阅页改版：工单 06 手机总览断字修复与验收归档
+**Branch**: `main`
+
+### Summary
+
+实施工单 06：总览卡说明文案改为词块数组并逐块不换行，手机 390 下不再断成「不含已取 / 消」；e2e 新增逐字测换行位置的断字检查（先红后绿），三维审查无硬违规，规范写回规则表与 design-system。全量 vitest 707、e2e 44 通过。第二次验收：PRD 10 条与工单 06 四条满足，工单 05 lint 条目（项目无 lint 工具）经用户认可勾选；任务 sub-filter-views-icons 收下并归档（分支字段均为 main，按未走 PR 跳过分支校验）。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `c4b2985` | fix(subscriptions): 手机总览卡三列说明按词块换行，不再断成「不含已取 / 消」 test(e2e): 390 下逐字量总览卡说明换行位置，断在词中间即报错 docs(spec): 写回总览卡说明按词块换行规则与取值 Task: sub-filter-views-icons #06 |
+| `ecffb42` | chore(task): 全部工单完成，任务转入验收 (sub-filter-views-icons) |
+| `de78911` | chore(task): 验收勾选工单 06 四条 (sub-filter-views-icons) |
+| `ec289c6` | chore(task): 验收收下，工单 05 的 lint 条目经用户认可后勾选 (sub-filter-views-icons) |
+
+### Status
+
+[OK] **Completed**
