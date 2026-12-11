@@ -544,7 +544,7 @@ test('订阅列表与总览：已到期未付的期排最前，行内点「已�
     await noOverlap(top, markPaid('过期会员乙', -2), [top.getByText('过期会员乙'), top.getByText('¥18.00')]);
     await p.setViewportSize({ width: 1440, height: 900 });
 
-    // 订阅列表：已到期未付的排在组首（到期越早越前），下月才扣的在后；点「已支付」留在列表、该行更新
+    // 订阅列表：已到期未付的排在组首（到期越早越前），下月才扣的在后；点「已支付」留在列表、该行更新为「撤销」
     await p.goto('/subscriptions');
     const rows = p.locator('main li');
     await expect(rows.first()).toContainText('过期会员乙');
@@ -557,8 +557,8 @@ test('订阅列表与总览：已到期未付的期排最前，行内点「已�
     await expect(p).toHaveURL(/\/subscriptions$/);
     await expect(markPaid('过期会员乙', -2)).toHaveCount(0);
     await expect(rows.first()).toContainText('过期会员丙');
-    // 焦点落回这一行的链接，不丢到页面开头
-    await expect(p.getByRole('link', { name: '过期会员乙' })).toBeFocused();
+    // 同一位置换成「撤销」这一期，焦点留在这个按钮上（行按新的扣费日换了位置也不丢）
+    await expect(p.getByRole('button', { name: `撤销 过期会员乙 ${md(shift(-2))} 这一期的已支付` })).toBeFocused();
     // 点行的其余位置（铺满整行的链接接住点击）仍进详情页
     await rows.first().click({ position: { x: 600, y: 20 } });
     await expect(p).toHaveURL(/\/subscriptions\/[^/]+$/);
@@ -572,7 +572,8 @@ test('订阅列表与总览：已到期未付的期排最前，行内点「已�
     await markPaid('过期会员丙', -1).click();
     await expect(p.getByText(`已标记 过期会员丙 ${md(shift(-1))} 这一期已支付`)).toBeVisible();
     await expect(p).toHaveURL(/\/subscriptions$/);
-    await expect(p.getByRole('button', { name: /已支付$/ })).toHaveCount(0);
+    await expect(p.getByRole('button', { name: /^标记 .*已支付$/ })).toHaveCount(0);
+    await expect(p.getByRole('button', { name: `撤销 过期会员丙 ${md(shift(-1))} 这一期的已支付` })).toBeFocused();
   } finally {
     await ctx.close();
   }

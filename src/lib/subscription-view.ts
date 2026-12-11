@@ -1,6 +1,6 @@
 import type { Subscription, Category } from './types';
-import { addDays, dayOfMonth, isIsoDate, monthEnd } from '@shared/dates.ts';
-import { duesBetween, expectedFor, firstDueFrom, perMonthFactor } from '../../server/domain/cycle.ts';
+import { addDays, dayOfMonth, diffDays, isIsoDate, monthEnd } from '@shared/dates.ts';
+import { duesBetween, expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../../server/domain/cycle.ts';
 import { getAll, setAll } from './search-params';
 import { t } from './i18n';
 
@@ -119,19 +119,21 @@ export function forecastYear(items: readonly Subscription[], year: number): Fore
   });
 }
 
-const SMART = ['all', 'due7d', 'payable', 'trial', 'annual', 'no-renew'] as const;
-const SORTS = ['next', 'monthly', 'yearly', 'name'] as const;
-const GROUPS = ['status', 'category', 'source', 'cycle'] as const;
-const VIEWS = ['list', 'bento', 'calendar', 'source'] as const;
-const CYCLES = ['day', 'week', 'month', 'quarter', 'year'] as const;
+// 各枚举的取值与顺序（网址解析与界面选项共用）
+export const SMART = ['all', 'due7d', 'payable', 'trial', 'annual', 'no-renew'] as const;
+export const SORTS = ['next', 'monthly', 'yearly', 'name'] as const;
+export const GROUPS = ['status', 'category', 'source', 'cycle'] as const;
+export const VIEWS = ['list', 'bento', 'calendar', 'source'] as const;
+export const CYCLES = ['day', 'week', 'month', 'quarter', 'year'] as const;
 const enumValue = <T extends string>(value: string | null, values: readonly T[], fallback: T): T => values.find(v => v === value) ?? fallback;
-export function readSubView(params: URLSearchParams, month: string): SubViewState {
+/** storedView：本机记住的视图，只在网址没有 view 参数时使用 */
+export function readSubView(params: URLSearchParams, month: string, storedView?: string | null): SubViewState {
   const calendar = params.get('month');
   return {
     search: params.get('q') ?? '', smart: enumValue(params.get('smart'), SMART, 'all'), categories: getAll(params, 'categoryId'), sources: getAll(params, 'accountId'),
     cycles: getAll(params, 'cycle').filter((v): v is CycleFilter => CYCLES.some(c => c === v)), currencies: getAll(params, 'currency'),
     includeCancelled: params.get('cancelled') === '1', sort: enumValue(params.get('sort'), SORTS, 'next'), group: enumValue(params.get('group'), GROUPS, 'status'),
-    view: enumValue(params.get('view'), VIEWS, 'list'), month: calendar && /^\d{4}-\d{2}$/.test(calendar) && isIsoDate(`${calendar}-01`) ? calendar : month,
+    view: enumValue(params.get('view') ?? storedView ?? null, VIEWS, 'list'), month: calendar && /^\d{4}-\d{2}$/.test(calendar) && isIsoDate(`${calendar}-01`) ? calendar : month,
   };
 }
 export function writeSubView(state: SubViewState, defaultMonth: string): URLSearchParams {
@@ -143,4 +145,44 @@ export function writeSubView(state: SubViewState, defaultMonth: string): URLSear
   for (const [field, key] of [['categories', 'categoryId'], ['sources', 'accountId'], ['cycles', 'cycle'], ['currencies', 'currency']] as const) setAll(p, key, state[field]);
   if (state.includeCancelled) p.set('cancelled', '1');
   return p;
+}
+
+/** 已选条件标签：每个条件一枚（多选维度每个值各一枚），删一枚只去掉那一个条件 */
+export interface SubFilterTag { key: string; field: 'search' | 'smart' | 'categories' | 'sources' | 'cycles' | 'currencies' | 'includeCancelled'; value: string }
+const MULTI_FIELDS = ['categories', 'sources', 'cycles', 'currencies'] as const;
+export function subFilterTags(state: SubViewState): SubFilterTag[] {
+  const tags: SubFilterTag[] = [];
+  const search = state.search.trim();
+  if (search) tags.push({ key: 'search', field: 'search', value: search });
+  if (state.smart !== 'all') tags.push({ key: 'smart', field: 'smart', value: state.smart });
+  for (const field of MULTI_FIELDS) for (const value of state[field]) tags.push({ key: `${field}:${value}`, field, value });
+  if (state.includeCancelled) tags.push({ key: 'includeCancelled', field: 'includeCancelled', value: '' });
+  return tags;
+}
+export function removeSubFilter(state: SubViewState, tag: SubFilterTag): SubViewState {
+  if (tag.field === 'search') return { ...state, search: '' };
+  if (tag.field === 'smart') return { ...state, smart: 'all' };
+  if (tag.field === 'includeCancelled') return { ...state, includeCancelled: false };
+  const field = tag.field;
+  return { ...state, [field]: (state[field] as string[]).filter(v => v !== tag.value) };
+}
+/** 全部清除：去掉搜索、视角与弹层条件；排序、分组、视图与日历月份是浏览方式，不算筛选 */
+export function clearSubFilters(state: SubViewState): SubViewState {
+  const { sort, group, view, month } = state;
+  return { ...defaultSubView(month), sort, group, view };
+}
+/** 「更多筛选」按钮上的数量：弹层里每个已选值算一个，包含已取消算一个 */
+export function moreFilterCount(state: SubViewState): number {
+  return MULTI_FIELDS.reduce((n, f) => n + state[f].length, 0) + (state.includeCancelled ? 1 : 0);
+}
+/** 当前扣费周期已过去的百分比：上一个扣费日 → 下一期扣费日；扣费日已到为 100，第一期之前为 0，没有下一期为 null */
+export function cycleProgress(s: Subscription, today: string): number | null {
+  if (!s.next) return null;
+  const next = s.next.due;
+  if (next <= today) return 100;
+  const rule = { ...s, anchorDay: dayOfMonth(s.startDate) };
+  let previous: string | null = null;
+  for (let d = s.startDate; d < next; d = nextDue(rule, d)) previous = d;
+  if (!previous || today <= previous) return 0;
+  return Math.round(diffDays(today, previous) * 100 / diffDays(next, previous));
 }

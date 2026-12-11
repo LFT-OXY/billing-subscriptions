@@ -1,9 +1,12 @@
 // 筛选共用件：切换小标签、可删条件标签、来源分组勾选列表（样式见设计规范「筛选收拢」）
-import { useState, type ReactNode } from 'react';
-import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Check, ChevronDown, Search, SlidersHorizontal, X } from 'lucide-react';
 import { cn } from 'cn';
 import { t } from '@/lib/i18n';
 import { Input } from '@/components/ui/input';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { Account } from '@/lib/types';
 
 const c = t.ui.controls;
@@ -147,5 +150,63 @@ export function SourceList({ groups, value, onChange, label }: { groups: SourceG
         <button type="button" onClick={() => onChange([])} className="mt-1 px-2.5 py-1 text-[14px] font-medium text-accent-text hover:underline">{c.clearSources}</button>
       )}
     </div>
+  );
+}
+
+const DESKTOP = '(min-width: 768px)';
+/** 桌面用弹层、手机用底部抽屉：跟随视口宽度切换 */
+export function useDesktop() {
+  return useSyncExternalStore(
+    (cb) => { const m = window.matchMedia(DESKTOP); m.addEventListener('change', cb); return () => m.removeEventListener('change', cb); },
+    () => window.matchMedia(DESKTOP).matches,
+  );
+}
+
+/**
+ * 「筛选」按钮与面板（交易页、订阅页共用）：桌面弹层（约 380px），手机底部抽屉；条件改了立刻生效，「完成」只是收起。
+ * 有条件时按钮变主按钮并带数量；底部「清除条件」只清面板里的条件
+ */
+export function FilterPanel({ label, countLabel, clearLabel, count, onClear, className, children }: { label: string; countLabel: (n: number) => string; clearLabel: string; count: number; onClear: () => void; className?: string; children: ReactNode }) {
+  const desktop = useDesktop();
+  const [open, setOpen] = useState(false);
+  const trigger = (
+    <>
+      <SlidersHorizontal aria-hidden />
+      {label}
+      {count > 0 && <span className="num grid h-5 min-w-5 place-items-center rounded-full bg-white/25 px-1.5 text-[13px] font-semibold">{count}</span>}
+    </>
+  );
+  const triggerClass = cn(buttonVariants({ variant: count ? 'default' : 'secondary' }), 'h-11 min-w-0 justify-center', className);
+  const name = count ? countLabel(count) : label;
+  const footer = (
+    <div className="flex shrink-0 items-center justify-between border-t border-sep pt-3">
+      <Button variant="ghost" onClick={onClear}>{clearLabel}</Button>
+      <Button onClick={() => setOpen(false)}>{t.ui.common.done}</Button>
+    </div>
+  );
+  // 条件区单独滚动，底部「清除条件」「完成」始终在面板里看得到（来源多时出现搜索框，内容会变长）
+  const body = <div className="-mx-1 grid min-h-0 flex-1 gap-4 overflow-y-auto px-1 pb-1">{children}</div>;
+  if (desktop) {
+    return (
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger aria-label={name} className={triggerClass}>{trigger}</PopoverTrigger>
+        <PopoverContent align="end" className="max-h-[calc(100dvh-120px)] w-[380px] gap-4 overflow-hidden p-4">
+          {body}
+          {footer}
+        </PopoverContent>
+      </Popover>
+    );
+  }
+  return (
+    <>
+      <button type="button" aria-label={name} aria-haspopup="dialog" className={triggerClass} onClick={() => setOpen(true)}>{trigger}</button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="flex flex-col overflow-hidden">
+          <DialogTitle className="shrink-0 pr-10 text-[19px] font-semibold">{label}</DialogTitle>
+          {body}
+          {footer}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

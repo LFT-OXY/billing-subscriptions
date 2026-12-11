@@ -9,7 +9,10 @@
 - `filterSubscriptions(items, state, today, categories?)`、`subscriptionOverview(items, all, filtered, categories?)`。
 - `sortSubscriptions(items, sort)`、`groupSubscriptions(items, group, categories?)`、`bentoSubscriptions(items)`。
 - `forecastMonth(items, 'YYYY-MM')`、`forecastYear(items, year)`；输出金额为人民币分。
-- `readSubView(URLSearchParams, defaultMonth)`、`writeSubView(state, defaultMonth)`，多值参数复用 `getAll/setAll`。
+- `readSubView(URLSearchParams, defaultMonth, storedView?)`、`writeSubView(state, defaultMonth)`，多值参数复用 `getAll/setAll`。`storedView` 是本机记住的视图，只在网址没有 `view` 时使用；无效值回退 `list`（工单 03）。
+- 枚举取值与顺序 `SMART`、`SORTS`、`GROUPS`、`VIEWS`、`CYCLES` 从本模块导出，网址解析与界面选项共用，页面不另写一份（工单 03）。
+- 已选条件（工单 03）：`subFilterTags(state) -> { key, field, value }[]`（顺序：搜索（去首尾空格）、视角、分类、来源、周期、币种各值、包含已取消；默认状态为空）；`removeSubFilter(state, tag)` 只去掉该值；`clearSubFilters(state)` 清空全部筛选、保留 `sort/group/view/month`；`moreFilterCount(state)` = 弹层四个多选维度的值数 + 包含已取消（搜索与视角不算）。
+- `cycleProgress(sub, today) -> number | null`（工单 03）：当前周期已过去的百分比，上一扣费日按 `nextDue` 从 `startDate` 推到 `next.due` 之前（月末锚定）；`next.due <= today` 为 100，第一期之前为 0，没有 `next` 为 null。
 - `url:https://…` 在浏览器中显示依赖生产 CSP 的 `img-src https:`；只放宽图片来源，`script-src 'self'` 等其他指令不变。`tests/http.test.ts` 与 `e2e/flows.spec.ts` 分别验证响应头和真实加载，不能只用开发服务器验证。
 - `resolveSubscriptionIcon(icon, name, category?) -> {key, image}`，`SUBSCRIPTION_ICON_PRESETS/KEYS` 为可枚举的唯一清单。
 
@@ -39,9 +42,15 @@
 - 基础：`openai` 原键兼容，原 `layoutId` 仍挂在同一个 `motion.span`。
 - 坏：用最早未处理的 `next.due` 独断近期计划，日付历史未付会遮住接下来七天；用免费试用金额求汇率会除零。
 
+### 页面接线（工单 03，`src/pages/Subscriptions.tsx`）
+
+- 列表接口总是带已取消（`useSubscriptions(true)`），「包含已取消」在前端筛选；总览用 `subscriptionOverview(matched, 非取消全部, hasSubFilters(state), cats)`。
+- 视图偏好：`localStorage` 键 `bs.subView`，只在用户点分段控件时写；读写抛 `DOMException`（禁用或已满）按没有记录处理，其他异常照抛。当前只接入 `list`（`AVAILABLE_VIEWS`），网址或记录里的其他视图先按 `list` 处理且不写进网址，工单 04 接入后放开。
+- 年付等远期订阅如果接口没有生成下一期（`next` 为 null），列表「下次扣费」显示「—」、没有进度条；这是接口只返回已生成期的现状，不在前端推算。
+
 ## 6. 测试
 
-- `tests/subscription-view.test.ts`：组合过滤、取消项、分组、权重、月底与跨年、试用换算、URL 往返，以及已到期 `next` 不遮住近期计划。
+- `tests/subscription-view.test.ts`：组合过滤、取消项、分组、权重、月底与跨年、试用换算、URL 往返，以及已到期 `next` 不遮住近期计划；工单 03 加视图本地偏好、已选条件标签（增删、全部清除、更多筛选数量）与周期进度（月末锚定、已到期、第一期、无下一期）。
 - `tests/subscription-icons.test.ts`：键清单、编码与协议、自动匹配、渲染属性。
 - `tests/list-order.test.ts`：列表/详情/总览期/统计返回分类路径且不改写空 icon。
 - 真实浏览器图片失败检查在任务 `screenshots/` 的取证记录；静态渲染测试不冒充 `onError` 测试。

@@ -1,6 +1,6 @@
-import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, Download, FileText, Info, PenLine, RotateCcw, Search, SlidersHorizontal, Trash2, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, Download, FileText, Info, PenLine, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Card, categoryItems, ConfirmDialog, EmptyState, ErrorState, Field, Money, PageHeader, SkeletonRows, StatusTag, mdw } from '@/components/common';
-import { FilterTags, groupSources, SourcePicker, ToggleChips } from '@/components/filters';
+import { FilterPanel, FilterTags, groupSources, SourcePicker, ToggleChips } from '@/components/filters';
 import { Select } from '@/components/ui/select';
 import { DatePicker } from '@/components/ui/calendar';
 import { useQuickAdd } from '@/components/QuickAdd';
@@ -42,15 +42,6 @@ function presetRange(p: Preset, today: string): [string, string] {
   if (p === 'last30') return [addDays(today, -29), today];
   if (p === 'year') return [`${today.slice(0, 4)}-01-01`, `${today.slice(0, 4)}-12-31`];
   return ['', ''];
-}
-
-const DESKTOP = '(min-width: 768px)';
-/** 桌面用弹层、手机用底部抽屉：跟随视口宽度切换 */
-function useDesktop() {
-  return useSyncExternalStore(
-    (cb) => { const m = window.matchMedia(DESKTOP); m.addEventListener('change', cb); return () => m.removeEventListener('change', cb); },
-    () => window.matchMedia(DESKTOP).matches,
-  );
 }
 
 export function Transactions() {
@@ -169,7 +160,7 @@ function FilterBar({ params, update }: { params: URLSearchParams; update: Update
             onKeyDown={(e) => e.key === 'Enter' && update({ keyword: (e.target as HTMLInputElement).value.trim() })} onBlur={(e) => update({ keyword: e.target.value.trim() })} />
         </div>
         <DateButton from={params.get('from') ?? ''} to={params.get('to') ?? ''} onChange={(from, to) => update({ from, to })} />
-        <FilterPanel count={tags.length} onClear={clearPanel}>{panel}</FilterPanel>
+        <FilterPanel label={x.filter} countLabel={x.filterCount} clearLabel={x.clearFilters} count={tags.length} onClear={clearPanel}>{panel}</FilterPanel>
       </div>
       <FilterTags tags={tags} onClearAll={clearPanel} />
     </div>
@@ -202,52 +193,6 @@ function DateButton({ from, to, onChange }: { from: string; to: string; onChange
         </div>
       </PopoverContent>
     </Popover>
-  );
-}
-
-/** 「筛选」按钮与面板：桌面弹层（约 380px），手机底部抽屉；条件改了立刻生效，「完成」只是收起 */
-function FilterPanel({ count, onClear, children }: { count: number; onClear: () => void; children: ReactNode }) {
-  const desktop = useDesktop();
-  const [open, setOpen] = useState(false);
-  const trigger = (
-    <>
-      <SlidersHorizontal aria-hidden />
-      {x.filter}
-      {count > 0 && <span className="num grid h-5 min-w-5 place-items-center rounded-full bg-white/25 px-1.5 text-[13px] font-semibold">{count}</span>}
-    </>
-  );
-  const triggerClass = cn(buttonVariants({ variant: count ? 'default' : 'secondary' }), 'h-11 min-w-0 justify-center');
-  const label = count ? x.filterCount(count) : x.filter;
-  const footer = (
-    <div className="flex shrink-0 items-center justify-between border-t border-sep pt-3">
-      <Button variant="ghost" onClick={onClear}>{x.clearFilters}</Button>
-      <Button onClick={() => setOpen(false)}>{t.ui.common.done}</Button>
-    </div>
-  );
-  // 条件区单独滚动，底部「清除条件」「完成」始终在面板里看得到（来源多时出现搜索框，内容会变长）
-  const body = <div className="-mx-1 grid min-h-0 flex-1 gap-4 overflow-y-auto px-1 pb-1">{children}</div>;
-  if (desktop) {
-    return (
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger aria-label={label} className={triggerClass}>{trigger}</PopoverTrigger>
-        <PopoverContent align="end" className="max-h-[calc(100dvh-120px)] w-[380px] gap-4 overflow-hidden p-4">
-          {body}
-          {footer}
-        </PopoverContent>
-      </Popover>
-    );
-  }
-  return (
-    <>
-      <button type="button" aria-label={label} aria-haspopup="dialog" className={triggerClass} onClick={() => setOpen(true)}>{trigger}</button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex flex-col overflow-hidden">
-          <DialogTitle className="shrink-0 pr-10 text-[19px] font-semibold">{x.filter}</DialogTitle>
-          {body}
-          {footer}
-        </DialogContent>
-      </Dialog>
-    </>
   );
 }
 

@@ -162,12 +162,12 @@ export function categoryItems(cats: Category[], { withParent = false, selected, 
     })),
   ];
 }
-export function Segmented<T extends string>({ value, options, onChange, label, className }: { value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; label: string; className?: string }) {
+export function Segmented<T extends string>({ value, options, onChange, label, className }: { value: T; options: { value: T; label: ReactNode; disabled?: boolean }[]; onChange: (v: T) => void; label: string; className?: string }) {
   return (
     <div role="radiogroup" aria-label={label} className={cn('inline-flex rounded-[12px] bg-fill p-[3px]', className)}>
       {options.map((o) => (
-        <button key={o.value} type="button" role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)}
-          className={cn('num flex-1 rounded-[9px] px-2.5 py-1.5 sm:px-3.5 text-[14px] font-semibold whitespace-nowrap transition-colors duration-150', value === o.value ? 'bg-seg-on text-text shadow-[0_1px_3px_rgba(0,0,0,.12)]' : 'text-seg-off hover:text-text')}>
+        <button key={o.value} type="button" role="radio" aria-checked={value === o.value} disabled={o.disabled} onClick={() => onChange(o.value)}
+          className={cn('num flex-1 rounded-[9px] px-2.5 py-1.5 sm:px-3.5 text-[14px] font-semibold whitespace-nowrap transition-colors duration-150 disabled:opacity-50', value === o.value ? 'bg-seg-on text-text shadow-[0_1px_3px_rgba(0,0,0,.12)]' : 'text-seg-off enabled:hover:text-text')}>
           {o.label}
         </button>
       ))}
@@ -194,7 +194,7 @@ export function ConfirmDialog({ open, onOpenChange, title, body, confirmLabel, o
 }
 
 export const md = (d: string) => t.date.md(d);
-const weekday = (d: string) => t.date.weekday(weekdayIndex(d));
+export const weekday = (d: string) => t.date.weekday(weekdayIndex(d));
 export const mdw = (d: string) => `${md(d)} ${weekday(d)}`;
 /** 时间戳按本地时区显示到分钟 */
 export const dateTime = (iso: string) => new Date(iso).toLocaleString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });

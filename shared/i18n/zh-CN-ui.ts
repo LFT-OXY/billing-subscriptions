@@ -42,9 +42,36 @@ export const ui = {
   },
   subs: {
     uncategorized: '未分类', cycles: { day: '按天', week: '周付', month: '月付', quarter: '季付', year: '年付' },
-    title: '订阅', countActive: (n: number) => `${n} 个扣费中`, add: '添加订阅', perMonth: '每月约', perYear: '每年约', active: '扣费中', noRenew: '不续费', cancelled: '已退订',
+    title: '订阅', add: '添加订阅',
     account: '扣款来源', next: '下次扣费', monthly: (s: string) => `${s}/月`, yearly: (s: string) => `${s}/年`, emptyTitle: '还没有订阅', emptyLead: '把会员、云服务、服务器、房租和保险都加进来，到期前提醒你，也可以到期自动记一笔。',
-    count: (n: number) => `${n} 个`, showCancelled: '显示已退订',
+    // 页头副标题：未筛选时说总数与最近一次扣费，筛选时说匹配条数与月均
+    summary: (n: number, next: string | null) => (next ? `${n} 项订阅，下一次扣费在 ${next}。` : `${n} 项订阅。`), summaryFiltered: (n: number, m: string) => `当前筛选 ${n} 项，月均 ${m}。`,
+    overview: {
+      title: '本月固定支出', scopeAll: '全部订阅', scopeFiltered: '筛选结果', scopeNone: '筛选无结果',
+      monthly: '月均', yearly: '年化', countAll: '生效', countFiltered: '匹配', countUnit: '项',
+      monthlyHintAll: '全部订阅折算月均', monthlyHintFiltered: '当前筛选范围内的月均', yearlyHint: '按 12 个月累计', countHintAll: '不含已取消', countHintFiltered: '符合当前筛选条件',
+      structure: '成本结构', categories: (n: number) => `${n} 个分类`, noCost: '暂无支出', legend: (name: string, pct: string) => `${name} ${pct}`, moreCategories: (n: number) => `另有 ${n} 类`,
+      noteAll: (n: number) => `全部 ${n} 项 · 以人民币折算，年化为未来 12 个月预估。`,
+      shareLabel: '占全部月均', noteFiltered: (n: number) => `（全部 ${n} 项生效订阅）；已取消的订阅只供查看，不计入支出。`, noteNone: '当前筛选没有匹配项，调整条件后会同步重算。',
+    },
+    filter: {
+      search: '搜索订阅', searchPh: '搜索名称、备注、分类或付款来源', clearSearch: '清空搜索', smart: '智能视角',
+      smarts: { all: '全部', due7d: '7 天内扣费', payable: '待标已付', trial: '试用中', annual: '年付大额', 'no-renew': '不续费' } as Record<string, string>,
+      more: '更多筛选', moreCount: (n: number) => `更多筛选，已选 ${n} 个条件`, clearPanel: '清除条件',
+      category: '分类', source: '付款来源', cycle: '周期', currency: '币种', includeCancelled: '包含已取消', includeCancelledHint: '可以查看已取消的订阅，但不计入月均与年化',
+      searchTag: (q: string) => `搜索：${q}`,
+      sort: '排序', sorts: { next: '下次扣费最近', monthly: '月均从高到低', yearly: '年化从高到低', name: '名称' } as Record<string, string>,
+      sortNotes: { next: '按下次扣费排序', monthly: '按月均从高到低', yearly: '按年化从高到低', name: '按名称排序' } as Record<string, string>,
+      group: '分组', groups: { status: '按状态', category: '按分类', source: '按付款来源', cycle: '按周期' } as Record<string, string>,
+      view: '视图', views: { list: '精炼列表', bento: '成本墙', calendar: '续费日历', source: '付款来源' } as Record<string, string>,
+      noMatchTitle: '没有匹配的订阅', noMatchLead: '换个关键词，或减少几个筛选条件试试。', clearAll: '清除筛选',
+    },
+    list: {
+      topline: '项订阅 · 组内金额按月折算',
+      columns: { sub: '订阅', category: '分类', source: '付款来源', next: '下次扣费', amount: '折算金额', status: '状态' },
+      subtotal: '组内月均',
+      dueToday: '今天扣费', dueIn: (n: number) => `${n} 天后`, overdue: (n: number) => `已过 ${n} 天`,
+    },
   },
   subDetail: {
     back: '订阅', next: '下次扣费', avg: '月均 / 年均', since: '开始于', daysLeft: (n: number) => `${n} 天后`, noNext: '没有待扣的期',

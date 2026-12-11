@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Category, Subscription } from '@/lib/types';
-import { bentoSubscriptions, defaultSubView, filterSubscriptions, forecastMonth, forecastYear, groupSubscriptions, hasSubFilters, readSubView, sortSubscriptions, subscriptionOverview, writeSubView } from '@/lib/subscription-view';
+import { bentoSubscriptions, clearSubFilters, cycleProgress, defaultSubView, filterSubscriptions, forecastMonth, forecastYear, groupSubscriptions, hasSubFilters, moreFilterCount, readSubView, removeSubFilter, sortSubscriptions, subFilterTags, subscriptionOverview, writeSubView } from '@/lib/subscription-view';
 
 const today = '2026-12-28';
 const state = (x: Partial<ReturnType<typeof defaultSubView>> = {}) => ({ ...defaultSubView('2026-12'), ...x });
@@ -124,5 +124,60 @@ describe('URL 状态', () => {
     expect(writeSubView(state(), '2026-12').toString()).toBe('');
     expect(readSubView(new URLSearchParams('smart=oops&sort=bad&view=bogus&group=bad&month=2026-13&cycle=bad&cycle=month&categoryId=&currency=USD'), '2026-12')).toEqual(state({ cycles: ['month'], currencies: ['USD'] }));
     expect(readSubView(new URLSearchParams('view=bento'), '2026-12').view).toBe('bento');
+  });
+});
+
+describe('视图本地偏好', () => {
+  it('URL 没有 view 时用已记住的视图，URL 显式 view 优先，记录无效或没有时为 list', () => {
+    expect(readSubView(new URLSearchParams(''), '2026-12', 'bento').view).toBe('bento');
+    expect(readSubView(new URLSearchParams('view=list'), '2026-12', 'bento').view).toBe('list');
+    expect(readSubView(new URLSearchParams('view=calendar'), '2026-12', 'bento').view).toBe('calendar');
+    expect(readSubView(new URLSearchParams(''), '2026-12', 'grid').view).toBe('list');
+    expect(readSubView(new URLSearchParams(''), '2026-12', null).view).toBe('list');
+  });
+});
+
+describe('已选条件标签', () => {
+  const busy = state({ search: ' 云 ', smart: 'due7d', categories: ['cloud', 'ai'], sources: ['card'], cycles: ['year'], currencies: ['USD'], includeCancelled: true, sort: 'monthly', group: 'source', view: 'bento', month: '2027-01' });
+  it('每个条件一枚标签，按搜索、视角、分类、来源、周期、币种、包含已取消排列；默认状态没有标签', () => {
+    expect(subFilterTags(busy).map(x => [x.field, x.value])).toEqual([
+      ['search', '云'], ['smart', 'due7d'], ['categories', 'cloud'], ['categories', 'ai'], ['sources', 'card'], ['cycles', 'year'], ['currencies', 'USD'], ['includeCancelled', ''],
+    ]);
+    expect(new Set(subFilterTags(busy).map(x => x.key)).size).toBe(8);
+    expect(subFilterTags(state())).toEqual([]);
+    expect(subFilterTags(state({ search: '   ' }))).toEqual([]);
+  });
+  it('删一枚标签只去掉这一个条件，其余条件、排序、分组、视图不变', () => {
+    const tags = subFilterTags(busy);
+    const find = (field: string, value = '') => tags.find(x => x.field === field && (!value || x.value === value))!;
+    expect(removeSubFilter(busy, find('categories', 'cloud'))).toEqual({ ...busy, categories: ['ai'] });
+    expect(removeSubFilter(busy, find('search'))).toEqual({ ...busy, search: '' });
+    expect(removeSubFilter(busy, find('smart'))).toEqual({ ...busy, smart: 'all' });
+    expect(removeSubFilter(busy, find('includeCancelled'))).toEqual({ ...busy, includeCancelled: false });
+    expect(removeSubFilter(busy, find('currencies'))).toEqual({ ...busy, currencies: [] });
+  });
+  it('全部清除去掉所有筛选条件，保留排序、分组、视图与月份', () => {
+    const cleared = clearSubFilters(busy);
+    expect(cleared).toEqual(state({ sort: 'monthly', group: 'source', view: 'bento', month: '2027-01' }));
+    expect(hasSubFilters(cleared)).toBe(false);
+  });
+  it('「更多筛选」数量只算弹层里的条件：每个已选值各算一个，包含已取消算一个，搜索与视角不算', () => {
+    expect(moreFilterCount(busy)).toBe(6);
+    expect(moreFilterCount(state({ search: 'x', smart: 'trial' }))).toBe(0);
+  });
+});
+
+describe('扣费周期进度', () => {
+  const monthly = (startDate: string, next: string) => sub('m', { startDate, next: due(next) });
+  it('按上一个扣费日到下一个扣费日之间已过去的天数取整百分比', () => {
+    expect(cycleProgress(monthly('2026-11-10', '2026-12-10'), '2026-11-25')).toBe(50);
+    // 月末锚定：上一期落在 2 月 28 日，周期 31 天，已过 2 天
+    expect(cycleProgress(monthly('2026-01-31', '2026-03-31'), '2026-03-02')).toBe(6);
+  });
+  it('扣费日已到或已过为 100；第一期还没开始为 0；没有下一期为 null', () => {
+    expect(cycleProgress(monthly('2026-11-10', '2026-12-10'), '2026-12-10')).toBe(100);
+    expect(cycleProgress(monthly('2026-11-10', '2026-12-10'), '2026-12-20')).toBe(100);
+    expect(cycleProgress(monthly('2027-01-05', '2027-01-05'), '2026-12-28')).toBe(0);
+    expect(cycleProgress(sub('none'), '2026-12-28')).toBeNull();
   });
 });
