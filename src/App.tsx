@@ -14,6 +14,7 @@ import { Import } from '@/pages/Import';
 import { Onboarding } from '@/pages/Onboarding';
 import { Overview } from '@/pages/Overview';
 import { Reports } from '@/pages/Reports';
+import { Reimbursements } from '@/pages/Reimbursements';
 import { Settings } from '@/pages/Settings';
 import { SubscriptionDetail } from '@/pages/SubscriptionDetail';
 import { Subscriptions } from '@/pages/Subscriptions';
@@ -66,6 +67,7 @@ export function App() {
             <Route path="/drafts" element={<Drafts />} />
             <Route path="/transactions" element={<Transactions />} />
             <Route path="/reports" element={<Reports />} />
+            <Route path="/reimbursements" element={me.data.settings.reimbursementsEnabled ? <Reimbursements /> : <Navigate to="/settings?section=personal" replace />} />
             <Route path="/catalog" element={<Catalog />} />
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/import" element={<Import />} />

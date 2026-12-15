@@ -12,7 +12,7 @@ import { CURRENCIES, CURRENCY_CODES, convertFromBase, convertToBase, formatMoney
 import type { DB } from '../db/index.ts';
 import {
   accounts, aiCatalogOps, attachments, categories, categoryRules, drafts, fxOverrides, fxRates, importBatches, ledgers, merchantAliases, merchantMerges, merchants, payMethodMaps,
-  reminders, subscriptionIcons, subscriptionPeriods, subscriptions, transactions, userSettings, isTheme, type AttachmentType, type MergeSnapshot, type Theme,
+  reimbursements, reminders, subscriptionIcons, subscriptionPeriods, subscriptions, transactions, userSettings, isTheme, type AttachmentType, type MergeSnapshot, type Theme,
 } from '../db/schema.ts';
 import { classifyRow } from '../domain/classify.ts';
 import { expectedFor, firstDueFrom, nextDue, perMonthFactor } from '../domain/cycle.ts';
@@ -25,6 +25,8 @@ import { notFound, rule, RowsRuleError, RuleError, type Result, type RowError } 
 import { rateFor, type FxDay } from './fx.ts';
 import { revokeAllApiTokens } from './api-tokens.ts';
 import { exportChannels, restoreChannels } from './notify.ts';
+import { exportReimbursements, parseReimbursementBackup, restoreReimbursements } from './reimbursements.ts';
+import { reimbursementMessages } from './reimbursement-messages.ts';
 
 export interface LedgerScope {
   ledgerId: string;
@@ -2435,6 +2437,7 @@ export class LedgerService {
       data[name] = (this.db.select().from(table).where(eq(table.ledgerId, this.ledgerId)).orderBy(sql`rowid`).all() as Record<string, unknown>[])
         .map(({ ledgerId: _l, ...rest }) => (name === 'attachments' || name === 'subscriptionIcons' ? { ...rest, content: (rest.content as Buffer).toString('base64') } : rest));
     }
+    data.reimbursements = exportReimbursements(this.db, this.scope.userId);
     const settings = this.db.select().from(userSettings).where(eq(userSettings.userId, this.scope.userId)).get();
     const { userId: _u, ...s } = settings ?? { userId: '' };
     // 通知渠道只带类型开关与服务器地址，不含 device key
@@ -2443,15 +2446,18 @@ export class LedgerService {
   /** 恢复到空账本：所有 ID 重新生成，引用随之改写 */
   restoreAll(dump: unknown): Result {
     const d = dump as ReturnType<LedgerService['exportAll']>;
-    if (!d || d.app !== 'billing-subscriptions' || d.format !== 1 || typeof d.data !== 'object') rule(t.rule.restoreInvalid);
+    if (!d || d.app !== 'billing-subscriptions' || d.format !== 1 || !d.data || typeof d.data !== 'object' || Array.isArray(d.data)) rule(t.rule.restoreInvalid);
+    if (d.settings !== undefined && (!d.settings || typeof d.settings !== 'object' || Array.isArray(d.settings))) rule(t.rule.restoreInvalid);
     return this.atomic(() => {
       const count = (tb: typeof accounts | typeof transactions | typeof subscriptions) => this.db.select({ n: sql<number>`count(*)` }).from(tb).where(eq(tb.ledgerId, this.ledgerId)).get()!.n;
       if (count(accounts) + count(transactions) + count(subscriptions)) rule(t.rule.restoreNeedsEmpty);
+      if (this.db.select({ id: reimbursements.id }).from(reimbursements).where(eq(reimbursements.userId, this.scope.userId)).limit(1).get()) rule(reimbursementMessages.restoreNeedsEmpty);
+      const reimbursementRows = parseReimbursementBackup(d.data.reimbursements);
       this.db.delete(categories).where(eq(categories.ledgerId, this.ledgerId)).run();
       // 恢复后分类与商户 id 全部换新，旧幂等结果里的 id 失效
       this.db.delete(aiCatalogOps).where(eq(aiCatalogOps.ledgerId, this.ledgerId)).run();
       const map = new Map<string, string>();
-      for (const rows of Object.values(d.data)) if (Array.isArray(rows)) for (const r of rows) if (r && typeof r.id === 'string') map.set(r.id, randomUUID());
+      for (const [name, rows] of Object.entries(d.data)) if (name !== 'reimbursements' && Array.isArray(rows)) for (const r of rows) if (r && typeof r.id === 'string') map.set(r.id, randomUUID());
       // AI 草稿的批次没有对应的记录行（不同于导入批次），同样换新 id，保持同批草稿仍归一批
       if (Array.isArray(d.data.drafts)) for (const r of d.data.drafts) if (r?.source === 'ai' && typeof r.batchId === 'string' && !map.has(r.batchId)) map.set(r.batchId, randomUUID());
       // 引用只能指向文件里自己的记录（防止和其他账本串联）。必填的引用列对不上就整份拒绝；
@@ -2508,11 +2514,14 @@ export class LedgerService {
           this.db.insert(table).values(row as never).run();
         }
       }
+      restoreReimbursements(this.db, this.scope.userId, reimbursementRows);
       if (d.settings) {
-        const { timezone, theme, reduceMotion, glassTint = 'clear' } = d.settings as { timezone?: unknown; theme?: unknown; reduceMotion?: unknown; glassTint?: unknown };
+        const { timezone, theme, reduceMotion, glassTint = 'clear', reimbursementsEnabled = false } = d.settings as { timezone?: unknown; theme?: unknown; reduceMotion?: unknown; glassTint?: unknown; reimbursementsEnabled?: unknown };
         // 色调是后加的设置：旧备份里没有时取默认清透，有但不合法时整份拒绝
-        if (typeof timezone !== 'string' || !isValidTimeZone(timezone) || !isTheme(theme) || !isGlassTint(glassTint)) rule(t.rule.restoreInvalid);
-        this.db.update(userSettings).set({ timezone: timezone as string, theme: theme as Theme, reduceMotion: !!reduceMotion, glassTint: glassTint as GlassTint }).where(eq(userSettings.userId, this.scope.userId)).run();
+        if (typeof timezone !== 'string' || !isValidTimeZone(timezone) || !isTheme(theme) || !isGlassTint(glassTint) || typeof reimbursementsEnabled !== 'boolean') return rule(t.rule.restoreInvalid);
+        this.db.update(userSettings).set({ timezone: timezone as string, theme: theme as Theme, reduceMotion: !!reduceMotion, glassTint: glassTint as GlassTint, reimbursementsEnabled }).where(eq(userSettings.userId, this.scope.userId)).run();
+      } else {
+        this.db.update(userSettings).set({ reimbursementsEnabled: false }).where(eq(userSettings.userId, this.scope.userId)).run();
       }
       // 导出不含令牌；恢复后旧令牌一律失效，结果文字里说明
       revokeAllApiTokens(this.db, this.scope.userId, new Date());

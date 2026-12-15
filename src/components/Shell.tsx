@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import { motion } from 'motion/react';
-import { BarChart3, Bell, CalendarCheck, Download, Inbox, LayoutGrid, List, LogOut, Plus, Repeat, Search, Settings, Tags, Wallet, X } from 'lucide-react';
+import { BarChart3, Bell, CalendarCheck, Download, Inbox, LayoutGrid, List, LogOut, Plus, ReceiptText, Repeat, Search, Settings, Tags, Wallet, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -24,9 +24,10 @@ const TABS = [
   { to: '/drafts', key: 'drafts', label: n.drafts, icon: Inbox },
   { to: '/transactions', key: 'transactions', label: n.transactions, icon: List },
   { to: '/reports', key: 'reports', label: n.reports, icon: BarChart3 },
+  { to: '/reimbursements', key: 'reimbursements', label: n.reimbursements, icon: ReceiptText },
 ] as const;
 const PAGE_NAMES: [RegExp, string][] = [
-  [/^\/subscriptions/, n.subscriptions], [/^\/drafts/, n.drafts], [/^\/transactions/, n.transactions], [/^\/reports/, n.reports], [/^\/catalog/, n.catalog], [/^\/accounts/, n.accounts], [/^\/import/, n.import], [/^\/settings/, n.settings], [/^\/$/, n.overview],
+  [/^\/subscriptions/, n.subscriptions], [/^\/drafts/, n.drafts], [/^\/transactions/, n.transactions], [/^\/reports/, n.reports], [/^\/reimbursements/, n.reimbursements], [/^\/catalog/, n.catalog], [/^\/accounts/, n.accounts], [/^\/import/, n.import], [/^\/settings/, n.settings], [/^\/$/, n.overview],
 ];
 const activeTab = (path: string) => (path === '/' ? 'overview' : TABS.find((x) => x.to !== '/' && path.startsWith(x.to))?.key ?? null);
 
@@ -92,7 +93,7 @@ function Reminders() {
   );
 }
 
-function AvatarMenu({ username, onLogout }: { username: string; onLogout: () => void }) {
+function AvatarMenu({ username, onLogout, reimbursementsEnabled }: { username: string; onLogout: () => void; reimbursementsEnabled: boolean }) {
   const navigate = useNavigate();
   return (
     <DropdownMenu>
@@ -104,6 +105,7 @@ function AvatarMenu({ username, onLogout }: { username: string; onLogout: () => 
         <DropdownMenuItem onClick={() => navigate('/import')}><Download aria-hidden />{n.import}</DropdownMenuItem>
         {/* 手机底部标签栏只放 4 项，「统计」从这里进；桌面在顶部胶囊里 */}
         <DropdownMenuItem className="md:hidden" onClick={() => navigate('/reports')}><BarChart3 aria-hidden />{n.reports}</DropdownMenuItem>
+        {reimbursementsEnabled && <DropdownMenuItem className="xl:hidden" onClick={() => navigate('/reimbursements')}><ReceiptText aria-hidden />{n.reimbursements}</DropdownMenuItem>}
         <DropdownMenuItem onClick={() => navigate('/catalog')}><Tags aria-hidden />{n.catalog}</DropdownMenuItem>
         <DropdownMenuItem onClick={() => navigate('/settings')}><Settings aria-hidden />{n.settings}</DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -172,9 +174,9 @@ export function Shell({ children, reduceMotion }: { children: ReactNode; reduceM
         <div className="mx-auto grid max-w-[1264px] grid-cols-[1fr_auto_1fr] items-center gap-4 px-8">
           <Brand page={pageName} scrolled={scrolled} />
           <nav aria-label={n.main} className={cn('flex items-center gap-1 rounded-full p-1 transition-[background-color,box-shadow] duration-(--dur-m)', scrolled ? 'glass shadow-pop hairline' : 'bg-fill')}>
-            {TABS.map((tab) => (
+            {TABS.filter((tab) => tab.key !== 'reimbursements' || me.data?.settings.reimbursementsEnabled).map((tab) => (
               <NavLink key={tab.key} to={tab.to} end={tab.to === '/'} data-nav={tab.key} aria-current={active === tab.key ? 'page' : undefined}
-                className="relative flex h-10 items-center rounded-full px-[22px] text-[15px] font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+                className={cn("relative flex h-10 items-center rounded-full px-[22px] text-[15px] font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/50", tab.key === 'reimbursements' && 'hidden xl:flex')}>
                 {active === tab.key && <motion.span layoutId="nav-pill" className="absolute inset-0 rounded-full bg-card shadow-[0_1px_3px_rgba(0,0,0,.1)]" transition={{ type: 'spring', stiffness: 500, damping: 40 }} />}
                 <span className="relative flex items-center">{tab.label}{tab.key === 'drafts' && <DraftBadge count={drafts} />}</span>
               </NavLink>
@@ -186,7 +188,7 @@ export function Shell({ children, reduceMotion }: { children: ReactNode; reduceM
             <button onClick={quick.open} className="flex h-[42px] items-center gap-1.5 rounded-full bg-accent-c px-4 text-[15px] font-semibold text-white shadow-[0_4px_14px_rgba(10,132,255,.35)] hover:bg-[color-mix(in_srgb,var(--accent-c),black_8%)]">
               <Plus className="size-[18px]" aria-hidden />{n.quickAdd}
             </button>
-            {me.data && <AvatarMenu username={me.data.user.username} onLogout={logout} />}
+            {me.data && <AvatarMenu username={me.data.user.username} onLogout={logout} reimbursementsEnabled={me.data.settings.reimbursementsEnabled} />}
           </div>
         </div>
       </header>
@@ -196,7 +198,7 @@ export function Shell({ children, reduceMotion }: { children: ReactNode; reduceM
         <span className={cn('text-[17px] font-semibold transition-opacity duration-(--dur-m)', scrolled ? 'opacity-100' : 'opacity-0')} aria-hidden={!scrolled}>{pageName}</span>
         <div className="flex w-[84px] items-center justify-end gap-1">
           <Reminders />
-          {me.data && <AvatarMenu username={me.data.user.username} onLogout={logout} />}
+          {me.data && <AvatarMenu username={me.data.user.username} onLogout={logout} reimbursementsEnabled={me.data.settings.reimbursementsEnabled} />}
         </div>
       </header>
 

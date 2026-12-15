@@ -29,6 +29,7 @@ import { notifyAdminSettings, notifySettings, saveBark, saveNotifyAdminSettings,
 import type { BarkFetch, ResolveHost } from '../services/notify-bark.ts';
 import { createBindCode, saveTelegramBot, telegramAdminView, testTelegramBot, unbindTelegram } from '../services/telegram-bot.ts';
 import { saveDigest } from '../services/telegram-digest.ts';
+import { ReimbursementService } from '../services/reimbursements.ts';
 
 interface AppConfig {
   dataDir: string;
@@ -235,6 +236,14 @@ export function createApp(deps: AppDeps) {
     db.update(users).set({ onboardedAt: now().toISOString() }).where(eq(users.id, c.get('user').id)).run();
     return c.json({ ok: true });
   });
+
+  const R = (c: Context<Env>) => new ReimbursementService(db, c.get('user').id, now);
+  authed.get('/reimbursements', (c) => c.json(R(c).list(c.req.query())));
+  authed.post('/reimbursements', async (c) => c.json(R(c).create(await body<unknown>(c))));
+  authed.put('/reimbursements/:id', async (c) => c.json(R(c).update(c.req.param('id'), await body<unknown>(c))));
+  authed.post('/reimbursements/:id/paid', async (c) => c.json(R(c).markPaid(c.req.param('id'), await body<unknown>(c))));
+  authed.post('/reimbursements/:id/pending', async (c) => c.json(R(c).markPending(c.req.param('id'), await body<unknown>(c))));
+  authed.delete('/reimbursements/:id', (c) => c.json(R(c).delete(c.req.param('id'), c.req.query('version'))));
 
   // ───────── MCP 令牌（只作用于自己的令牌；管理员接口不读令牌表） ─────────
   authed.get('/mcp-tokens', (c) => c.json({ items: listApiTokens(db, c.get('user').id), limit: TOKEN_LIMIT, endpoint: `${expectedOrigin(c)}/mcp` }));

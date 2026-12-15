@@ -1,7 +1,7 @@
 // 界面文字（zh-CN）。组件里不直接写中文，一律从这里取。
 import { notifyType } from './zh-CN-notify.ts';
 export const ui = {
-  nav: { overview: '总览', subscriptions: '订阅', drafts: '草稿箱', transactions: '交易', reports: '统计', catalog: '分类与商户', accounts: '来源', import: '导入账单', settings: '设置', reminders: '提醒', logout: '退出登录', quickAdd: '记一笔', search: '搜索', searchPlaceholder: '搜索商户或备注', menu: '账号菜单', main: '主导航' },
+  nav: { overview: '总览', subscriptions: '订阅', drafts: '草稿箱', transactions: '交易', reports: '统计', reimbursements: '公司报销', catalog: '分类与商户', accounts: '来源', import: '导入账单', settings: '设置', reminders: '提醒', logout: '退出登录', quickAdd: '记一笔', search: '搜索', searchPlaceholder: '搜索商户或备注', menu: '账号菜单', main: '主导航' },
   common: {
     pickCategory: '请选择分类',
     save: '保存', cancel: '取消', close: '关闭', confirm: '确认', delete: '删除', edit: '编辑', back: '返回', retry: '重试', loading: '加载中', all: '全部', none: '无',
@@ -176,13 +176,29 @@ export const ui = {
     receiptDone: (shown: number, total: number) => (shown < total ? `前 ${shown} 条 · 共 ${total} 条进草稿箱` : `共 ${total} 条进草稿箱`),
   },
   glass: { caption: 'billing-subscriptions' },
+  reimbursements: {
+    title: '公司报销', lead: '记录交给公司的报销，收到款后手动标记；不计入个人收支。', add: '添加报销', edit: '编辑报销',
+    summary: '全部报销汇总', pendingAmount: '未到账金额', paidAmount: '已到账金额', count: (n: number) => `${n} 单`,
+    statusFilter: '到账状态', pending: '未到账', paid: '已到账', all: '全部', purpose: '报销用途', allPurposes: '全部用途',
+    purposes: { travel: '出差', taxi: '打车', server: '服务器', other: '其他' },
+    search: '搜索报销', searchPlaceholder: '搜索事项或备注', clearFilters: '清除筛选',
+    emptyTitle: '还没有报销记录', emptyLead: '把已提交给公司的报销记在这里，之后就能查看还有多少钱没到账。',
+    noMatch: '没有符合条件的报销', noMatchLead: '试试其他到账状态、用途，或清除搜索条件。',
+    titleLabel: '报销事项', titlePlaceholder: '例如：12 月加班打车', amount: '申请金额（人民币元）', amountInvalid: '请填写大于零、最多两位小数的人民币金额',
+    submittedOn: '提交日期', submitted: (date: string) => `${date} 提交`, note: '备注', notePlaceholder: '可填写费用明细、公司报销单号等',
+    markPaid: '标记已到账', markPaidFor: (title: string) => `标记「${title}」已到账`, markedOn: (date: string) => `${date} 标记到账`, undoPaid: '撤销到账标记',
+    more: (title: string) => `管理「${title}」`, editRecord: (title: string) => `编辑「${title}」`,
+    deleteTitle: '删除这条报销记录？', deleteBody: (title: string) => `「${title}」将被删除，此操作不能撤销。个人账单不受影响。`,
+    loadMore: '加载更多', loadingMore: '加载中…', shown: (n: number) => `已显示 ${n} 单`,
+  },
   settings: {
     groupsLabel: '设置分组', groups: { personal: '个人', security: '安全', data: '数据', fx: '汇率', catalog: '分类与商户', ai: 'AI 接入', notify: '通知', admin: '管理' } as Record<string, string>,
     title: '设置', personal: '个人', theme: '主题', themes: { light: '浅色', dark: '深色', system: '跟随系统' } as Record<string, string>, reduceMotion: '减少动效', reduceMotionHint: '关掉卡片展开、飞入和数字滚动，只保留淡入淡出',
     glassTint: '玻璃色调', glassTintHint: '开场卡片和记一笔里来源卡片的颜色', glassTints: { clear: '清透', blue: '蓝', warm: '暖灰' } as Record<string, string>,
+    reimbursements: '公司报销', reimbursementsHint: '开启独立报销页面，不关联个人流水，也不计入个人收支', reimbursementsNote: '默认关闭；关闭后隐藏入口，已录入的报销记录仍会保留', openReimbursements: '打开公司报销',
     timezone: '时区', timezoneHint: '决定「今天」是哪一天，以及订阅何时到期', security: '安全', changePassword: '修改密码', currentPassword: '当前密码', newPassword: '新密码',
     totp: '两步验证（TOTP）', totpOn: '已开启', totpOff: '未开启', totpSetup: '开启两步验证', totpScan: '在验证器 App 里添加这个密钥，或打开下面的链接：', totpCode: '输入 App 里显示的 6 位验证码', totpEnable: '验证并开启', totpDisable: '关闭两步验证',
-    data: '数据', exportJson: '导出全部数据（JSON）', exportJsonHint: '来源、交易、订阅及各期、草稿、规则和设置，可在空账号里原样恢复', exportMergeNote: '合并历史不随导出迁移', exportCsv: '导出交易（CSV）', restore: '从 JSON 恢复', restoreHint: '只能恢复到没有来源、交易和订阅的空账号', restoreMergeNote: '合并历史不随导出迁移，恢复后「最近合并」为空', restoreTitle: '从这个文件恢复？', restoreBody: '会把文件里的全部数据写入当前账号。',
+    data: '数据', exportJson: '导出全部数据（JSON）', exportJsonHint: '来源、交易、订阅及各期、草稿、规则、公司报销和设置，可在空账号里原样恢复', exportMergeNote: '合并历史不随导出迁移', exportCsv: '导出交易（CSV）', restore: '从 JSON 恢复', restoreHint: '只能恢复到没有来源、交易、订阅和公司报销记录的空账号', restoreMergeNote: '合并历史不随导出迁移，恢复后「最近合并」为空', restoreTitle: '从这个文件恢复？', restoreBody: '会把文件里的全部数据写入当前账号。',
     fx: '汇率', fxLead: '每天自动拉取 USD、JPY 对人民币；可按天手动覆盖，也可批量填写', fxToday: (d: string) => `${d} 使用的汇率`, fxFrom: (d: string) => `来自 ${d}`, fxRateOf: (cur: string) => `1 ${cur} = ? 人民币`, fxNone: '还没有汇率数据', fxCurrentFailed: '当前汇率没能加载', fxCurrentRetry: '重试加载当前汇率',
     fxHistory: '每日汇率', fxCurrency: '币种', fxPrevMonth: '上个月', fxNextMonth: '下个月',
     fxSource: { auto: '自动', manual: '手动', missing: '缺失' } as Record<string, string>,

@@ -183,6 +183,8 @@ export function Settings() {
 
 function Personal({ me }: { me: Me }) {
   const save = useApiMutation((x: Partial<Me['settings']>) => api.put('/api/me/settings', x));
+  const reimbursementSetting = useApiMutation((enabled: boolean) => api.put('/api/me/settings', { reimbursementsEnabled: enabled }), undefined, { queryKey: ['me'] });
+  const refreshing = useMe().isFetching;
   const s = me.settings;
   const zones = TIMEZONES.includes(s.timezone) ? TIMEZONES : [s.timezone, ...TIMEZONES];
   return (
@@ -198,6 +200,10 @@ function Personal({ me }: { me: Me }) {
         <GlassCard size="preview" />
       </div>
       <Row label={st.reduceMotion} hint={st.reduceMotionHint}><Switch checked={s.reduceMotion} onCheckedChange={(v) => save.mutate({ reduceMotion: v })} aria-label={st.reduceMotion} /></Row>
+      <Row label={st.reimbursements} hint={st.reimbursementsHint} note={st.reimbursementsNote}>
+        {s.reimbursementsEnabled && <Link to="/reimbursements" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>{st.openReimbursements}</Link>}
+        <Switch checked={s.reimbursementsEnabled} disabled={reimbursementSetting.isPending || refreshing} onCheckedChange={(enabled) => reimbursementSetting.mutate(enabled)} aria-label={st.reimbursements} />
+      </Row>
       <Row label={st.timezone} hint={st.timezoneHint}>
         <Select aria-label={st.timezone} className="h-10 w-auto" value={s.timezone} onValueChange={(v) => save.mutate({ timezone: v })} items={zones.map((z) => ({ value: z, label: z }))} />
       </Row>

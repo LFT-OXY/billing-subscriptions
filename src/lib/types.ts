@@ -4,7 +4,7 @@ import type { GlassTint } from '@shared/settings.ts';
 export type Tone = 'neutral' | 'accent' | 'warning' | 'danger' | 'success';
 export interface Me {
   user: { id: string; username: string; role: 'admin' | 'user'; totpEnabled: boolean; onboarded: boolean };
-  settings: { timezone: string; theme: 'light' | 'dark' | 'system'; reduceMotion: boolean; glassTint: GlassTint };
+  settings: { timezone: string; theme: 'light' | 'dark' | 'system'; reduceMotion: boolean; glassTint: GlassTint; reimbursementsEnabled: boolean };
   insecure: boolean;
   today: string;
   unreadReminders: number;
