@@ -11,3 +11,5 @@ data-demo/
 .e2e-data/
 test-results/
 playwright-report/
+# CocoIndex Code (ccc)
+/.cocoindex_code/
