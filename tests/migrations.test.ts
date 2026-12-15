@@ -257,8 +257,34 @@ describe('迁移：个人设置加液态玻璃色调', () => {
     const db = openDatabase(file);
     const columns = (db.$client.prepare('PRAGMA table_info(user_settings)').all() as { name: string }[]).map((c) => c.name);
     expect(columns).toContain('glass_tint');
-    expect(getSettings(db, 'u1')).toEqual({ userId: 'u1', timezone: 'Asia/Tokyo', theme: 'dark', reduceMotion: true, glassTint: 'clear' });
-    expect(getSettings(db, 'u2')).toEqual({ userId: 'u2', timezone: 'Asia/Shanghai', theme: 'system', reduceMotion: false, glassTint: 'clear' });
+    expect(getSettings(db, 'u1')).toEqual({ userId: 'u1', timezone: 'Asia/Tokyo', theme: 'dark', reduceMotion: true, glassTint: 'clear', reimbursementsEnabled: false });
+    expect(getSettings(db, 'u2')).toEqual({ userId: 'u2', timezone: 'Asia/Shanghai', theme: 'system', reduceMotion: false, glassTint: 'clear', reimbursementsEnabled: false });
     db.$client.close();
+  });
+});
+
+describe('迁移：独立公司报销', () => {
+  it('已有用户默认关闭，旧设置不变，新表只归属用户而非账本', () => {
+    const { file, sqlite } = databaseAt('0016_subscription_icons');
+    sqlite.exec(`
+      INSERT INTO users (id, username, password_hash) VALUES ('u1', 'alice', 'x');
+      INSERT INTO user_settings (user_id, timezone, theme, reduce_motion, glass_tint) VALUES ('u1', 'Asia/Tokyo', 'dark', 1, 'warm');
+    `);
+    sqlite.close();
+    const db = openDatabase(file);
+    try {
+      expect(getSettings(db, 'u1')).toEqual({ userId: 'u1', timezone: 'Asia/Tokyo', theme: 'dark', reduceMotion: true, glassTint: 'warm', reimbursementsEnabled: false });
+      const columns = (db.$client.prepare('PRAGMA table_info(reimbursements)').all() as { name: string }[]).map(row => row.name);
+      expect(columns).toContain('user_id');
+      for (const name of ['ledger_id', 'transaction_id', 'account_id', 'category_id', 'subscription_id']) expect(columns).not.toContain(name);
+      expect(db.$client.prepare('PRAGMA foreign_key_list(reimbursements)').all()).toEqual([expect.objectContaining({ table: 'users', from: 'user_id', to: 'id', on_delete: 'CASCADE' })]);
+      db.$client.prepare(`INSERT INTO reimbursements (id, user_id, title, purpose, amount, submitted_on) VALUES ('r1', 'u1', '出差', 'travel', 100, '2026-12-01')`).run();
+      expect(db.$client.prepare('SELECT version, note, paid_on FROM reimbursements').get()).toEqual({ version: 1, note: '', paid_on: null });
+      expect(db.$client.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      db.$client.prepare(`DELETE FROM users WHERE id = 'u1'`).run();
+      expect(db.$client.prepare('SELECT id FROM reimbursements').all()).toEqual([]);
+    } finally {
+      db.$client.close();
+    }
   });
 });

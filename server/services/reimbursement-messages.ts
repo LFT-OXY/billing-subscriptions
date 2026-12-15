@@ -1,0 +1,15 @@
+export const reimbursementMessages = {
+  enabledInvalid: '公司报销开关必须为布尔值',
+  disabled: '请先在设置中开启公司报销',
+  notFound: '未找到这张报销单',
+  versionConflict: '这张报销单已被修改，请刷新后重试',
+  created: '已添加报销单',
+  updated: '已保存报销单',
+  deleted: '已删除报销单',
+  paid: '已标记全额到账',
+  pending: '已改为未到账',
+  invalid: '报销参数不合法',
+  summaryOverflow: '报销汇总金额超出安全整数范围',
+  versionOverflow: '报销单版本号超出安全整数范围',
+  restoreNeedsEmpty: '只能在空账号里恢复：请先确认这个账号里没有报销单',
+} as const;

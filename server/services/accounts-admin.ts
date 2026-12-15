@@ -13,6 +13,7 @@ import { removeUnder } from './files.ts';
 import path from 'node:path';
 import { rule, RuleError } from './errors.ts';
 import { createUserWithLedger } from './users.ts';
+import { reimbursementMessages } from './reimbursement-messages.ts';
 
 const accountFields = { id: users.id, username: users.username, role: users.role, status: users.status, createdAt: users.createdAt, lastLoginAt: users.lastLoginAt, totpEnabled: users.totpEnabled };
 
@@ -113,7 +114,7 @@ export function disableTotp(db: DB, userId: string, input: { password: unknown; 
 export function getSettings(db: DB, userId: string) {
   return db.select().from(userSettings).where(eq(userSettings.userId, userId)).get()!;
 }
-export function updateSettings(db: DB, userId: string, x: { timezone?: unknown; theme?: unknown; reduceMotion?: unknown; glassTint?: unknown }) {
+export function updateSettings(db: DB, userId: string, x: { timezone?: unknown; theme?: unknown; reduceMotion?: unknown; glassTint?: unknown; reimbursementsEnabled?: unknown }) {
   const set: Partial<typeof userSettings.$inferInsert> = {};
   if (x.timezone !== undefined) {
     if (typeof x.timezone !== 'string' || !isValidTimeZone(x.timezone)) rule(msg.settings.timezoneInvalid, 'timezone');
@@ -127,6 +128,10 @@ export function updateSettings(db: DB, userId: string, x: { timezone?: unknown; 
   if (x.glassTint !== undefined) {
     if (!isGlassTint(x.glassTint)) rule(msg.settings.glassTintInvalid, 'glassTint');
     set.glassTint = x.glassTint as GlassTint;
+  }
+  if (x.reimbursementsEnabled !== undefined) {
+    if (typeof x.reimbursementsEnabled !== 'boolean') return rule(reimbursementMessages.enabledInvalid, 'reimbursementsEnabled');
+    set.reimbursementsEnabled = x.reimbursementsEnabled;
   }
   if (Object.keys(set).length) db.update(userSettings).set(set).where(eq(userSettings.userId, userId)).run();
   return getSettings(db, userId);
