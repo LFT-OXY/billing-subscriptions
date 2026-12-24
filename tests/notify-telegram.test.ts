@@ -473,13 +473,16 @@ describe('导出与恢复', () => {
     const admin = await setupAdmin();
     const a = await userVia(admin, 'alice');
     await configureBot(admin);
-    await bind(a);
+    // 用 16 位数字：UUID 每段最多 12 位，导出里的随机 ID 不可能碰巧包含它们
+    const chatId = 4000000000005001;
+    const fromId = 4000000000009001;
+    await bind(a, { chatId, fromId });
     await a.put('/api/notify/telegram/types', { types: { 'auto-posted': false } });
     const dump = await a.get('/api/export/json');
     expect(dump.status).toBe(200);
     expect(dump.raw).not.toContain(TOKEN_A);
-    expect(dump.raw).not.toContain('5001');
-    expect(dump.raw).not.toContain('9001');
+    expect(dump.raw).not.toContain(String(chatId));
+    expect(dump.raw).not.toContain(String(fromId));
     expect(dump.raw).not.toContain('alice_tg');
     expect(dump.data.notify).toEqual([{ type: 'telegram', types: expect.objectContaining({ 'auto-posted': false, trial: true }) }]);
 
