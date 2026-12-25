@@ -7,7 +7,7 @@ export const CURRENCIES = {
 export type Currency = keyof typeof CURRENCIES;
 export const CURRENCY_CODES = Object.keys(CURRENCIES) as Currency[];
 
-export const isCurrency = (x: unknown): x is Currency => typeof x === 'string' && x in CURRENCIES;
+export const isCurrency = (x: unknown): x is Currency => typeof x === 'string' && Object.hasOwn(CURRENCIES, x);
 
 /** 主单位（元）→ 最小单位 */
 export const toMinor = (amount: number, cur: Currency = 'CNY') => Math.round(amount * 10 ** CURRENCIES[cur].digits);
