@@ -969,7 +969,7 @@ export class LedgerService {
   }
   private validateAccountInput(x: Partial<{ name: string; type: AccountType; currency: Currency; last4: string | null }>, partial: boolean) {
     if (!partial || x.name !== undefined) if (!x.name?.trim()) rule(t.rule.nameRequired, 'name');
-    if (!partial || x.type !== undefined) if (!x.type || !(x.type in t.accountType)) rule(t.rule.selectAccount, 'type');
+    if (!partial || x.type !== undefined) if (typeof x.type !== 'string' || !accounts.type.enumValues.includes(x.type)) rule(t.rule.selectAccount, 'type');
     if (!partial || x.currency !== undefined) if (!isCurrency(x.currency)) rule(t.rule.invalidCurrency, 'currency');
   }
   addAccount(input: { name: string; type: AccountType; currency: Currency; last4?: string | null }): Result<AccountRow> {
