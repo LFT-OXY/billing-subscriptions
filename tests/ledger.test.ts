@@ -72,6 +72,12 @@ describe('账户与记账', () => {
     { label: 'U+200B、U+200C、U+200D、U+2060', name: '\u200b\u200c\u200d\u2060' },
     { label: '空格夹 U+200B', name: ' \u200b ' },
     { label: 'U+FE0F', name: '\ufe0f' },
+    { label: 'U+0001', name: '\u0001' },
+    { label: 'U+0008', name: '\u0008' },
+    { label: 'U+007F', name: '\u007f' },
+    { label: 'U+0085', name: '\u0085' },
+    { label: 'U+200B、U+0001', name: '\u200b\u0001' },
+    { label: 'U+200B、空格、U+007F', name: '\u200b \u007f' },
   ];
   it.each([...invalidNames, { label: 'undefined', name: undefined }])('账户名称：新增时拒绝 $label，不写入账户', ({ name }) => {
     const L = createTestEnv().ledger;
