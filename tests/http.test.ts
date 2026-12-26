@@ -191,6 +191,16 @@ describe('用户隔离', () => {
 });
 
 describe('来源接口不带余额', () => {
+  it('账户类型：新增和修改拒绝原型链属性名和数组，返回 422 并指出 type', async () => {
+    const admin = await setupAdmin();
+    const input = { name: '现金', type: 'cash', currency: 'CNY' };
+    const acc = (await admin.post('/api/accounts', input)).data.data;
+    const invalid = { status: 422, data: { error: { field: 'type' } } };
+    for (const type of ['constructor', ['cash']]) {
+      expect(await admin.post('/api/accounts', { ...input, type })).toMatchObject(invalid);
+      expect(await admin.put(`/api/accounts/${acc.id}`, { changes: { type }, version: acc.version })).toMatchObject(invalid);
+    }
+  });
   it('来源列表与总览不返回余额、净资产；余额校准接口已删除', async () => {
     const admin = await setupAdmin();
     const acc = (await admin.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', last4: '0123', openingBalance: -500 })).data.data;
@@ -217,6 +227,27 @@ describe('乐观并发', () => {
     const stale = await admin.put(`/api/transactions/${tx.id}`, { changes: { note: 'b' }, version: 1 });
     expect(stale.status).toBe(409);
     expect(stale.data.error.message).toBe('这条记录刚被别处改过，请刷新后再改');
+  });
+  it.each(['EUR', '', 5])('修改交易拒绝非法原币币种 %j，内容和版本号不变', async (originalCurrency) => {
+    const admin = await setupAdmin();
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
+    const tx = (await admin.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id, original: { amount: 170, currency: 'USD' } })).data.data;
+    const url = `/api/transactions/${tx.id}`;
+    const r = await admin.put(url, { changes: { originalCurrency, note: '改过' }, version: tx.version });
+    expect([r.status, r.data.error]).toEqual([422, { message: '不支持的币种', field: 'originalCurrency' }]);
+    expect((await admin.get(url)).data).toEqual(tx);
+  });
+  it('修改交易可以保存和清空原币币种', async () => {
+    const admin = await setupAdmin();
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
+    const tx = (await admin.post('/api/transactions', { kind: 'expense', amount: 1200, accountId: acc.id })).data.data;
+    const url = `/api/transactions/${tx.id}`;
+    const saved = await admin.put(url, { changes: { originalCurrency: 'USD' }, version: tx.version });
+    expect(saved.status).toBe(200);
+    expect((await admin.get(url)).data.originalCurrency).toBe('USD');
+    const cleared = await admin.put(url, { changes: { originalCurrency: null }, version: saved.data.data.version });
+    expect(cleared.status).toBe(200);
+    expect((await admin.get(url)).data.originalCurrency).toBeNull();
   });
   it('修改接口必须带版本号', async () => {
     const admin = await setupAdmin();

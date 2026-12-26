@@ -969,7 +969,7 @@ export class LedgerService {
   }
   private validateAccountInput(x: Partial<{ name: string; type: AccountType; currency: Currency; last4: string | null }>, partial: boolean) {
     if (!partial || x.name !== undefined) if (!x.name?.trim()) rule(t.rule.nameRequired, 'name');
-    if (!partial || x.type !== undefined) if (!x.type || !(x.type in t.accountType)) rule(t.rule.selectAccount, 'type');
+    if (!partial || x.type !== undefined) if (typeof x.type !== 'string' || !accounts.type.enumValues.includes(x.type)) rule(t.rule.selectAccount, 'type');
     if (!partial || x.currency !== undefined) if (!isCurrency(x.currency)) rule(t.rule.invalidCurrency, 'currency');
   }
   addAccount(input: { name: string; type: AccountType; currency: Currency; last4?: string | null }): Result<AccountRow> {
@@ -1050,6 +1050,7 @@ export class LedgerService {
       for (const k of EDITABLE_TX) if (changes[k] !== undefined) (set as Record<string, unknown>)[k] = changes[k];
       if (set.amount !== undefined && !(Number.isInteger(set.amount) && set.amount > 0)) rule(t.rule.amountPositive, 'amount');
       if (set.date !== undefined && !isIsoDate(set.date)) rule(t.rule.invalidDate, 'date');
+      if (set.originalCurrency != null && !isCurrency(set.originalCurrency)) rule(t.rule.invalidCurrency, 'originalCurrency');
       // 分类没变照常保存（与账户没变同理）；变了才校验
       if (set.categoryId !== undefined && set.categoryId !== tx.categoryId) this.assertCategoryFor(set.categoryId, tx.kind);
       if (set.accountId !== undefined) {
