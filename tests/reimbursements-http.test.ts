@@ -150,17 +150,18 @@ describe('公司报销 HTTP 边界', () => {
     expect(await response.json()).toMatchObject({ error: { field, message: expect.any(String) } });
   });
 
-  it.each([null, [], 1, false, 'bad'])('非对象新增参数不会变成 500：%j', async data => {
+  it.each([[null, 400], [[], 422], [1, 422], [false, 422], ['bad', 422]])('非对象新增参数不会变成 500：%j 返回 %i', async (data, status) => {
     await enabled();
     const response = await request('POST', '/api/reimbursements', data);
-    expect(response.status).toBe(422);
+    expect(response.status).toBe(status);
   });
 
   it('恢复 API 往返报销，并在畸形备份失败后保持账号为空', async () => {
     await enabled();
     await created();
     const dump = z.object({ data: z.record(z.string(), z.unknown()) }).passthrough().parse(await (await request('GET', '/api/export/json')).json());
-    for (const invalid of [null, false, [], { ...dump, data: null }, { ...dump, data: { ...dump.data, reimbursements: null } }]) {
+    expect((await request('POST', '/api/export/restore', null, otherCookie)).status).toBe(400);
+    for (const invalid of [false, [], { ...dump, data: null }, { ...dump, data: { ...dump.data, reimbursements: null } }]) {
       expect((await request('POST', '/api/export/restore', invalid, otherCookie)).status).toBe(422);
     }
     expect((await request('POST', '/api/export/restore', dump, otherCookie)).status).toBe(200);
