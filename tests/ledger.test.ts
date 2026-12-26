@@ -64,6 +64,26 @@ describe('账户与记账', () => {
     expect(acc).toMatchObject({ name: '花呗 2', type: 'credit_line', last4: '8888' });
     expect(Object.keys(acc).sort()).toEqual([...SOURCE_KEYS, 'typeLabel'].sort());
   });
+  const invalidNames = [123, 0, false, ['现金'], {}, { trim: () => 'x' }, null, '', '   '].map((name) => ({ name }));
+  it.each([...invalidNames, { name: undefined }])('账户名称：新增时拒绝 %s，不写入账户', ({ name }) => {
+    const L = createTestEnv().ledger;
+    expect(ruleOf(() => L.addAccount({ name: name as never, type: 'cash', currency: 'CNY' }))).toEqual({ message: '请填写名称', field: 'name' });
+    expect(L.listAccounts()).toEqual([]);
+  });
+  it.each(invalidNames)('账户名称：修改时拒绝 %s，保留原记录和版本号', ({ name }) => {
+    const L = createTestEnv().ledger;
+    const a = L.addAccount({ name: '现金', type: 'cash', currency: 'CNY' }).data!;
+    const before = L.listAccounts();
+    expect(ruleOf(() => L.updateAccount(a.id, { name: name as never }, a.version))).toEqual({ message: '请填写名称', field: 'name' });
+    expect(L.listAccounts()).toEqual(before);
+  });
+  it('账户名称：新增和修改去掉首尾空白，只改类型时保留名称', () => {
+    const L = createTestEnv().ledger;
+    const a = L.addAccount({ name: ' 现金 ', type: 'cash', currency: 'CNY' }).data!;
+    expect(a.name).toBe('现金');
+    expect(L.updateAccount(a.id, { name: ' 零钱 2 ' }).data?.name).toBe('零钱 2');
+    expect(L.updateAccount(a.id, { type: 'debit' }).data).toMatchObject({ name: '零钱 2', type: 'debit' });
+  });
   const invalidTypes = ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__', 'unknown', '', null, 1, ['cash']].map((type) => ({ type }));
   it.each([...invalidTypes, { type: undefined }])('账户类型：新增时拒绝 %j，不写入账户', ({ type }) => {
     const L = createTestEnv().ledger;

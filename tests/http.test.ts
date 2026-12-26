@@ -191,6 +191,17 @@ describe('用户隔离', () => {
 });
 
 describe('来源接口不带余额', () => {
+  it('账户名称：新增和修改拒绝非字符串，返回 422 并指出 name', async () => {
+    const admin = await setupAdmin();
+    const input = { name: '现金', type: 'cash', currency: 'CNY' };
+    const acc = (await admin.post('/api/accounts', input)).data.data;
+    const invalid = { status: 422, data: { error: { message: '请填写名称', field: 'name' } } };
+    for (const name of [123, false, ['现金'], {}]) {
+      const added = await admin.post('/api/accounts', { ...input, name });
+      const edited = await admin.put(`/api/accounts/${acc.id}`, { changes: { name }, version: acc.version });
+      expect([added, edited]).toMatchObject([invalid, invalid]);
+    }
+  });
   it('账户类型：新增和修改拒绝原型链属性名和数组，返回 422 并指出 type', async () => {
     const admin = await setupAdmin();
     const input = { name: '现金', type: 'cash', currency: 'CNY' };
