@@ -64,6 +64,30 @@ describe('账户与记账', () => {
     expect(acc).toMatchObject({ name: '花呗 2', type: 'credit_line', last4: '8888' });
     expect(Object.keys(acc).sort()).toEqual([...SOURCE_KEYS, 'typeLabel'].sort());
   });
+  const invalidTypes = ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__', 'unknown', '', null, 1, ['cash']].map((type) => ({ type }));
+  it.each([...invalidTypes, { type: undefined }])('账户类型：新增时拒绝 %j，不写入账户', ({ type }) => {
+    const L = createTestEnv().ledger;
+    // @ts-expect-error 模拟请求体中不符合类型声明的值
+    expect(ruleOf(() => L.addAccount({ name: '现金', type, currency: 'CNY' })).field).toBe('type');
+    expect(L.listAccounts()).toEqual([]);
+  });
+  it.each(invalidTypes)('账户类型：修改时拒绝 %j，保留原记录和版本号', ({ type }) => {
+    const L = createTestEnv().ledger;
+    const a = L.addAccount({ name: '现金', type: 'cash', currency: 'CNY' }).data!;
+    const before = L.listAccounts();
+    // @ts-expect-error 模拟请求体中不符合类型声明的值
+    expect(ruleOf(() => L.updateAccount(a.id, { name: '零钱', type }, a.version)).field).toBe('type');
+    expect(L.listAccounts()).toEqual(before);
+  });
+  it('账户类型：新增和修改接受五种合法类型，只改名称时保留类型', () => {
+    const L = createTestEnv().ledger;
+    const a = L.addAccount({ name: '原账户', type: 'platform', currency: 'CNY' }).data!;
+    for (const type of ['cash', 'debit', 'credit', 'credit_line', 'platform'] as const) {
+      expect(L.addAccount({ name: type, type, currency: 'CNY' }).data?.type).toBe(type);
+      expect(L.updateAccount(a.id, { type }).data?.type).toBe(type);
+    }
+    expect(L.updateAccount(a.id, { name: '支付宝' }).data).toMatchObject({ name: '支付宝', type: 'platform' });
+  });
   it('记一笔：金额为 0 被拒绝，并指出字段', () => {
     const env = createTestEnv();
     const a = basicAccounts(env);

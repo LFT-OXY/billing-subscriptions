@@ -191,6 +191,16 @@ describe('用户隔离', () => {
 });
 
 describe('来源接口不带余额', () => {
+  it('账户类型：新增和修改拒绝原型链属性名和数组，返回 422 并指出 type', async () => {
+    const admin = await setupAdmin();
+    const input = { name: '现金', type: 'cash', currency: 'CNY' };
+    const acc = (await admin.post('/api/accounts', input)).data.data;
+    const invalid = { status: 422, data: { error: { field: 'type' } } };
+    for (const type of ['constructor', ['cash']]) {
+      expect(await admin.post('/api/accounts', { ...input, type })).toMatchObject(invalid);
+      expect(await admin.put(`/api/accounts/${acc.id}`, { changes: { type }, version: acc.version })).toMatchObject(invalid);
+    }
+  });
   it('来源列表与总览不返回余额、净资产；余额校准接口已删除', async () => {
     const admin = await setupAdmin();
     const acc = (await admin.post('/api/accounts', { name: '招行信用卡', type: 'credit', currency: 'CNY', last4: '0123', openingBalance: -500 })).data.data;
