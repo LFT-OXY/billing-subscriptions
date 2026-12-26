@@ -106,11 +106,9 @@ export function createApp(deps: AppDeps) {
     bodyLimit({ maxSize: JSON_MAX_BYTES, onError: (c) => c.json({ error: { message: msg.bodyTooLarge } }, 413) })));
 
   const body = async <T = Record<string, unknown>>(c: Context): Promise<T> => {
-    try {
-      return (await c.req.json()) as T;
-    } catch {
-      throw new RuleError(msg.badRequest, undefined, 400);
-    }
+    const b: unknown = await c.req.json().catch(() => null);
+    if (b === null) throw new RuleError(msg.badRequest, undefined, 400);
+    return b as T;
   };
   const writeSessionCookie = (c: Context, token: string) =>
     setCookie(c, SESSION_COOKIE, token, {
