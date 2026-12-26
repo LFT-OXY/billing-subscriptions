@@ -499,6 +499,20 @@ describe('请求体大小上限', () => {
   });
 });
 
+describe('请求体格式', () => {
+  it('JSON 请求体是 null 时返回 400', async () => {
+    const admin = await setupAdmin();
+    for (const [client, method, url] of [
+      [new Client(), 'POST', '/api/auth/login'],
+      [admin, 'PUT', '/api/me/settings'],
+      [admin, 'PUT', '/api/accounts/x'],
+    ] as const) {
+      const r = await client.req(method, url, null);
+      expect([r.status, r.data], url).toEqual([400, { error: { message: '请求格式不对' } }]);
+    }
+  });
+});
+
 describe('关闭两步验证', () => {
   const PW = 'bob password 123';
   const codeNow = (secret: string) => totpAt(secret, Math.floor(nowMs / 30000));
