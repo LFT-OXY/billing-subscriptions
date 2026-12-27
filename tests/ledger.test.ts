@@ -76,6 +76,11 @@ describe('账户与记账', () => {
     { label: 'U+0008', name: '\u0008' },
     { label: 'U+007F', name: '\u007f' },
     { label: 'U+0085', name: '\u0085' },
+    { label: 'U+FFF9', name: '\ufff9' },
+    { label: 'U+FFFA', name: '\ufffa' },
+    { label: 'U+FFFB', name: '\ufffb' },
+    { label: 'U+070F', name: '\u070f' },
+    { label: '格式字符与空格、零宽字符、控制字符混排', name: '\ufff9 \ufffa\u200b\ufffb\u0001\u070f' },
     { label: 'U+200B、U+0001', name: '\u200b\u0001' },
     { label: 'U+200B、空格、U+007F', name: '\u200b \u007f' },
   ];
