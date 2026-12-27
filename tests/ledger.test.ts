@@ -64,18 +64,44 @@ describe('账户与记账', () => {
     expect(acc).toMatchObject({ name: '花呗 2', type: 'credit_line', last4: '8888' });
     expect(Object.keys(acc).sort()).toEqual([...SOURCE_KEYS, 'typeLabel'].sort());
   });
-  const invalidNames = [123, 0, false, ['现金'], {}, { trim: () => 'x' }, null, '', '   '].map((name) => ({ name }));
-  it.each([...invalidNames, { name: undefined }])('账户名称：新增时拒绝 %s，不写入账户', ({ name }) => {
+  const invalidNames = [
+    ...[123, 0, false, ['现金'], {}, { trim: () => 'x' }, null].map((name) => ({ label: name, name })),
+    { label: '空字符串', name: '' },
+    { label: '纯空格', name: '   ' },
+    { label: 'U+200B', name: '\u200b' },
+    { label: 'U+200B、U+200C、U+200D、U+2060', name: '\u200b\u200c\u200d\u2060' },
+    { label: '空格夹 U+200B', name: ' \u200b ' },
+    { label: 'U+FE0F', name: '\ufe0f' },
+    { label: 'U+0001', name: '\u0001' },
+    { label: 'U+0008', name: '\u0008' },
+    { label: 'U+007F', name: '\u007f' },
+    { label: 'U+0085', name: '\u0085' },
+    { label: 'U+200B、U+0001', name: '\u200b\u0001' },
+    { label: 'U+200B、空格、U+007F', name: '\u200b \u007f' },
+  ];
+  it.each([...invalidNames, { label: 'undefined', name: undefined }])('账户名称：新增时拒绝 $label，不写入账户', ({ name }) => {
     const L = createTestEnv().ledger;
     expect(ruleOf(() => L.addAccount({ name: name as never, type: 'cash', currency: 'CNY' }))).toEqual({ message: '请填写名称', field: 'name' });
     expect(L.listAccounts()).toEqual([]);
   });
-  it.each(invalidNames)('账户名称：修改时拒绝 %s，保留原记录和版本号', ({ name }) => {
+  it.each(invalidNames)('账户名称：修改时拒绝 $label，保留原记录和版本号', ({ name }) => {
     const L = createTestEnv().ledger;
     const a = L.addAccount({ name: '现金', type: 'cash', currency: 'CNY' }).data!;
     const before = L.listAccounts();
     expect(ruleOf(() => L.updateAccount(a.id, { name: name as never }, a.version))).toEqual({ message: '请填写名称', field: 'name' });
     expect(L.listAccounts()).toEqual(before);
+  });
+  const familyEmoji = '👨\u200d👩\u200d👧';
+  const persian = 'می\u200cخواهم';
+  it.each([
+    ['U+200D 家庭 emoji 改为 U+200C 波斯文', familyEmoji, persian],
+    ['U+200C 波斯文改为 U+200D 家庭 emoji', persian, familyEmoji],
+  ])('账户名称：新增和修改时原样保留连接符（%s）', (_, name, nextName) => {
+    const L = createTestEnv().ledger;
+    const a = L.addAccount({ name, type: 'cash', currency: 'CNY' }).data!;
+    expect(L.listAccounts()[0].name).toBe(name);
+    L.updateAccount(a.id, { name: nextName }, a.version);
+    expect(L.listAccounts()[0].name).toBe(nextName);
   });
   it('账户名称：新增和修改去掉首尾空白，只改类型时保留名称', () => {
     const L = createTestEnv().ledger;
