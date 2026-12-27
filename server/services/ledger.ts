@@ -45,6 +45,13 @@ type AccountType = AccountRow['type'];
 function assertVersion(current: number, expected: number | undefined) {
   if (expected != null && current !== expected) throw new RuleError(t.rule.versionConflict, undefined, 409);
 }
+/**
+ * 名称必填的同一条规则（账户、分类、商户及别名、订阅共用）：不是字符串，或只含空白、默认可忽略字符（零宽字符等）、
+ * 控制字符、U+FFF9 至 U+FFFB、U+070F 时算没填，返回空串；否则返回去掉首尾空白的名称，中间的格式字符原样保留
+ */
+function filledName(name: unknown): string {
+  return typeof name !== 'string' || /^[\s\p{Default_Ignorable_Code_Point}\p{Cc}\uFFF9-\uFFFB\u070F]*$/u.test(name) ? '' : name.trim();
+}
 
 /** 交易草稿的负载（导入标准行或 AI 提交的内容） */
 export interface TxPayload {
@@ -311,7 +318,7 @@ export class LedgerService {
   }
   /** 分类名称：必填、去掉首尾空格、不超过 CATEGORY_NAME_MAX 个字 */
   private categoryName(name: unknown) {
-    const n = (typeof name === 'string' ? name.trim() : '') || rule(t.rule.nameRequired, 'name');
+    const n = filledName(name) || rule(t.rule.nameRequired, 'name');
     if ([...n].length > CATEGORY_NAME_MAX) rule(t.rule.categoryNameTooLong(CATEGORY_NAME_MAX), 'name');
     return n;
   }
@@ -494,7 +501,7 @@ export class LedgerService {
   renameMerchant(id: string, name: string): Result {
     return this.atomic(() => {
       const m = this.getMerchant(id) ?? notFound(t.rule.merchantNotFound);
-      const n = (typeof name === 'string' ? name.trim() : '') || rule(t.rule.nameRequired, 'name');
+      const n = filledName(name) || rule(t.rule.nameRequired, 'name');
       if (n === m.name) return { ok: true, message: t.result.done };
       const clash = this.merchantsUsingName(n).find((x) => x.id !== m.id);
       if (clash) rule(t.rule.merchantNameTaken(n, clash.name), 'name');
@@ -520,7 +527,7 @@ export class LedgerService {
   addMerchantAlias(id: string, alias: string): Result<{ id: string }> {
     return this.atomic(() => {
       const m = this.getMerchant(id) ?? notFound(t.rule.merchantNotFound);
-      const a = (typeof alias === 'string' ? alias.trim() : '') || rule(t.rule.aliasRequired, 'alias');
+      const a = filledName(alias) || rule(t.rule.aliasRequired, 'alias');
       if ([...a].length > MERCHANT_ALIAS_MAX) rule(t.rule.aliasTooLong(MERCHANT_ALIAS_MAX), 'alias');
       for (const x of this.merchantsUsingName(a)) {
         if (x.id === m.id) rule(t.rule.aliasDuplicate(a), 'alias');
@@ -735,7 +742,7 @@ export class LedgerService {
   splitMerchant(id: string, input: { aliasId: string; name: string; moveTransactions: boolean }): Result<{ id: string }> {
     return this.atomic(() => {
       const { m, a, txs, pending } = this.splitPlan(id, input.aliasId);
-      const n = (typeof input.name === 'string' ? input.name.trim() : '') || rule(t.rule.nameRequired, 'name');
+      const n = filledName(input.name) || rule(t.rule.nameRequired, 'name');
       // 一个名字只识别一个商户；新名字就是拆出的别名时，原商户占着它只因为这条别名，不算重名
       const same = n.toLowerCase() === a.alias.toLowerCase();
       const clash = this.merchantsUsingName(n).find((x) => !(same && x.id === m.id));
@@ -968,7 +975,7 @@ export class LedgerService {
       .map((a) => ({ ...a, typeLabel: t.accountType[a.type] }));
   }
   private validateAccountInput(x: Partial<{ name: string; type: AccountType; currency: Currency; last4: string | null }>, partial: boolean) {
-    if (!partial || x.name !== undefined) if (typeof x.name !== 'string' || /^[\s\p{Default_Ignorable_Code_Point}\p{Cc}\uFFF9-\uFFFB\u070F]*$/u.test(x.name)) rule(t.rule.nameRequired, 'name');
+    if (!partial || x.name !== undefined) if (!filledName(x.name)) rule(t.rule.nameRequired, 'name');
     if (!partial || x.type !== undefined) if (typeof x.type !== 'string' || !accounts.type.enumValues.includes(x.type)) rule(t.rule.selectAccount, 'type');
     if (!partial || x.currency !== undefined) if (!isCurrency(x.currency)) rule(t.rule.invalidCurrency, 'currency');
   }
@@ -1751,7 +1758,7 @@ export class LedgerService {
       if (x.trialEnd !== undefined && !isIsoDate(x.trialEnd)) rule(t.server.mcp.badDate, 'trialEnd');
       const currency = this.aiCurrency(x.currency, acc.currency);
       const sub: SubscriptionInput = {
-        name: x.name?.trim() ?? '', amount: this.aiAmount(x.amount, currency), currency, accountId: acc.id,
+        name: filledName(x.name), amount: this.aiAmount(x.amount, currency), currency, accountId: acc.id,
         cycle: { unit: x.cycleUnit as Cycle['unit'], every: x.cycleEvery ?? 1 }, startDate: x.startDate!,
         ...(x.trialEnd !== undefined ? { trialEnd: x.trialEnd } : {}), categoryId: x.categoryId ?? null, note: x.note?.trim() ?? '',
         ...(x.autoPost !== undefined ? { autoPost: x.autoPost } : {}), ...(x.remindDays !== undefined ? { remindDays: x.remindDays } : {}),
@@ -1967,7 +1974,8 @@ export class LedgerService {
       else if (k === 'accountId') after.accountId = this.aiAccount(v, 'changes.accountId').id;
       else if (k === 'cycleUnit') after.cycleUnit = CYCLE_UNITS.includes(v as Cycle['unit']) ? v : rule(t.server.mcp.badEnum('cycleUnit', CYCLE_UNITS), 'cycleUnit');
       else if (k === 'startDate' || k === 'trialEnd') after[k] = isIsoDate(v) ? v : rule(t.server.mcp.badDate, k);
-      else if (k === 'name' || k === 'note') after[k] = String(v).trim();
+      else if (k === 'name') after.name = filledName(v);
+      else if (k === 'note') after.note = String(v).trim();
       else if ((SUB_PICK_KEYS as readonly string[]).includes(k)) after[k] = v;
     }
     this.validateSub(this.subChanges(after, s), true, s);
@@ -2068,7 +2076,7 @@ export class LedgerService {
     // 与分类相同：编辑时图标没变不校验（不让历史数据卡住只改别的字段的保存）
     if (x.icon !== undefined && x.icon !== current?.icon) this.assertIcon(x.icon);
     const need = (k: keyof SubscriptionInput) => !partial || x[k] !== undefined;
-    if (need('name') && !x.name?.trim()) rule(t.rule.nameRequired, 'name');
+    if (need('name') && !filledName(x.name)) rule(t.rule.nameRequired, 'name');
     if (need('amount') && !(Number.isInteger(x.amount) && x.amount! > 0)) rule(t.rule.amountPositive, 'amount');
     if (need('currency') && !isCurrency(x.currency)) rule(t.rule.invalidCurrency, 'currency');
     if (need('accountId') && !this.account(x.accountId)) rule(t.rule.selectAccount, 'accountId');
