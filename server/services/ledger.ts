@@ -968,7 +968,7 @@ export class LedgerService {
       .map((a) => ({ ...a, typeLabel: t.accountType[a.type] }));
   }
   private validateAccountInput(x: Partial<{ name: string; type: AccountType; currency: Currency; last4: string | null }>, partial: boolean) {
-    if (!partial || x.name !== undefined) if (typeof x.name !== 'string' || /^[\s\p{Default_Ignorable_Code_Point}\p{Cc}]*$/u.test(x.name)) rule(t.rule.nameRequired, 'name');
+    if (!partial || x.name !== undefined) if (typeof x.name !== 'string' || /^[\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}]*$/u.test(x.name)) rule(t.rule.nameRequired, 'name');
     if (!partial || x.type !== undefined) if (typeof x.type !== 'string' || !accounts.type.enumValues.includes(x.type)) rule(t.rule.selectAccount, 'type');
     if (!partial || x.currency !== undefined) if (!isCurrency(x.currency)) rule(t.rule.invalidCurrency, 'currency');
   }
