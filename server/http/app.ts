@@ -362,7 +362,7 @@ export function createApp(deps: AppDeps) {
   authed.get('/categories', (c) => c.json({ items: L(c).listCategoriesWithUsage() }));
   authed.post('/categories', async (c) => c.json(L(c).addCategory(await body(c))));
   authed.post('/categories/reorder', async (c) => c.json(L(c).reorderCategories((await body<{ ids: string[] }>(c)).ids)));
-  authed.put('/categories/:id', async (c) => c.json(L(c).renameCategory(c.req.param('id'), String((await body<{ name: unknown }>(c)).name ?? ''))));
+  authed.put('/categories/:id', async (c) => c.json(L(c).renameCategory(c.req.param('id'), (await body<{ name: string }>(c)).name)));
   authed.post('/categories/:id/move', async (c) => c.json(L(c).moveCategory(c.req.param('id'), (await body<{ parentId: string | null }>(c)).parentId)));
   authed.delete('/categories/:id', (c) => {
     // 在用而没给迁移目标：409，带交易、订阅、规则数量，界面据此要求选目标
@@ -370,19 +370,19 @@ export function createApp(deps: AppDeps) {
     return c.json(r, r.ok ? 200 : 409);
   });
   authed.get('/merchants', (c) => c.json({ items: L(c).listMerchants() }));
-  authed.put('/merchants/:id', async (c) => c.json(L(c).renameMerchant(c.req.param('id'), String((await body<{ name: unknown }>(c)).name ?? ''))));
+  authed.put('/merchants/:id', async (c) => c.json(L(c).renameMerchant(c.req.param('id'), (await body<{ name: string }>(c)).name)));
   authed.delete('/merchants/:id', (c) => c.json(L(c).deleteMerchant(c.req.param('id'))));
-  authed.post('/merchants/:id/aliases', async (c) => c.json(L(c).addMerchantAlias(c.req.param('id'), String((await body<{ alias: unknown }>(c)).alias ?? ''))));
+  authed.post('/merchants/:id/aliases', async (c) => c.json(L(c).addMerchantAlias(c.req.param('id'), (await body<{ alias: string }>(c)).alias)));
   authed.delete('/merchants/:id/aliases/:aliasId', (c) => c.json(L(c).removeMerchantAlias(c.req.param('id'), c.req.param('aliasId'))));
   type MergeBody = { keepId: unknown; ids: unknown };
   const mergeArgs = (b: MergeBody) => [String(b.keepId ?? ''), Array.isArray(b.ids) ? b.ids.map(String) : []] as const;
   authed.post('/merchants/merge/preview', async (c) => c.json(L(c).mergePreview(...mergeArgs(await body<MergeBody>(c)))));
   authed.post('/merchants/merge', async (c) => c.json(L(c).mergeMerchants(...mergeArgs(await body<MergeBody>(c)))));
-  type SplitBody = { aliasId: unknown; name: unknown; moveTransactions: unknown };
+  type SplitBody = { aliasId: unknown; name: string; moveTransactions: unknown };
   authed.post('/merchants/:id/split/preview', async (c) => c.json(L(c).splitPreview(c.req.param('id'), String((await body<SplitBody>(c)).aliasId ?? ''))));
   authed.post('/merchants/:id/split', async (c) => {
     const b = await body<SplitBody>(c);
-    return c.json(L(c).splitMerchant(c.req.param('id'), { aliasId: String(b.aliasId ?? ''), name: String(b.name ?? ''), moveTransactions: b.moveTransactions === true }));
+    return c.json(L(c).splitMerchant(c.req.param('id'), { aliasId: String(b.aliasId ?? ''), name: b.name, moveTransactions: b.moveTransactions === true }));
   });
   authed.get('/merchant-merges',(c) => c.json({ items: L(c).listMerges() }));
   authed.post('/merchant-merges/:id/undo', (c) => c.json(L(c).undoMerge(c.req.param('id'))));
