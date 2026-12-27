@@ -101,7 +101,9 @@ describe('账户与记账', () => {
   it.each([
     ['U+200D 家庭 emoji 改为 U+200C 波斯文', familyEmoji, persian],
     ['U+200C 波斯文改为 U+200D 家庭 emoji', persian, familyEmoji],
-  ])('账户名称：新增和修改时原样保留连接符（%s）', (_, name, nextName) => {
+    ['可见符号 U+06DD 改为现金', '\u06dd', '现金'],
+    ['现金改为可见符号 U+06DD', '现金', '\u06dd'],
+  ])('账户名称：新增和修改时原样保留格式字符（%s）', (_, name, nextName) => {
     const L = createTestEnv().ledger;
     const a = L.addAccount({ name, type: 'cash', currency: 'CNY' }).data!;
     expect(L.listAccounts()[0].name).toBe(name);
