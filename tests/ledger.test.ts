@@ -76,6 +76,11 @@ describe('账户与记账', () => {
     { label: 'U+0008', name: '\u0008' },
     { label: 'U+007F', name: '\u007f' },
     { label: 'U+0085', name: '\u0085' },
+    { label: 'U+FFF9', name: '\ufff9' },
+    { label: 'U+FFFA', name: '\ufffa' },
+    { label: 'U+FFFB', name: '\ufffb' },
+    { label: 'U+070F', name: '\u070f' },
+    { label: '格式字符与空格、零宽字符、控制字符混排', name: '\ufff9 \ufffa\u200b\ufffb\u0001\u070f' },
     { label: 'U+200B、U+0001', name: '\u200b\u0001' },
     { label: 'U+200B、空格、U+007F', name: '\u200b \u007f' },
   ];
@@ -96,7 +101,9 @@ describe('账户与记账', () => {
   it.each([
     ['U+200D 家庭 emoji 改为 U+200C 波斯文', familyEmoji, persian],
     ['U+200C 波斯文改为 U+200D 家庭 emoji', persian, familyEmoji],
-  ])('账户名称：新增和修改时原样保留连接符（%s）', (_, name, nextName) => {
+    ['可见符号 U+06DD 改为现金', '\u06dd', '现金'],
+    ['现金改为可见符号 U+06DD', '现金', '\u06dd'],
+  ])('账户名称：新增和修改时原样保留格式字符（%s）', (_, name, nextName) => {
     const L = createTestEnv().ledger;
     const a = L.addAccount({ name, type: 'cash', currency: 'CNY' }).data!;
     expect(L.listAccounts()[0].name).toBe(name);
