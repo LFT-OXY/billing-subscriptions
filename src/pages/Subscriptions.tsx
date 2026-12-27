@@ -1,8 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
-import { BarChart3, CalendarDays, ChevronDown, CreditCard, LayoutGrid, List, Plus, Repeat, Search, ShieldCheck, Wallet, X } from 'lucide-react';
+import { BarChart3, CalendarDays, ChevronDown, CreditCard, Download, LayoutGrid, List, Plus, Repeat, Search, ShieldCheck, Wallet, X } from 'lucide-react';
 import { cn } from 'cn';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
@@ -64,7 +64,11 @@ export function Subscriptions() {
   const returnFocus = () => (trigger.current?.isConnected ? trigger.current : document.querySelector<HTMLElement>(`[data-sub-link="${CSS.escape(state.selected)}"]`));
   return (
     <>
-      <PageHeader title={s.title} subtitle={subtitle} actions={addButton} />
+      <PageHeader title={s.title} subtitle={subtitle}
+        actions={<>
+          <a href="/api/export/subscriptions.csv" className={buttonVariants({ variant: 'secondary' })}><Download aria-hidden />{s.export}</a>
+          {addButton}
+        </>} />
       {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card> : q.isPending ? <Card><SkeletonRows rows={6} /></Card> : !items.length ? (
         <Card><EmptyState icon={Repeat} title={s.emptyTitle} lead={s.emptyLead} action={addButton} /></Card>
       ) : (

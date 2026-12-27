@@ -184,6 +184,23 @@ describe('用户隔离', () => {
     expect((await admin.get(`/api/transactions/${tx.id}`)).status).toBe(404);
     expect(JSON.stringify(await admin.get('/api/admin/users'))).not.toContain('午饭');
   });
+  it('订阅 CSV 需登录，下载文件按当天命名且只包含自己的订阅', async () => {
+    const admin = await setupAdmin();
+    const bob = await userVia(admin, 'bob');
+    const url = '/api/export/subscriptions.csv';
+    expect((await new Client().get(url)).status).toBe(401);
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
+    await admin.post('/api/subscriptions', { name: '家庭云盘', amount: 2100, currency: 'CNY', accountId: acc.id, startDate: '2026-12-06', cycle: { unit: 'month', every: 1 } });
+
+    const csv = await admin.get(url);
+    expect(csv.status).toBe(200);
+    expect(csv.headers.get('content-type')).toBe('text/csv; charset=utf-8');
+    expect(csv.headers.get('content-disposition')).toBe('attachment; filename="subscriptions-2026-12-05.csv"');
+    expect(csv.data).toContain('家庭云盘,扣费中,未分类,现金,21.00,CNY');
+    const other = await bob.get(url);
+    expect(other.status).toBe(200);
+    expect(other.data).not.toContain('家庭云盘');
+  });
   it('未登录访问账本接口返回 401', async () => {
     await setupAdmin();
     expect((await new Client().get('/api/accounts')).status).toBe(401);

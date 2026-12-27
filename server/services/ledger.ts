@@ -249,6 +249,19 @@ const nowIso = () => new Date().toISOString();
 // 账单里付款方式为空的行（多为收入）：钱进了平台余额。这是账单格式的取值，不是界面文字
 const DEFAULT_PAY_METHOD: Record<Platform, string> = { alipay: '余额', wechat: '零钱' };
 
+function csvAmount(minor: number | null, currency: Currency | null) {
+  return minor == null || !currency ? '' : toMajor(minor, currency).toFixed(CURRENCIES[currency].digits);
+}
+function csvLine(fields: (string | number | null | undefined)[]) {
+  return fields.map((value) => {
+    const s = String(value ?? '');
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }).join(',');
+}
+function csvFile(header: string[], lines: string[]) {
+  return `\uFEFF${[csvLine(header), ...lines].join('\r\n')}`;
+}
+
 export class LedgerService {
   readonly ledgerId: string;
   constructor(
@@ -2556,18 +2569,19 @@ export class LedgerService {
     return { settings: d.settings, data: norm(d.data) };
   }
   exportCsv() {
-    const rows = this.listTransactions({}).reverse();
-    const esc = (v: unknown) => {
-      const s = v == null ? '' : String(v);
-      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const num = (m: number | null, c: Currency | null) => (m == null || !c ? '' : toMajor(m, c).toFixed(CURRENCIES[c].digits));
-    const header = t.csvHeader;
-    const lines = rows.map((r) => [
-      r.date, r.time ?? '', r.kindLabel, r.accountName, num(r.amount, r.currency), r.currency, num(r.originalAmount, r.originalCurrency), r.originalCurrency ?? '',
-      num(r.amountCNY, 'CNY'), r.merchantName, r.categoryLabel, r.note, r.sourceLabel, r.platformTxId ?? '',
-    ].map(esc).join(','));
-    return `﻿${[header.join(','), ...lines].join('\r\n')}`;
+    const lines = this.listTransactions({}).reverse().map((r) => csvLine([
+      r.date, r.time, r.kindLabel, r.accountName, csvAmount(r.amount, r.currency), r.currency, csvAmount(r.originalAmount, r.originalCurrency), r.originalCurrency,
+      csvAmount(r.amountCNY, 'CNY'), r.merchantName, r.categoryLabel, r.note, r.sourceLabel, r.platformTxId,
+    ]));
+    return csvFile(t.csvHeader, lines);
+  }
+  exportSubscriptionsCsv() {
+    const lines = this.listSubscriptions({ includeCancelled: true }).map((s) => csvLine([
+      s.name, s.statusLabel, s.categoryName, s.accountName, csvAmount(s.amount, s.currency), s.currency, s.cycleLabel,
+      s.status === 'cancelled' ? '' : csvAmount(s.monthlyCNY, 'CNY'), s.next?.due, s.startDate, s.trialEnd,
+      s.trialEnd ? csvAmount(s.trialAmount, s.currency) : '', s.endsOn, t.csvBoolean(s.autoPost), s.remindDays, s.note,
+    ]));
+    return csvFile(t.subscriptionCsvHeader, lines);
   }
   /** 账本是否为空（首次使用引导、恢复用） */
   isEmpty() {

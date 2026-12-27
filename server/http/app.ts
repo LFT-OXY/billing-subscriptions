@@ -533,6 +533,11 @@ export function createApp(deps: AppDeps) {
     c.header('Content-Disposition', `attachment; filename="transactions-${L(c).today}.csv"`);
     return c.body(L(c).exportCsv());
   });
+  authed.get('/export/subscriptions.csv', (c) => {
+    c.header('Content-Type', 'text/csv; charset=utf-8');
+    c.header('Content-Disposition', `attachment; filename="subscriptions-${L(c).today}.csv"`);
+    return c.body(L(c).exportSubscriptionsCsv());
+  });
 
   app.route('/api', authed);
 
