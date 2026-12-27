@@ -91,7 +91,7 @@ describe('图表系列色只用于图形，文字与数值用文字色令牌', (
 
 describe('写操作只经两个封装，组件里不另写 useMutation', () => {
   it('useMutation( 只出现在 useLedgerAction（账本）与 useApiMutation（非账本）里各一次', () => {
-    const ALLOWED: Record<string, number> = { 'src/lib/queries.ts': 1, 'src/pages/Settings.tsx': 1 };
+    const ALLOWED: Record<string, number> = { 'src/lib/queries.ts': 1, 'src/pages/SettingsShared.tsx': 1 };
     const hits = files(path.join(root, 'src'), /\.tsx?$/).flatMap((f) => {
       const n = (stripComments(readFileSync(f, 'utf8')).match(/\buseMutation\s*\(/g) ?? []).length;
       return n > (ALLOWED[rel(f)] ?? 0) ? [`${rel(f)}  useMutation( ×${n}`] : [];
@@ -167,7 +167,7 @@ describe('颜色、背景、尺寸不做过渡（quality-guidelines.md 规则表
   const BASELINE: Record<string, number> = {
     'src/components/RankBars.tsx': 1, 'src/components/Shell.tsx': 3, 'src/components/common.tsx': 1, 'src/components/filters.tsx': 1,
     'src/components/ui/button.tsx': 1, 'src/components/ui/checkbox.tsx': 1, 'src/components/ui/input.tsx': 1, 'src/components/ui/radio-group.tsx': 1,
-    'src/pages/Import.tsx': 1, 'src/pages/Reports.tsx': 1, 'src/pages/Settings.tsx': 1,
+    'src/pages/Import.tsx': 1, 'src/pages/Reports.tsx': 1, 'src/pages/SettingsAi.tsx': 1,
   };
   it('Tailwind 的 transition-colors 与含颜色、背景、尺寸属性的 transition-[…] 不新增', () => {
     const bad = /transition-colors|transition-\[[^\]]*(color|background|padding|width|height)[^\]]*\]/g;
