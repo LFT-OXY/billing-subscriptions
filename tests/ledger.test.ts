@@ -822,4 +822,34 @@ describe('备份与导出', () => {
     expect(lines[0]).toBe('日期,时间,类型,来源,金额,币种,原币金额,原币币种,折合人民币,商户,分类,备注,录入方式,平台交易单号');
     expect(lines.find((l) => l.includes('ChatGPT Plus'))).toMatch(/,20\.00,USD,14[0-9.]+,/);
   });
+  const subscriptionHeader = '\uFEFF名称,状态,分类,扣款来源,金额,币种,周期,月均折合人民币,下次扣费,首次扣费日,试用结束日,试用价格,服务到期日,到期自动记一笔,提前几天提醒,备注';
+  it('订阅清单为空时，CSV 只有带 BOM 的表头', () => {
+    expect(createTestEnv().ledger.exportSubscriptionsCsv()).toBe(subscriptionHeader);
+  });
+  it('订阅 CSV 按下次扣费排序，保留原币精度和试用价，已退订的月均留空', () => {
+    const env = createTestEnv('2026-12-05');
+    const L = env.ledger;
+    const a = basicAccounts(env);
+    env.setRate('USD', '2026-12-05', 7.2);
+    env.setRate('JPY', '2026-12-05', 0.05);
+    L.addSubscription({ name: '日文杂志', amount: 2400, currency: 'JPY', accountId: a.card, startDate: '2026-12-20', cycle: { unit: 'year', every: 1 } });
+    L.addSubscription({
+      name: '云盘,"家庭版"', amount: 1250, currency: 'USD', accountId: a.usd, startDate: '2026-12-06', cycle: { unit: 'month', every: 3 },
+      categoryId: L.categoryIdByKey('digital-cloud'), trialEnd: '2026-12-31', trialAmount: 150, autoPost: false, remindDays: 0, note: '首期\n优惠',
+    });
+    const music = L.addSubscription({
+      name: '音乐', amount: 1500, currency: 'CNY', accountId: a.cash, startDate: '2026-11-10', cycle: { unit: 'month', every: 1 }, trialEnd: '2026-11-30', trialAmount: 0,
+    }).data!;
+    L.setSubscriptionStatus(music.id, 'no-renew');
+    const video = L.addSubscription({ name: '视频', amount: 2100, currency: 'CNY', accountId: a.cash, startDate: '2026-12-07', cycle: { unit: 'month', every: 1 } }).data!;
+    L.setSubscriptionStatus(video.id, 'cancelled');
+
+    expect(L.exportSubscriptionsCsv()).toBe([
+      subscriptionHeader,
+      '"云盘,""家庭版""",扣费中,数字订阅 / 云服务与软件,美元卡,12.50,USD,每3月,30.00,2026-12-06,2026-12-06,2026-12-31,1.50,,否,0,"首期\n优惠"',
+      '日文杂志,扣费中,未分类,招行信用卡,2400,JPY,每年,10.00,2026-12-20,2026-12-20,,,,是,3,',
+      '音乐,不续费,未分类,现金,15.00,CNY,每月,15.00,,2026-11-10,2026-11-30,0.00,2026-12-10,是,3,',
+      '视频,已退订,未分类,现金,21.00,CNY,每月,,,2026-12-07,,,,是,3,',
+    ].join('\r\n'));
+  });
 });

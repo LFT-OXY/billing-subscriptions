@@ -42,7 +42,7 @@ export const ui = {
   },
   subs: {
     uncategorized: '未分类', cycles: { day: '按天', week: '周付', month: '月付', quarter: '季付', year: '年付' },
-    title: '订阅', add: '添加订阅',
+    title: '订阅', add: '添加订阅', export: '导出 CSV',
     account: '扣款来源', next: '下次扣费', monthly: (s: string) => `${s}/月`, yearly: (s: string) => `${s}/年`, emptyTitle: '还没有订阅', emptyLead: '把会员、云服务、服务器、房租和保险都加进来，到期前提醒你，也可以到期自动记一笔。',
     // 页头副标题：未筛选时说总数与最近一次扣费，筛选时说匹配条数与月均
     summary: (n: number, next: string | null) => (next ? `${n} 项订阅，下一次扣费在 ${next}。` : `${n} 项订阅。`), summaryFiltered: (n: number, m: string) => `当前筛选 ${n} 项，月均 ${m}。`,
