@@ -117,6 +117,63 @@ describe('账户与记账', () => {
     expect(L.updateAccount(a.id, { name: ' 零钱 2 ' }).data?.name).toBe('零钱 2');
     expect(L.updateAccount(a.id, { type: 'debit' }).data).toMatchObject({ name: '零钱 2', type: 'debit' });
   });
+  describe('分类、商户、订阅的名称与账户名称同一条规则', () => {
+    function setup() {
+      const L = createTestEnv().ledger;
+      const card = L.addAccount({ name: '信用卡', type: 'credit', currency: 'CNY' }).data!.id;
+      const category = L.addCategory({ name: '宠物' }).data!.id;
+      const merchant = L.addMerchant({ name: '美团', aliases: ['美团买菜'] }).id;
+      const aliasId = L.listMerchants()[0].aliases[0].id;
+      const subInput = { name: 'iCloud', amount: 2100, currency: 'CNY' as const, accountId: card, startDate: '2026-12-20', cycle: { unit: 'month' as const, every: 1 } };
+      const sub = L.addSubscription(subInput).data!;
+      let key = 0;
+      const meta = () => ({ idempotencyKey: `name-rule-${(key += 1)}`, sourceNote: '名称规则', tokenName: '测试令牌' });
+      return { L, card, category, merchant, aliasId, subInput, sub, meta };
+    }
+    type Fixture = ReturnType<typeof setup>;
+    const state = ({ L }: Fixture) => ({ categories: L.listCategories(), merchants: L.listMerchants(), subscriptions: L.listSubscriptions(), drafts: L.listDrafts() });
+    const merchantOf = ({ L }: Fixture, id: string) => L.listMerchants().find((m) => m.id === id)!;
+    const draftPayload = ({ L }: Fixture, r: { data?: { draftIds: string[] } }) => L.listDrafts().find((d) => d.id === r.data!.draftIds[0])!.payload as { name?: string; after?: { name?: string } };
+    const nameRequired = { message: '请填写名称', field: 'name' };
+    /** save 用给定名称走一遍入口，返回存下的名称；partial 的入口只改传入的字段，undefined 表示不改名称 */
+    const entries: { entry: string; error: { message: string; field: string }; partial?: true; save: (f: Fixture, name: unknown) => string | undefined }[] = [
+      { entry: '新增分类', error: nameRequired, save: (f, name) => {
+        const id = f.L.addCategory({ name: name as never }).data!.id;
+        return f.L.listCategories().find((c) => c.id === id)!.name;
+      } },
+      { entry: '分类改名', error: nameRequired, save: (f, name) => {
+        f.L.renameCategory(f.category, name as never);
+        return f.L.listCategories().find((c) => c.id === f.category)!.name;
+      } },
+      { entry: '商户改名', error: nameRequired, save: (f, name) => {
+        f.L.renameMerchant(f.merchant, name as never);
+        return merchantOf(f, f.merchant).name;
+      } },
+      { entry: '商户加别名', error: { message: '请填写别名', field: 'alias' }, save: (f, name) => {
+        const id = f.L.addMerchantAlias(f.merchant, name as never).data!.id;
+        return merchantOf(f, f.merchant).aliases.find((a) => a.id === id)!.alias;
+      } },
+      { entry: '拆出别名', error: nameRequired, save: (f, name) => merchantOf(f, f.L.splitMerchant(f.merchant, { aliasId: f.aliasId, name: name as never, moveTransactions: false }).data!.id).name },
+      { entry: '新增订阅', error: nameRequired, save: (f, name) => f.L.addSubscription({ ...f.subInput, name: name as never }).data!.name },
+      { entry: '修改订阅', error: nameRequired, partial: true, save: (f, name) => f.L.updateSubscription(f.sub.id, { name: name as never }, f.sub.version).data!.name },
+      { entry: 'AI 订阅草稿', error: nameRequired, save: (f, name) =>
+        draftPayload(f, f.L.submitAiSubscriptionDraft(f.meta(), { name: name as never, amount: 21, accountId: f.card, cycleUnit: 'month', startDate: '2026-12-20' })).name },
+      { entry: 'AI 订阅修改提议', error: nameRequired, partial: true, save: (f, name) =>
+        draftPayload(f, f.L.proposeAiModify(f.meta(), { targetType: 'subscription', targetId: f.sub.id, changes: { name } })).after!.name },
+    ];
+    it.each(entries)('$entry：拒绝账户名称拒绝的值，不写入', ({ error, partial, save }) => {
+      const f = setup();
+      const before = state(f);
+      for (const { label, name } of [...invalidNames, ...(partial ? [] : [{ label: 'undefined', name: undefined }])]) {
+        expect(ruleOf(() => save(f, name)), typeof label === 'string' ? label : JSON.stringify(label)).toEqual(error);
+      }
+      expect(state(f)).toEqual(before);
+    });
+    const validNames = [['U+200D 家庭 emoji', familyEmoji], ['U+200C 波斯文', persian], ['可见符号 U+06DD', '\u06dd']];
+    it.each(entries.flatMap(({ entry, save }) => validNames.map(([label, name]) => ({ entry, save, label, name }))))('$entry：接受账户名称接受的 $label，原样保存', ({ save, name }) => {
+      expect(save(setup(), name)).toBe(name);
+    });
+  });
   const invalidTypes = ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__', 'unknown', '', null, 1, ['cash']].map((type) => ({ type }));
   it.each([...invalidTypes, { type: undefined }])('账户类型：新增时拒绝 %j，不写入账户', ({ type }) => {
     const L = createTestEnv().ledger;
