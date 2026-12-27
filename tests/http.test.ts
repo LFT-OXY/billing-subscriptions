@@ -202,6 +202,25 @@ describe('来源接口不带余额', () => {
       expect([added, edited]).toMatchObject([invalid, invalid]);
     }
   });
+  it('分类、商户名称和别名：改名、加别名、拆分与账户名称一样拒绝非字符串和不可见字符，数据不变', async () => {
+    const admin = await setupAdmin();
+    const acc = (await admin.post('/api/accounts', { name: '现金', type: 'cash', currency: 'CNY' })).data.data;
+    const category = (await admin.post('/api/categories', { name: '宠物', kind: 'expense' })).data.data.id;
+    await admin.post('/api/transactions', { kind: 'expense', amount: 100, accountId: acc.id, merchantName: '美团' });
+    const merchant = (await admin.get('/api/merchants')).data.items[0].id;
+    const aliasId = (await admin.post(`/api/merchants/${merchant}/aliases`, { alias: '美团买菜' })).data.data.id;
+    const state = async () => [(await admin.get('/api/categories')).data, (await admin.get('/api/merchants')).data];
+    const before = await state();
+    const invalid = (message: string, field: string) => ({ status: 422, data: { error: { message, field } } });
+    for (const name of [123, false, ['现金'], {}, null, undefined, '\u200b']) {
+      const label = JSON.stringify(name);
+      expect.soft(await admin.put(`/api/categories/${category}`, { name }), `分类改名 ${label}`).toMatchObject(invalid('请填写名称', 'name'));
+      expect.soft(await admin.put(`/api/merchants/${merchant}`, { name }), `商户改名 ${label}`).toMatchObject(invalid('请填写名称', 'name'));
+      expect.soft(await admin.post(`/api/merchants/${merchant}/aliases`, { alias: name }), `加别名 ${label}`).toMatchObject(invalid('请填写别名', 'alias'));
+      expect.soft(await admin.post(`/api/merchants/${merchant}/split`, { aliasId, name, moveTransactions: false }), `拆分 ${label}`).toMatchObject(invalid('请填写名称', 'name'));
+    }
+    expect(await state()).toEqual(before);
+  });
   it('账户类型：新增和修改拒绝原型链属性名和数组，返回 422 并指出 type', async () => {
     const admin = await setupAdmin();
     const input = { name: '现金', type: 'cash', currency: 'CNY' };
