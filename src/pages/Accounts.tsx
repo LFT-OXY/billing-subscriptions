@@ -11,6 +11,7 @@ import { api, ApiError, type Result } from '@/lib/api';
 import { CURRENCY_CODES, t, type Currency } from '@/lib/i18n';
 import { useAccounts, useLedgerAction } from '@/lib/queries';
 import type { Account } from '@/lib/types';
+import { filledName } from '@shared/names.ts';
 
 const a = t.ui.accounts;
 const GROUP: Record<Account['type'], string> = { credit: 'credit', credit_line: 'credit', debit: 'debit', platform: 'platform', cash: 'cash' };
@@ -112,7 +113,7 @@ export function AccountForm({ edit, onDone, onCancel, inline }: { edit?: Account
   const save = useLedgerAction(() => (edit ? api.put<Result>(`/api/accounts/${edit.id}`, { changes: body, version: edit.version }) : api.post<Result>('/api/accounts', body)), { onDone });
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return setErrors({ name: t.rule.nameRequired });
+    if (!filledName(name)) return setErrors({ name: t.rule.nameRequired });
     setErrors({});
     save.mutate(undefined, { onError: (err) => err instanceof ApiError && err.field && setErrors({ [err.field]: err.message }) });
   };
