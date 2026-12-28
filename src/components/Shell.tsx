@@ -57,26 +57,27 @@ function Brand({ page, scrolled }: { page: string; scrolled: boolean }) {
   );
 }
 
+type PopupActivation = 'pointer' | 'touch' | 'keyboard';
+
 function usePopupOnIntent<T>(load: () => Promise<T>) {
   const [loaded, setLoaded] = useState<T>();
-  const [intent, setIntent] = useState<'pressing' | 'touching' | 'pointer' | 'touch' | 'keyboard' | null>(null);
+  const [intent, setIntent] = useState<'pressing' | 'touching' | PopupActivation | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   const loading = useRef<Promise<T> | null>(null);
 
   function prepare() {
-    if (!loading.current) {
-      loading.current = loadChunk(load);
-      loading.current.then(setLoaded, () => {
-        loading.current = null;
-        setIntent(null);
-      });
-    }
+    if (loading.current) return loading.current;
+    loading.current = loadChunk(load);
+    loading.current.then(setLoaded, () => {
+      loading.current = null;
+      setIntent(null);
+    });
     return loading.current;
   }
 
   // 悬停、按下、点击都可能触发加载，只在实际打开时提示一次。
-  function open(next: 'pointer' | 'touch' | 'keyboard') {
+  function open(next: PopupActivation) {
     prepare().catch(() => toast(t.ui.common.networkError, 'warning'));
     setIntent(next);
   }

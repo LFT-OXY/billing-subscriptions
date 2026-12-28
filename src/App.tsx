@@ -19,21 +19,17 @@ const loadAuth = () => import('@/pages/Auth');
 const Invite = lazyChunk(loadAuth, 'Invite');
 const Login = lazyChunk(loadAuth, 'Login');
 const Setup = lazyChunk(loadAuth, 'Setup');
+const Accounts = lazyChunk(() => import('@/pages/Accounts'), 'Accounts');
+const Catalog = lazyChunk(() => import('@/pages/Catalog'), 'Catalog');
+const Drafts = lazyChunk(() => import('@/pages/Drafts'), 'Drafts');
+const Import = lazyChunk(() => import('@/pages/Import'), 'Import');
 const Onboarding = lazyChunk(() => import('@/pages/Onboarding'), 'Onboarding');
+const Reports = lazyChunk(() => import('@/pages/Reports'), 'Reports');
 const Reimbursements = lazyChunk(() => import('@/pages/Reimbursements'), 'Reimbursements');
-
-const pageRoutes = Object.entries({
-  '/': Overview,
-  '/subscriptions': lazyChunk(() => import('@/pages/Subscriptions'), 'Subscriptions'),
-  '/subscriptions/:id': lazyChunk(() => import('@/pages/SubscriptionDetail'), 'SubscriptionDetail'),
-  '/drafts': lazyChunk(() => import('@/pages/Drafts'), 'Drafts'),
-  '/transactions': lazyChunk(() => import('@/pages/Transactions'), 'Transactions'),
-  '/reports': lazyChunk(() => import('@/pages/Reports'), 'Reports'),
-  '/catalog': lazyChunk(() => import('@/pages/Catalog'), 'Catalog'),
-  '/accounts': lazyChunk(() => import('@/pages/Accounts'), 'Accounts'),
-  '/import': lazyChunk(() => import('@/pages/Import'), 'Import'),
-  '/settings': lazyChunk(() => import('@/pages/Settings'), 'Settings'),
-}).map(([path, Page]) => <Route key={path} path={path} element={<Page />} />);
+const Settings = lazyChunk(() => import('@/pages/Settings'), 'Settings');
+const SubscriptionDetail = lazyChunk(() => import('@/pages/SubscriptionDetail'), 'SubscriptionDetail');
+const Subscriptions = lazyChunk(() => import('@/pages/Subscriptions'), 'Subscriptions');
+const Transactions = lazyChunk(() => import('@/pages/Transactions'), 'Transactions');
 
 const pageFallback = <div className="mx-auto max-w-[600px] p-10"><SkeletonRows rows={3} /></div>;
 const redirect = (to: string) => <><Navigate to={to} replace />{pageFallback}</>;
@@ -74,8 +70,17 @@ export function App() {
         {!me.data.user.onboarded ? <OnboardingGate /> : (
           <ChunkBoundary fallback={pageFallback}>
             <Routes>
-              {pageRoutes}
+              <Route path="/" element={<Overview />} />
+              <Route path="/subscriptions" element={<Subscriptions />} />
+              <Route path="/subscriptions/:id" element={<SubscriptionDetail />} />
+              <Route path="/drafts" element={<Drafts />} />
+              <Route path="/transactions" element={<Transactions />} />
+              <Route path="/reports" element={<Reports />} />
               <Route path="/reimbursements" element={me.data.settings.reimbursementsEnabled ? <Reimbursements /> : redirect('/settings?section=personal')} />
+              <Route path="/catalog" element={<Catalog />} />
+              <Route path="/accounts" element={<Accounts />} />
+              <Route path="/import" element={<Import />} />
+              <Route path="/settings" element={<Settings />} />
               <Route path="*" element={redirect('/')} />
             </Routes>
           </ChunkBoundary>
