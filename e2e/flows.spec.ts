@@ -270,6 +270,60 @@ test('统计：只有订阅、没有交易时，空状态旁照常显示订阅�
   }
 });
 
+test('来源名称：引导、添加和编辑时，不可见名称只在字段旁报错，合法名称保留格式字符', async ({ page, request }) => {
+  const user = { username: 'source_name', password: 'source password 123' };
+  expect((await request.post('/api/auth/login', { data: ADMIN })).ok()).toBe(true);
+  expect((await request.post('/api/admin/users', { data: user })).ok()).toBe(true);
+  expect((await page.request.post('/api/auth/login', { data: user })).ok()).toBe(true);
+
+  const writes: string[] = [];
+  page.on('request', (r) => {
+    if (['POST', 'PUT'].includes(r.method()) && /^\/api\/accounts(?:\/[^/]+)?$/.test(new URL(r.url()).pathname)) writes.push(r.method());
+  });
+  async function checkName(validName: string, method: 'POST' | 'PUT') {
+    const name = page.getByLabel('名称');
+    const form = page.locator('form').filter({ has: name });
+    const save = form.getByRole('button', { name: '保存' });
+    for (const value of ['\u200b', '\u200b\u200c\u200d\u2060', ' \u200b ', '\u00ad', '\u001f', '\ufff9\ufffa\ufffb', '\u070f']) {
+      await name.fill(value);
+      await save.click();
+      await expect(form.getByRole('alert')).toHaveText('请填写名称');
+      await expect(name).toHaveAttribute('aria-invalid', 'true');
+      // 立即计数，避免重试等到轻提示自动消失。
+      expect({
+        messages: await page.getByText('请填写名称', { exact: true }).count(),
+        toasts: await page.locator('div.fixed[aria-live="polite"] > [role]').count(),
+        writes,
+      }).toEqual({ messages: 1, toasts: 0, writes: [] });
+    }
+    await name.fill(validName);
+    await save.click();
+    await expect(form).toHaveCount(0);
+    expect(writes).toEqual([method]);
+    writes.length = 0;
+  }
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await page.getByRole('button', { name: '开始设置' }).click();
+  await checkName('引导来源', 'POST');
+  await expect(page.getByRole('heading', { name: '第一笔记录' })).toBeVisible();
+  expect((await page.request.post('/api/me/onboarded')).ok()).toBe(true);
+
+  const family = '👨\u200d👩\u200d👧';
+  const persian = 'می\u200cخواهم';
+  await page.goto('/accounts');
+  await expect(page.getByText('引导来源', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '添加来源' }).click();
+  await checkName(family, 'POST');
+  await page.reload();
+  const row = page.getByRole('listitem').filter({ hasText: family });
+  await row.getByRole('button', { name: '编辑' }).click();
+  await checkName(persian, 'PUT');
+  await page.reload();
+  await expect(page.getByText(persian, { exact: true })).toBeVisible();
+});
+
 test('记一笔：金额为 0 被拒绝并在字段旁提示；保存后出现在交易里', async ({ page }) => {
   await login(page);
   await page.goto('/accounts');
