@@ -8,10 +8,12 @@ import { Input } from '@/components/ui/input';
 import { Intro } from '@/components/Intro';
 import { useQuickAdd } from '@/components/QuickAdd';
 import { api } from '@/lib/api';
+import { loadChunk } from '@/lib/chunk';
 import { t } from '@/lib/i18n';
 import { useIntroPhase } from '@/lib/intro';
 import { useLedgerAction, useMe, useOverview, useReminders } from '@/lib/queries';
 import { EASE_OUT } from '@/lib/motion';
+import { toast } from '@/lib/toast';
 
 /** 页面切换的淡入上移（沿用原值，规范未写） */
 const PAGE_ENTER_MS = 200;
@@ -60,15 +62,23 @@ function usePopupOnIntent<T>(load: () => Promise<T>) {
   const [intent, setIntent] = useState<'pressing' | 'touching' | 'pointer' | 'touch' | 'keyboard' | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
-  const loading = useRef(false);
+  const loading = useRef<Promise<T> | null>(null);
 
   function prepare() {
-    if (loading.current) return;
-    loading.current = true;
-    load().then(setLoaded, () => {
-      loading.current = false;
-      setIntent(null);
-    });
+    if (!loading.current) {
+      loading.current = loadChunk(load);
+      loading.current.then(setLoaded, () => {
+        loading.current = null;
+        setIntent(null);
+      });
+    }
+    return loading.current;
+  }
+
+  // 悬停、按下、点击都可能触发加载，只在实际打开时提示一次。
+  function open(next: 'pointer' | 'touch' | 'keyboard') {
+    prepare().catch(() => toast(t.ui.common.networkError, 'warning'));
+    setIntent(next);
   }
 
   // 按下到点击之间替换节点会吞掉这次点击，尤其是触屏合成的 click。
@@ -94,16 +104,14 @@ function usePopupOnIntent<T>(load: () => Promise<T>) {
     onPointerCancel: () => setIntent(null),
     onPointerLeave: () => { if (intent === 'pressing') setIntent(null); },
     onClick: (e) => {
-      prepare();
       const pointer = intent === 'touching' ? 'touch' : 'pointer';
-      setIntent(e.detail === 0 ? 'keyboard' : pointer);
+      open(e.detail === 0 ? 'keyboard' : pointer);
     },
     onKeyDown: (e) => {
       if (e.key === 'Escape') setIntent(null);
       if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        prepare();
-        setIntent('keyboard');
+        open('keyboard');
       }
     },
   };

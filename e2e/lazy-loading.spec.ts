@@ -81,3 +81,16 @@ test('离线打开记一笔：只在对话框内提示失败，关闭后仍能�
   await expect(nav(page)).toBeVisible();
   await expect(page.getByRole('heading', { name: '总览' })).toBeVisible();
 });
+
+for (const label of ['账号菜单', '提醒']) {
+  test(`离线打开${label}：保留当前页面并提示网络错误`, async ({ page }) => {
+    await page.route(scripts, (route) => route.abort('internetdisconnected'));
+    const reloads = trackReloads(page);
+    const button = page.getByRole('button', { name: label });
+    await button.hover();
+    await button.click({ delay: 100 });
+    await expect(page.getByRole('alert')).toHaveText('连不上服务，请检查网络后重试');
+    await expect(nav(page)).toBeVisible();
+    expect(reloads).toHaveLength(0);
+  });
+}
