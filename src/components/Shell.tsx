@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import { motion } from 'motion/react';
 import { BarChart3, Bell, CalendarCheck, Download, Inbox, LayoutGrid, List, LogOut, Plus, ReceiptText, Repeat, Search, Settings, Tags, Wallet, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { cn } from 'cn';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Input } from '@/components/ui/input';
 import { Intro } from '@/components/Intro';
 import { useQuickAdd } from '@/components/QuickAdd';
@@ -57,19 +55,85 @@ function Brand({ page, scrolled }: { page: string; scrolled: boolean }) {
   );
 }
 
+function usePopupOnIntent<T>(load: () => Promise<T>) {
+  const [loaded, setLoaded] = useState<T>();
+  const [intent, setIntent] = useState<'pressing' | 'touching' | 'pointer' | 'touch' | 'keyboard' | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const loading = useRef(false);
+
+  function prepare() {
+    if (loading.current) return;
+    loading.current = true;
+    load().then(setLoaded, () => {
+      loading.current = false;
+      setIntent(null);
+    });
+  }
+
+  // 按下到点击之间替换节点会吞掉这次点击，尤其是触屏合成的 click。
+  const ui = intent === 'pressing' || intent === 'touching' ? undefined : loaded;
+  useLayoutEffect(() => {
+    if (!ui) return;
+    if (restoreFocus.current) trigger.current?.focus({ preventScroll: true });
+    restoreFocus.current = false;
+    // 让菜单按原来的键盘激活方式聚焦首项。
+    if (intent === 'keyboard') trigger.current?.click();
+  }, [ui, intent]);
+
+  const placeholder: ComponentProps<'button'> = {
+    'aria-expanded': false,
+    onPointerEnter: prepare,
+    onTouchStart: prepare,
+    onFocus: () => { restoreFocus.current = true; prepare(); },
+    onBlur: () => { restoreFocus.current = false; setIntent(null); },
+    onPointerDown: (e) => {
+      prepare();
+      if (e.button === 0) setIntent(e.pointerType === 'touch' ? 'touching' : 'pressing');
+    },
+    onPointerCancel: () => setIntent(null),
+    onPointerLeave: () => { if (intent === 'pressing') setIntent(null); },
+    onClick: (e) => {
+      prepare();
+      const pointer = intent === 'touching' ? 'touch' : 'pointer';
+      setIntent(e.detail === 0 ? 'keyboard' : pointer);
+    },
+    onKeyDown: (e) => {
+      if (e.key === 'Escape') setIntent(null);
+      if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        prepare();
+        setIntent('keyboard');
+      }
+    },
+  };
+  const root = { defaultOpen: intent === 'pointer' || intent === 'touch', onOpenChange: () => setIntent(null) };
+  return { ui, buttonProps: ui ? undefined : placeholder, root, trigger, touch: intent === 'touch' };
+}
+
 function Reminders() {
   const r = useReminders();
   const navigate = useNavigate();
   const markAll = useLedgerAction(() => api.post('/api/reminders/read-all'), { silent: true });
   const read = useLedgerAction((id: string) => api.post(`/api/reminders/${id}/read`), { silent: true });
   const unread = r.data?.unread ?? 0;
+  const { ui, buttonProps, root, trigger, touch } = usePopupOnIntent(() => import('@/components/ui/popover'));
+  const content = useRef<HTMLDivElement>(null);
+  const button = (
+    <button type="button" className="relative grid size-[42px] place-items-center rounded-full text-text hover:bg-fill" aria-label={`${t.ui.reminders.title}${unread ? `，${t.ui.reminders.unread(unread)}` : ''}`}
+      aria-haspopup="dialog" {...buttonProps}>
+      <Bell className="size-5" aria-hidden />
+      {unread > 0 && <span className="num absolute top-1.5 right-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-accent-strong px-1 text-[11px] font-bold text-white">{unread}</span>}
+    </button>
+  );
+  if (!ui) return button;
+  const { Popover, PopoverContent, PopoverTrigger } = ui;
   return (
-    <Popover>
-      <PopoverTrigger className="relative grid size-[42px] place-items-center rounded-full text-text hover:bg-fill" aria-label={`${t.ui.reminders.title}${unread ? `，${t.ui.reminders.unread(unread)}` : ''}`}>
-        <Bell className="size-5" aria-hidden />
-        {unread > 0 && <span className="num absolute top-1.5 right-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-accent-strong px-1 text-[11px] font-bold text-white">{unread}</span>}
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-[min(380px,calc(100vw-24px))] p-2">
+    <Popover {...root}>
+      <PopoverTrigger ref={trigger} render={button} onKeyDown={(e) => {
+        if (e.key === 'ArrowDown') { e.preventDefault(); e.currentTarget.click(); }
+      }} />
+      <PopoverContent ref={content} initialFocus={touch ? content : undefined} align="end" className="w-[min(380px,calc(100vw-24px))] p-2">
         <div className="flex items-center justify-between px-2 pt-1 pb-2">
           <p className="text-[17px] font-semibold">{t.ui.reminders.title}</p>
           {unread > 0 && <button className="text-[14px] font-medium text-accent-text" onClick={() => markAll.mutate(undefined)}>{t.ui.reminders.markAll}</button>}
@@ -95,11 +159,18 @@ function Reminders() {
 
 function AvatarMenu({ username, onLogout, reimbursementsEnabled }: { username: string; onLogout: () => void; reimbursementsEnabled: boolean }) {
   const navigate = useNavigate();
+  const { ui, buttonProps, root, trigger } = usePopupOnIntent(() => import('@/components/ui/dropdown-menu'));
+  const button = (
+    <button type="button" aria-label={n.menu} className="grid size-[42px] place-items-center rounded-full bg-gradient-to-br from-[#7d8cf5] to-[#5b6cf0] text-[16px] font-semibold text-white outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      aria-haspopup="menu" {...buttonProps}>
+      {username.slice(0, 1).toUpperCase()}
+    </button>
+  );
+  if (!ui) return button;
+  const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } = ui;
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger aria-label={n.menu} className="grid size-[42px] place-items-center rounded-full bg-gradient-to-br from-[#7d8cf5] to-[#5b6cf0] text-[16px] font-semibold text-white outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-        {username.slice(0, 1).toUpperCase()}
-      </DropdownMenuTrigger>
+    <DropdownMenu {...root}>
+      <DropdownMenuTrigger ref={trigger} render={button} />
       <DropdownMenuContent align="end" sideOffset={10}>
         <DropdownMenuItem onClick={() => navigate('/accounts')}><Wallet aria-hidden />{n.accounts}</DropdownMenuItem>
         <DropdownMenuItem onClick={() => navigate('/import')}><Download aria-hidden />{n.import}</DropdownMenuItem>
