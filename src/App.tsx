@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { useEffect } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { MotionConfig } from 'motion/react';
 import { AnimateUIProvider } from '@animate-ui/react/provider';
@@ -8,26 +8,32 @@ import { QuickAddProvider } from '@/components/QuickAdd';
 import { SkeletonRows } from '@/components/common';
 import { Overview } from '@/pages/Overview';
 import { api, ApiError } from '@/lib/api';
+import { ChunkBoundary, lazyChunk } from '@/lib/chunk';
 import { t } from '@/lib/i18n';
 import { useAccounts, useMe } from '@/lib/queries';
 import { useApplyTheme } from '@/lib/theme';
 import { RM_TEMPO } from '@/lib/motion';
 import { Toaster } from '@/lib/toast';
 
-const Accounts = lazy(() => import('@/pages/Accounts').then((m) => ({ default: m.Accounts })));
-const Invite = lazy(() => import('@/pages/Auth').then((m) => ({ default: m.Invite })));
-const Login = lazy(() => import('@/pages/Auth').then((m) => ({ default: m.Login })));
-const Setup = lazy(() => import('@/pages/Auth').then((m) => ({ default: m.Setup })));
-const Catalog = lazy(() => import('@/pages/Catalog').then((m) => ({ default: m.Catalog })));
-const Drafts = lazy(() => import('@/pages/Drafts').then((m) => ({ default: m.Drafts })));
-const Import = lazy(() => import('@/pages/Import').then((m) => ({ default: m.Import })));
-const Onboarding = lazy(() => import('@/pages/Onboarding').then((m) => ({ default: m.Onboarding })));
-const Reports = lazy(() => import('@/pages/Reports').then((m) => ({ default: m.Reports })));
-const Reimbursements = lazy(() => import('@/pages/Reimbursements').then((m) => ({ default: m.Reimbursements })));
-const Settings = lazy(() => import('@/pages/Settings').then((m) => ({ default: m.Settings })));
-const SubscriptionDetail = lazy(() => import('@/pages/SubscriptionDetail').then((m) => ({ default: m.SubscriptionDetail })));
-const Subscriptions = lazy(() => import('@/pages/Subscriptions').then((m) => ({ default: m.Subscriptions })));
-const Transactions = lazy(() => import('@/pages/Transactions').then((m) => ({ default: m.Transactions })));
+const loadAuth = () => import('@/pages/Auth');
+const Invite = lazyChunk(loadAuth, 'Invite');
+const Login = lazyChunk(loadAuth, 'Login');
+const Setup = lazyChunk(loadAuth, 'Setup');
+const Onboarding = lazyChunk(() => import('@/pages/Onboarding'), 'Onboarding');
+const Reimbursements = lazyChunk(() => import('@/pages/Reimbursements'), 'Reimbursements');
+
+const pageRoutes = Object.entries({
+  '/': Overview,
+  '/subscriptions': lazyChunk(() => import('@/pages/Subscriptions'), 'Subscriptions'),
+  '/subscriptions/:id': lazyChunk(() => import('@/pages/SubscriptionDetail'), 'SubscriptionDetail'),
+  '/drafts': lazyChunk(() => import('@/pages/Drafts'), 'Drafts'),
+  '/transactions': lazyChunk(() => import('@/pages/Transactions'), 'Transactions'),
+  '/reports': lazyChunk(() => import('@/pages/Reports'), 'Reports'),
+  '/catalog': lazyChunk(() => import('@/pages/Catalog'), 'Catalog'),
+  '/accounts': lazyChunk(() => import('@/pages/Accounts'), 'Accounts'),
+  '/import': lazyChunk(() => import('@/pages/Import'), 'Import'),
+  '/settings': lazyChunk(() => import('@/pages/Settings'), 'Settings'),
+}).map(([path, Page]) => <Route key={path} path={path} element={<Page />} />);
 
 const pageFallback = <div className="mx-auto max-w-[600px] p-10"><SkeletonRows rows={3} /></div>;
 const redirect = (to: string) => <><Navigate to={to} replace />{pageFallback}</>;
@@ -43,7 +49,7 @@ export function App() {
   const providers = (node: React.ReactNode) => (
     <MotionConfig reducedMotion={reduce ? 'always' : 'user'}>
       <AnimateUIProvider reducedMotion={reduce ? 'always' : 'user'} tempo={reduce ? RM_TEMPO : undefined}>
-        <Suspense fallback={pageFallback}>{node}</Suspense>
+        <ChunkBoundary fallback={pageFallback}>{node}</ChunkBoundary>
         <Toaster />
       </AnimateUIProvider>
     </MotionConfig>
@@ -66,22 +72,13 @@ export function App() {
     <QuickAddProvider>
       <Shell reduceMotion={reduce}>
         {!me.data.user.onboarded ? <OnboardingGate /> : (
-          <Suspense fallback={pageFallback}>
+          <ChunkBoundary fallback={pageFallback}>
             <Routes>
-              <Route path="/" element={<Overview />} />
-              <Route path="/subscriptions" element={<Subscriptions />} />
-              <Route path="/subscriptions/:id" element={<SubscriptionDetail />} />
-              <Route path="/drafts" element={<Drafts />} />
-              <Route path="/transactions" element={<Transactions />} />
-              <Route path="/reports" element={<Reports />} />
+              {pageRoutes}
               <Route path="/reimbursements" element={me.data.settings.reimbursementsEnabled ? <Reimbursements /> : redirect('/settings?section=personal')} />
-              <Route path="/catalog" element={<Catalog />} />
-              <Route path="/accounts" element={<Accounts />} />
-              <Route path="/import" element={<Import />} />
-              <Route path="/settings" element={<Settings />} />
               <Route path="*" element={redirect('/')} />
             </Routes>
-          </Suspense>
+          </ChunkBoundary>
         )}
       </Shell>
     </QuickAddProvider>,
@@ -91,8 +88,8 @@ function OnboardingGate() {
   const accounts = useAccounts();
   if (!accounts.data) return pageFallback;
   return (
-    <Suspense fallback={pageFallback}>
+    <ChunkBoundary fallback={pageFallback}>
       <Onboarding hasAccounts={accounts.data.items.length > 0} />
-    </Suspense>
+    </ChunkBoundary>
   );
 }

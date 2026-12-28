@@ -1,8 +1,9 @@
-import { createContext, lazy, Suspense, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { ChunkBoundary, lazyChunk } from '@/lib/chunk';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { EntryFormSkeleton } from '@/components/EntryFormSkeleton';
 
-const QuickAddForm = lazy(() => import('@/components/QuickAddForm').then((m) => ({ default: m.QuickAddForm })));
+const QuickAddForm = lazyChunk(() => import('@/components/QuickAddForm'), 'QuickAddForm');
 
 const Ctx = createContext<{ open: () => void }>({ open: () => {} });
 export const useQuickAdd = () => useContext(Ctx);
@@ -16,9 +17,9 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="md:max-w-[540px]">
           {open && (
-            <Suspense fallback={<EntryFormSkeleton form="quickAdd" />}>
+            <ChunkBoundary fallback={<EntryFormSkeleton form="quickAdd" />}>
               <QuickAddForm onDone={() => setOpen(false)} />
-            </Suspense>
+            </ChunkBoundary>
           )}
         </DialogContent>
       </Dialog>
