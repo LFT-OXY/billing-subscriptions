@@ -66,7 +66,7 @@ function usePopupOnIntent<T>(load: () => Promise<T>) {
   const restoreFocus = useRef(false);
   const loading = useRef<Promise<T> | null>(null);
 
-  function prepare() {
+  function preloadSilently() {
     if (loading.current) return loading.current;
     loading.current = loadChunk(load);
     loading.current.then(setLoaded, () => {
@@ -77,7 +77,7 @@ function usePopupOnIntent<T>(load: () => Promise<T>) {
   }
 
   function open(next: PopupActivation) {
-    prepare().catch(() => toast(t.ui.common.networkError, 'warning'));
+    preloadSilently().catch(() => toast(t.ui.common.networkError, 'warning'));
     setIntent(next);
   }
 
@@ -93,12 +93,12 @@ function usePopupOnIntent<T>(load: () => Promise<T>) {
 
   const placeholder: ComponentProps<'button'> = {
     'aria-expanded': false,
-    onPointerEnter: prepare,
-    onTouchStart: prepare,
-    onFocus: () => { restoreFocus.current = true; prepare(); },
+    onPointerEnter: preloadSilently,
+    onTouchStart: preloadSilently,
+    onFocus: () => { restoreFocus.current = true; preloadSilently(); },
     onBlur: () => { restoreFocus.current = false; setIntent(null); },
     onPointerDown: (e) => {
-      prepare();
+      preloadSilently();
       if (e.button === 0) setIntent(e.pointerType === 'touch' ? 'touching' : 'pressing');
     },
     onPointerCancel: () => setIntent(null),

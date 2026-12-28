@@ -10,11 +10,11 @@ const headings = { quickAdd: t.ui.quickAdd.title, addSub: t.ui.subForm.titleAdd,
 export function EntryFormSkeleton({ form }: { form: keyof typeof headings }) {
   const accounts = useAccounts();
   const overview = useQueryClient().getQueryData<Overview>(['ledger', 'overview']);
-  const empty = accounts.data ? !accounts.data.items.length : overview?.empty;
+  const noAccounts = accounts.data ? !accounts.data.items.length : overview?.empty;
   return (
     <div className="flex max-h-[calc(100dvh-4rem)] flex-col gap-4 overflow-hidden">
       <DialogTitle className="shrink-0 pr-10 text-[19px] font-semibold">{headings[form]}</DialogTitle>
-      {empty ? (
+      {noAccounts ? (
         <SkeletonRows rows={1} className="h-[78px]" />
       ) : form === 'quickAdd' ? (
         <SkeletonRows rows={7} className="h-[592px] overflow-hidden sm:h-[534px] md:h-[709px]" />
