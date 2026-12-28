@@ -20,7 +20,6 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('heading', { name: '总览' })).toBeVisible();
 });
 
-// 只数整页请求，切换前端路由不算刷新。
 function trackReloads(page: Page) {
   const paths: string[] = [];
   page.on('request', (request) => {

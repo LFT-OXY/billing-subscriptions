@@ -16,7 +16,6 @@ async function canReload() {
     sessionStorage.setItem(reloadKey, String(now));
     return true;
   } catch {
-    // 探测失败，或无法记住本次刷新时，保留当前页面。
     return false;
   }
 }

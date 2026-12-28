@@ -76,7 +76,6 @@ function usePopupOnIntent<T>(load: () => Promise<T>) {
     return loading.current;
   }
 
-  // 悬停、按下、点击都可能触发加载，只在实际打开时提示一次。
   function open(next: PopupActivation) {
     prepare().catch(() => toast(t.ui.common.networkError, 'warning'));
     setIntent(next);
